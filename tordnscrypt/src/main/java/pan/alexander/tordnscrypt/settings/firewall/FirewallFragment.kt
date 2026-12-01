@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.firewall
@@ -35,6 +35,7 @@ import androidx.appcompat.widget.SearchView
 import androidx.appcompat.widget.SwitchCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.Fragment
+import androidx.fragment.app.FragmentTransaction.TRANSIT_FRAGMENT_OPEN
 import androidx.lifecycle.ViewModelProvider
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -51,6 +52,7 @@ import pan.alexander.tordnscrypt.modules.ModulesAux
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.OnBackPressListener
 import pan.alexander.tordnscrypt.settings.firewall.adapter.FirewallAdapter
+import pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -203,7 +205,14 @@ class FirewallFragment : Fragment(),
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         super.onViewCreated(view, savedInstanceState)
 
+        observeUnlockTorAppsFragmentSettingsChanged()
         observeFirewallState()
+    }
+
+    private fun observeUnlockTorAppsFragmentSettingsChanged() {
+        parentFragmentManager.setFragmentResultListener(
+            UnlockTorAppsFragment.SETTINGS_CHANGED, viewLifecycleOwner
+        ) { _, _ -> viewModel.getDeviceApps(false) }
     }
 
     private fun observeFirewallState() {
@@ -878,6 +887,12 @@ class FirewallFragment : Fragment(),
 
     private fun allowLan(uid: Int) {
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
+
+            if (app.bypassVPN) {
+                openExcludedApps()
+                return
+            }
+
             app.allowLan = !app.allowLan
             setItem(app)
 
@@ -895,6 +910,12 @@ class FirewallFragment : Fragment(),
 
     private fun allowWifi(uid: Int) {
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
+
+            if (app.bypassVPN) {
+                openExcludedApps()
+                return
+            }
+
             app.allowWifi = !app.allowWifi
             setItem(app)
 
@@ -912,6 +933,12 @@ class FirewallFragment : Fragment(),
 
     private fun allowGsm(uid: Int) {
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
+
+            if (app.bypassVPN) {
+                openExcludedApps()
+                return
+            }
+
             app.allowGsm = !app.allowGsm
             setItem(app)
 
@@ -929,6 +956,12 @@ class FirewallFragment : Fragment(),
 
     private fun allowRoaming(uid: Int) {
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
+
+            if (app.bypassVPN) {
+                openExcludedApps()
+                return
+            }
+
             app.allowRoaming = !app.allowRoaming
             setItem(app)
 
@@ -981,6 +1014,15 @@ class FirewallFragment : Fragment(),
 
         viewModel.appsCompleteSet.remove(firewallAppModel)
         viewModel.appsCompleteSet.add(firewallAppModel)
+    }
+
+    private fun openExcludedApps() {
+        parentFragmentManager.beginTransaction()
+            .setReorderingAllowed(true)
+            .setTransition(TRANSIT_FRAGMENT_OPEN)
+            .replace(R.id.fragment_container, UnlockTorAppsFragment())
+            .addToBackStack("UnlockTorAppsFragment")
+            .commit()
     }
 
     private fun getSortMethod(): FirewallAdapter.SortMethod =

@@ -18,15 +18,35 @@
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <androidx.appcompat.widget.AppCompatImageView
-                android:id="@+id/imgAppIconFirewall"
+            <FrameLayout
                 android:layout_width="@dimen/firewall_app_icon_size"
                 android:layout_height="wrap_content"
-                android:layout_gravity="center_vertical"
-                android:layout_margin="@dimen/firewall_views_margin"
-                android:adjustViewBounds="true"
-                android:scaleType="fitCenter"
-                app:srcCompat="@android:drawable/sym_def_app_icon" />
+                android:padding="@dimen/firewall_views_margin">
+
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/imgAppIconFirewall"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_vertical"
+                    android:adjustViewBounds="true"
+                    android:scaleType="fitCenter"
+                    app:srcCompat="@android:drawable/sym_def_app_icon" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/tvExcludedEntirely"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:maxLines="2"
+                    android:rotation="-45"
+                    android:text="@string/firewall_excluded"
+                    android:textColor="@color/colorAlert"
+                    android:textIsSelectable="false"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:autoSizeMinTextSize="4sp"
+                    app:autoSizeTextType="uniform" />
+            </FrameLayout>
 
             <androidx.appcompat.widget.AppCompatImageButton
                 android:id="@+id/btnLanFirewall"

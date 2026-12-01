@@ -1272,7 +1272,13 @@ thread; failed, empty or incomplete refresh scans keep the previous snapshot.
 Both app-list regressions interrupt real discovery at its scan lock to check
 failure recovery. Firewall retains its save prompt during discovery, and Tor's
 `onStop()` saves edited routing/direct-UDP/bypass selections during the blocked
-scan and preserves them after failure. Firewall baseline loading, progress
+scan and preserves them after failure. Settings changes are sent as a pending
+Fragment Result so the firewall refreshes when its view starts again, even if
+the app was backgrounded and the changes were saved before navigating back.
+`AppsRefreshTest` checks deferred, one-time delivery after repeated stops.
+`SettingsMenuTest` checks that app-list search disappears on returning, including
+after activity recreation. App-list menu participation follows the displayed
+fragment rather than a retained reference. Firewall baseline loading, progress
 callbacks and list publication run on the main thread; only discovery runs on
 the worker. Refresh does not reread or mutate the saved permission baseline.
 Tests check baseline/progress thread ownership and preservation of that baseline

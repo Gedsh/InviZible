@@ -84,7 +84,7 @@ class FirewallViewModel @Inject constructor(
 
     fun getDeviceApps() = getDeviceApps(initialLoading = true)
 
-    private fun getDeviceApps(initialLoading: Boolean) {
+    fun getDeviceApps(initialLoading: Boolean) {
         viewModelScope.launch {
             appsLock.withLock { tryGetDeviceApps(initialLoading) }
         }
@@ -105,6 +105,13 @@ class FirewallViewModel @Inject constructor(
 
             if (initialLoading) {
                 appsCompleteSet.clear()
+                appsAllowLan.clear()
+                appsAllowWifi.clear()
+                appsAllowGsm.clear()
+                appsAllowRoaming.clear()
+                appsAllowVpn.clear()
+                appsBypassVpn.clear()
+
                 firewallStateMutableLiveData.value = FirewallState.Preparing
 
                 // The saved baseline is UI-owned. Refresh must retain edits/saves made since loading.
@@ -129,6 +136,14 @@ class FirewallViewModel @Inject constructor(
                         preferences.getStringSetPreference(APPS_BYPASS_VPN)
                     )
                 }
+            } else if (modulesStatus.mode == OperationMode.VPN_MODE) {
+                //Update excluded apps when returning from UnlockTorAppsFragment
+                val preferences = preferenceRepository.get()
+                val appsBypassVpnSaved = preferences.getStringSetPreference(APPS_BYPASS_VPN)
+                if (appsBypassVpnSaved != appsBypassVpn) {
+                    appsBypassVpn.clear()
+                    appsBypassVpn.addAll(appsBypassVpnSaved)
+                }
             }
 
             val builder = InstalledApplicationsManager.Builder()
@@ -148,8 +163,13 @@ class FirewallViewModel @Inject constructor(
                 if (existing == null) {
                     createFirewallAppModel(applicationData)
                 } else if (existing.applicationData.archived != applicationData.archived
-                    || existing.applicationData.disabled != applicationData.disabled) {
-                    existing.copy(applicationData = applicationData)
+                    || existing.applicationData.disabled != applicationData.disabled
+                    || existing.bypassVPN && !appsBypassVpn.contains(applicationData.pack)
+                    || !existing.bypassVPN && appsBypassVpn.contains(applicationData.pack)) {
+                    existing.copy(
+                        applicationData = applicationData,
+                        bypassVPN = appsBypassVpn.contains(applicationData.pack)
+                    )
                 } else {
                     existing
                 }

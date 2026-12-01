@@ -6,6 +6,9 @@ import android.os.Looper
 import androidx.fragment.app.Fragment
 import androidx.fragment.app.FragmentActivity
 import androidx.fragment.app.FragmentHostCallback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.Job
@@ -31,6 +34,7 @@ import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_BYPASS_VP
 import java.lang.reflect.Proxy
 import java.util.Collections
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class AppsRefreshTest {
@@ -80,6 +84,11 @@ class AppsRefreshTest {
                 "getDeviceApps", Set::class.java, Boolean::class.javaPrimitiveType
             ).apply { isAccessible = true }
             val task = UnlockTorAppsFragment::class.java.getDeclaredField("refreshTask").apply { isAccessible = true }
+            val notifications = AtomicInteger()
+            val owner = object : LifecycleOwner {
+                val registry = LifecycleRegistry(this)
+                override val lifecycle: Lifecycle get() = registry
+            }
             try {
                 instrumentation.runOnMainSync {
                     modules.mode = OperationMode.PROXY_MODE
@@ -88,6 +97,12 @@ class AppsRefreshTest {
                         override fun onGetHost() = activity
                     }
                     Fragment::class.java.getDeclaredField("mHost").apply { isAccessible = true }.set(fragment, host)
+                    Fragment::class.java.getDeclaredField("mFragmentManager").apply { isAccessible = true }
+                        .set(fragment, activity.supportFragmentManager)
+                    owner.registry.currentState = Lifecycle.State.CREATED
+                    activity.supportFragmentManager.setFragmentResultListener(
+                        UnlockTorAppsFragment.SETTINGS_CHANGED, owner
+                    ) { _, _ -> notifications.incrementAndGet() }
                     refresh.invoke(fragment, Collections.emptySet<String>(), false)
                 }
                 scan.awaitScan()
@@ -96,6 +111,7 @@ class AppsRefreshTest {
                     assertEquals(setOf("12345"), saved[fragment.unlockAppsStr])
                     assertEquals(setOf("12345"), saved[APPS_DIRECT_UDP])
                     assertEquals(setOf("example.edited"), saved[APPS_BYPASS_VPN])
+                    assertEquals("A stopped firewall must not receive the result yet", 0, notifications.get())
                 }
                 scan.failScan()
                 runBlocking { withTimeout(10_000) { (task.get(fragment) as Job).join() } }
@@ -105,11 +121,18 @@ class AppsRefreshTest {
                     fragment.onStop()
                     assertEquals(setOf("12345"), saved[fragment.unlockAppsStr])
                     assertEquals(setOf("example.edited"), saved[APPS_BYPASS_VPN])
+                    // Saving again without edits must not lose the notification from the first stop.
+                    owner.registry.currentState = Lifecycle.State.STARTED
+                    assertEquals("Returning must deliver the pending settings change", 1, notifications.get())
+                    owner.registry.currentState = Lifecycle.State.CREATED
+                    owner.registry.currentState = Lifecycle.State.STARTED
+                    assertEquals("A consumed notification must not refresh twice", 1, notifications.get())
                 }
             } finally {
                 scope.cancel()
                 instrumentation.runOnMainSync {
                     modules.mode = mode
+                    owner.registry.currentState = Lifecycle.State.DESTROYED
                     fragment.handler.get().removeCallbacksAndMessages(null)
                 }
             }

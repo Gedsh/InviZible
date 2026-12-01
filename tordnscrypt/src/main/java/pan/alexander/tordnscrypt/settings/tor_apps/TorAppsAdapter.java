@@ -19,6 +19,8 @@
 
 package pan.alexander.tordnscrypt.settings.tor_apps;
 
+import static android.view.View.GONE;
+import static android.view.View.VISIBLE;
 import static androidx.recyclerview.widget.RecyclerView.NO_POSITION;
 
 import static pan.alexander.tordnscrypt.proxy.ProxyFragmentKt.CLEARNET_APPS_FOR_PROXY;
@@ -35,6 +37,7 @@ import android.widget.ImageView;
 import android.widget.TextView;
 
 import androidx.annotation.NonNull;
+import androidx.appcompat.widget.AppCompatTextView;
 import androidx.appcompat.widget.SwitchCompat;
 import androidx.cardview.widget.CardView;
 import androidx.core.content.ContextCompat;
@@ -100,6 +103,7 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
 
         private final MaterialCardView cardTorApps;
         private final ImageView imgTorApp;
+        private final AppCompatTextView tvExcludedEntirely;
         private final TextView tvTorAppName;
         private final TextView tvTorAppPackage;
         private final SwitchCompat swTorApp;
@@ -115,6 +119,7 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
             cardTorApps = itemView.findViewById(R.id.cardTorApp);
 
             imgTorApp = itemView.findViewById(R.id.imgTorApp);
+            tvExcludedEntirely = itemView.findViewById(R.id.tvExcludedEntirely);
 
             tvTorAppName = itemView.findViewById(R.id.tvTorAppName);
             tvTorAppPackage = itemView.findViewById(R.id.tvTorAppPackage);
@@ -125,17 +130,17 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
             chipTorAppExcludeFromAll = itemView.findViewById(R.id.chipTorAppExcludeFromAll);
             if (fragment.unlockAppsStr.equals(CLEARNET_APPS_FOR_PROXY)) {
 
-                swTorApp.setVisibility(View.VISIBLE);
+                swTorApp.setVisibility(VISIBLE);
                 swTorApp.setFocusable(false);
                 swTorApp.setOnClickListener(this);
 
-                chipTorAppExclude.setVisibility(View.GONE);
-                chipTorAppDirectUdp.setVisibility(View.GONE);
-                chipTorAppExcludeFromAll.setVisibility(View.GONE);
+                chipTorAppExclude.setVisibility(GONE);
+                chipTorAppDirectUdp.setVisibility(GONE);
+                chipTorAppExcludeFromAll.setVisibility(GONE);
 
 
             } else {
-                swTorApp.setVisibility(View.GONE);
+                swTorApp.setVisibility(GONE);
 
                 chipTorAppExclude.setFocusable(true);
                 chipTorAppDirectUdp.setFocusable(true);
@@ -172,6 +177,11 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
                 tvTorAppName.setTextColor(ContextCompat.getColor(context, R.color.textModuleStatusColorStopped));
             }
             imgTorApp.setImageDrawable(app.getIcon());
+            if (app.getExcludeFromAll()) {
+                tvExcludedEntirely.setVisibility(VISIBLE);
+            } else {
+                tvExcludedEntirely.setVisibility(GONE);
+            }
 
             StringBuilder description = new StringBuilder();
             if (app.getArchived()) {
@@ -208,22 +218,22 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
 
                 if (app.getExcludeFromAll() && !isRootMode()) {
                     animateLayoutChanges();
-                    chipTorAppExclude.setVisibility(View.GONE);
-                    chipTorAppDirectUdp.setVisibility(View.GONE);
+                    chipTorAppExclude.setVisibility(GONE);
+                    chipTorAppDirectUdp.setVisibility(GONE);
                 } else if (app.getTorifyApp() && fragment.unlockAppsStr.equals(CLEARNET_APPS)
                         || !app.getTorifyApp() && fragment.unlockAppsStr.equals(UNLOCK_APPS)) {
                     animateLayoutChanges();
-                    chipTorAppExclude.setVisibility(View.VISIBLE);
-                    chipTorAppDirectUdp.setVisibility(View.GONE);
+                    chipTorAppExclude.setVisibility(VISIBLE);
+                    chipTorAppDirectUdp.setVisibility(GONE);
                 } else if (!app.getTorifyApp() && fragment.unlockAppsStr.equals(CLEARNET_APPS)
                         || app.getTorifyApp() && fragment.unlockAppsStr.equals(UNLOCK_APPS)) {
                     animateLayoutChanges();
-                    chipTorAppExclude.setVisibility(View.VISIBLE);
-                    chipTorAppDirectUdp.setVisibility(View.VISIBLE);
+                    chipTorAppExclude.setVisibility(VISIBLE);
+                    chipTorAppDirectUdp.setVisibility(VISIBLE);
                 } else if (!app.getExcludeFromAll() || isRootMode()) {
                     animateLayoutChanges();
-                    chipTorAppExclude.setVisibility(View.VISIBLE);
-                    chipTorAppDirectUdp.setVisibility(View.VISIBLE);
+                    chipTorAppExclude.setVisibility(VISIBLE);
+                    chipTorAppDirectUdp.setVisibility(VISIBLE);
                 }
 
                 if (!isRootMode() && app.getExcludeFromAll()) {
@@ -235,7 +245,7 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
                 }
 
                 if (isRootMode()) {
-                    chipTorAppExcludeFromAll.setVisibility(View.GONE);
+                    chipTorAppExcludeFromAll.setVisibility(GONE);
                 }
             }
         }
@@ -259,11 +269,11 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
 
             int id = v.getId();
             if (id == R.id.cardTorApp || id == R.id.swTorApp) {
-                if (chipTorAppExclude.getVisibility() == View.VISIBLE) {
+                if (chipTorAppExclude.getVisibility() == VISIBLE) {
                     toggleTorifyApp(position);
-                } else if (chipTorAppDirectUdp.getVisibility() == View.VISIBLE) {
+                } else if (chipTorAppDirectUdp.getVisibility() == VISIBLE) {
                     toggleDirectUdp(position);
-                } else if (chipTorAppExcludeFromAll.getVisibility() == View.VISIBLE) {
+                } else if (chipTorAppExcludeFromAll.getVisibility() == VISIBLE) {
                     toggleExcludeFromAll(position);
                 } else {
                     toggleTorifyApp(position);

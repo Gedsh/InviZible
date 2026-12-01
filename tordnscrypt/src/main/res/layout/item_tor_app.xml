@@ -42,19 +42,40 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent">
 
-            <androidx.appcompat.widget.AppCompatImageView
-                android:id="@+id/imgTorApp"
+            <FrameLayout
+                android:id="@+id/frameTorApp"
                 android:layout_width="60dp"
                 android:layout_height="60dp"
-                android:layout_gravity="center|top"
-                android:adjustViewBounds="true"
-                android:contentDescription="Application"
-                android:cropToPadding="true"
-                android:scaleType="fitCenter"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintStart_toStartOf="parent"
-                app:layout_constraintTop_toTopOf="parent"
-                tools:src="@mipmap/ic_launcher" />
+                app:layout_constraintTop_toTopOf="parent">
+
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/imgTorApp"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="center|top"
+                    android:adjustViewBounds="true"
+                    android:contentDescription="Application"
+                    android:cropToPadding="true"
+                    android:scaleType="fitCenter"
+                    tools:src="@mipmap/ic_launcher" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/tvExcludedEntirely"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:maxLines="2"
+                    android:rotation="-45"
+                    android:text="@string/firewall_excluded"
+                    android:textColor="@color/colorAlert"
+                    android:textIsSelectable="false"
+                    android:textStyle="bold"
+                    android:visibility="gone"
+                    app:autoSizeMinTextSize="4sp"
+                    app:autoSizeTextType="uniform" />
+            </FrameLayout>
 
             <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/tvTorAppName"
@@ -66,7 +87,7 @@
                 android:textStyle="bold"
                 app:layout_constraintBottom_toTopOf="@+id/tvTorAppPackage"
                 app:layout_constraintEnd_toStartOf="@+id/swTorApp"
-                app:layout_constraintStart_toEndOf="@+id/imgTorApp"
+                app:layout_constraintStart_toEndOf="@+id/frameTorApp"
                 app:layout_constraintTop_toTopOf="parent"
                 tools:text="InviZible Pro" />
 
@@ -78,7 +99,7 @@
                 android:textAlignment="center"
                 app:layout_constraintBottom_toBottomOf="parent"
                 app:layout_constraintEnd_toStartOf="@+id/swTorApp"
-                app:layout_constraintStart_toEndOf="@+id/imgTorApp"
+                app:layout_constraintStart_toEndOf="@+id/frameTorApp"
                 app:layout_constraintTop_toBottomOf="@+id/tvTorAppName"
                 tools:text="pan.alexander.tordnscrypt" />
 

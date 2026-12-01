@@ -191,6 +191,7 @@ class FirewallAdapter(
         val context: Context = itemView.context
 
         private val cardAppFirewall = itemView.findViewById<MaterialCardView>(R.id.cardAppFirewall)
+        private val tvExcludedEntirely = itemView.findViewById<TextView>(R.id.tvExcludedEntirely)
         private val imgAppIconFirewall = itemView.findViewById<ImageView>(R.id.imgAppIconFirewall)
         private val btnLanFirewall = itemView.findViewById<AppCompatImageButton>(R.id.btnLanFirewall)
             ?.also { it.setOnClickListener(this) }
@@ -213,6 +214,7 @@ class FirewallAdapter(
             val appFirewall = getItem(position)
 
             cardAppFirewall?.strokeColor = if (appFirewall.bypassed) colorRed else Color.TRANSPARENT
+            tvExcludedEntirely.visibility = if (appFirewall.bypassed) View.VISIBLE else View.GONE
             imgAppIconFirewall?.setImageDrawable(appFirewall.icon)
             val description = StringBuilder().apply {
                 append(appFirewall.label)
@@ -248,15 +250,12 @@ class FirewallAdapter(
             btnLanFirewall?.apply {
                 when{
                     appFirewall.bypassed -> {
-                        isEnabled = false
                         setTint(colorIconGreen)
                     }
                     appFirewall.lan -> {
-                        isEnabled = true
                         setTint(colorIconGreen)
                     }
                     else -> {
-                        isEnabled = true
                         setTint(colorIconWhite)
                     }
                 }
@@ -265,15 +264,12 @@ class FirewallAdapter(
             btnWifiFirewall?.apply {
                 when{
                     appFirewall.bypassed -> {
-                        isEnabled = false
                         setTint(colorIconGreen)
                     }
                     appFirewall.wifi -> {
-                        isEnabled = true
                         setTint(colorIconGreen)
                     }
                     else -> {
-                        isEnabled = true
                         setTint(colorIconWhite)
                     }
                 }
@@ -282,7 +278,6 @@ class FirewallAdapter(
             btnGsmFirewall?.apply {
                 when{
                     appFirewall.bypassed -> {
-                        isEnabled = false
                         setTint(colorIconGreen)
                     }
                     appFirewall.gsm -> {
@@ -299,15 +294,12 @@ class FirewallAdapter(
             btnRoamingFirewall?.apply {
                 when{
                     appFirewall.bypassed -> {
-                        isEnabled = false
                         setTint(colorIconGreen)
                     }
                     appFirewall.roaming -> {
-                        isEnabled = true
                         setTint(colorIconGreen)
                     }
                     else -> {
-                        isEnabled = true
                         setTint(colorIconWhite)
                     }
                 }
@@ -316,15 +308,12 @@ class FirewallAdapter(
             btnVpnFirewall?.apply {
                 when{
                     appFirewall.bypassed -> {
-                        isEnabled = false
                         setTint(colorIconGreen)
                     }
                     appFirewall.vpn -> {
-                        isEnabled = true
                         setTint(colorIconGreen)
                     }
                     else -> {
-                        isEnabled = true
                         setTint(colorIconWhite)
                     }
                 }

@@ -89,6 +89,8 @@ public class UnlockTorAppsFragment extends Fragment
         implements InstalledApplicationsManager.OnAppAddListener,
         ChipGroup.OnCheckedChangeListener, SearchView.OnQueryTextListener {
 
+    public static final String SETTINGS_CHANGED = "tor_apps_settings_changed";
+
     private Chip chipTorAppsUser;
     private Chip chipTorAppsSystem;
     private Chip chipTorAppsAll;
@@ -145,6 +147,7 @@ public class UnlockTorAppsFragment extends Fragment
     public void onCreate(@Nullable Bundle savedInstanceState) {
         App.getInstance().getDaggerComponent().inject(this);
         super.onCreate(savedInstanceState);
+        setHasOptionsMenu(true);
 
         Context context = getActivity();
 
@@ -338,6 +341,8 @@ public class UnlockTorAppsFragment extends Fragment
         if (!settingsChanged) {
             return;
         }
+
+        getParentFragmentManager().setFragmentResult(SETTINGS_CHANGED, new Bundle());
 
         Toast.makeText(context, getString(R.string.toastSettings_saved), Toast.LENGTH_SHORT).show();
 

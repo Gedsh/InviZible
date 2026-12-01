@@ -14,12 +14,11 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings;
 
-import androidx.activity.EdgeToEdge;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.ActionBar;
 import androidx.appcompat.widget.SearchView;
@@ -45,7 +44,6 @@ import pan.alexander.tordnscrypt.LangAppCompatActivity;
 import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.dialogs.progressDialogs.PleaseWaitProgressDialog;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
-import pan.alexander.tordnscrypt.proxy.ProxyFragment;
 import pan.alexander.tordnscrypt.settings.dnscrypt_servers.PreferencesDNSCryptServers;
 import pan.alexander.tordnscrypt.settings.dnscrypt_settings.PreferencesDNSFragment;
 import pan.alexander.tordnscrypt.settings.firewall.FirewallFragment;
@@ -81,9 +79,6 @@ public class SettingsActivity extends LangAppCompatActivity {
     public DialogFragment dialogFragment;
     public PreferencesTorFragment preferencesTorFragment;
     private SettingsParser settingsParser;
-    private PreferencesDNSFragment preferencesDNSFragment;
-    private UnlockTorAppsFragment unlockTorAppsFragment;
-    private boolean showMenu;
 
 
     @SuppressLint("NewApi")
@@ -230,12 +225,8 @@ public class SettingsActivity extends LangAppCompatActivity {
     public void onAttachFragment(@NonNull Fragment fragment) {
         super.onAttachFragment(fragment);
 
-        if (fragment instanceof PreferencesDNSFragment) {
-            preferencesDNSFragment = (PreferencesDNSFragment) fragment;
-        } else if (fragment instanceof PreferencesTorFragment) {
+        if (fragment instanceof PreferencesTorFragment) {
             preferencesTorFragment = (PreferencesTorFragment) fragment;
-        } else if (fragment instanceof UnlockTorAppsFragment) {
-            unlockTorAppsFragment = (UnlockTorAppsFragment) fragment;
         }
     }
 
@@ -249,62 +240,36 @@ public class SettingsActivity extends LangAppCompatActivity {
         dialogFragment = null;
         preferencesTorFragment = null;
         settingsParser = null;
-        preferencesDNSFragment = null;
-        unlockTorAppsFragment = null;
     }
 
     @Override
     public boolean onCreateOptionsMenu(Menu menu) {
-        String action = null;
-        Intent intent = getIntent();
-
-        if (intent != null) {
-            action = intent.getAction();
-        }
-
-        if (Objects.equals(action, "tor_apps_unlock")
-                || Objects.equals(action, "proxy_apps_exclude")) {
+        if (getSupportFragmentManager().findFragmentById(R.id.fragment_container)
+                instanceof UnlockTorAppsFragment) {
             try {
                 getMenuInflater().inflate(R.menu.settings_menu, menu);
             } catch (Exception e) {
                 loge("SettingsActivity onCreateOptionsMenu", e);
                 throw e;
             }
-
-            showMenu = true;
             return true;
         } else {
-            showMenu = false;
             return super.onCreateOptionsMenu(menu);
         }
     }
 
     @Override
     public boolean onPrepareOptionsMenu(Menu menu) {
-        String action = null;
-        Intent intent = getIntent();
 
-        if (intent != null) {
-            action = intent.getAction();
-        }
-
-        SearchView menuSearchView;
-
-        if (showMenu) {
+        Fragment fragment = getSupportFragmentManager().findFragmentById(R.id.fragment_container);
+        if (fragment instanceof UnlockTorAppsFragment) {
             MenuItem menuSearch = menu.findItem(R.id.menu_search);
-            menuSearchView = (SearchView) menuSearch.getActionView();
+            SearchView menuSearchView = menuSearch == null ? null : (SearchView) menuSearch.getActionView();
+            if (menuSearchView != null) {
+                menuSearchView.setOnQueryTextListener((UnlockTorAppsFragment) fragment);
+            }
         } else {
             return super.onPrepareOptionsMenu(menu);
-        }
-
-        if (menuSearchView == null) {
-            return super.onPrepareOptionsMenu(menu);
-        }
-
-        if ((Objects.equals(action, "tor_apps_unlock")
-                || Objects.equals(action, "proxy_apps_exclude"))
-                && unlockTorAppsFragment != null) {
-            menuSearchView.setOnQueryTextListener(unlockTorAppsFragment);
         }
 
         return super.onPrepareOptionsMenu(menu);
@@ -326,7 +291,7 @@ public class SettingsActivity extends LangAppCompatActivity {
     public void onBackPressed() {
         List<Fragment> fragments = getSupportFragmentManager().getFragments();
         Collections.reverse(fragments);
-        for (Fragment fragment: fragments) {
+        for (Fragment fragment : fragments) {
             if (fragment instanceof OnBackPressListener) {
                 if (((OnBackPressListener) fragment).onBackPressed()) {
                     return;
