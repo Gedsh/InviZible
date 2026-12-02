@@ -1142,6 +1142,25 @@ The test APK requests both optional framework test libraries: `android.test.runn
 provides mock classes on older Android releases, while `android.test.mock` supplies
 them on newer releases. These declarations do not affect the production APK.
 
+`pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractorTest`
+covers direct connectivity probes. Each round tries at most one IPv4 destination,
+then one IPv6 destination if IPv4 fails or is absent, and stops on success. Network
+DNS addresses precede configured fallbacks within each family; duplicates are
+removed and completely failed rounds rotate through each family's candidates.
+Root mode retains IPv4-only probing. Network-provided IPv6 DNS can participate;
+the external-proxy HTTP check retains its existing behavior.
+Controlled repository failures cover false results, connection errors, timeouts,
+single-family networks, rotation, cancellation, and successful fallback without
+an intermediate offline notification. Both failed attempts return to the existing
+outer retry/backoff path. Tests use isolated preferences and make no external
+network requests; they do not establish LTE battery savings or carrier reachability.
+The Tor connectivity probe resolves only A records: a successful A response must
+not be discarded because a subsequent AAAA lookup fails. Regressions model that
+AAAA timeout, verify successful listener notification with IPv6 lookup disabled,
+and retain offline notification for an empty A result. This affects only the
+connectivity probe; normal dual-family DNS resolution and Tor's underlying IPv6
+connections remain supported.
+
 `pan.alexander.tordnscrypt.vpn.RuleInventoryTest` covers inventory reuse across
 VPN reloads. Each handler caches only UID/package/display-name identities, without
 icons or a Context, and creates fresh rules from current Tor/proxy preferences.

@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_checker
@@ -37,7 +37,6 @@ import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
 import pan.alexander.tordnscrypt.vpn.VpnUtils
 import java.io.IOException
 import java.lang.ref.WeakReference
-import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
@@ -45,6 +44,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
 
 private const val CHECK_INTERVAL_SEC = 10
 private const val ADDITIONAL_DELAY_SEC = 30
@@ -83,6 +84,8 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
 
     @Volatile
     private var task: Job? = null
+
+    private var directCheckRound = 0
 
     @Synchronized
     override fun <T : OnInternetConnectionCheckedListener> addListener(listener: T) {
@@ -138,13 +141,14 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         }
 
         task = coroutineScope.launch {
+            directCheckRound = 0
             tryCheckConnection()
         }
     }
 
     private suspend fun tryCheckConnection() {
         try {
-            withTimeout(CHECKING_LOOP_TIMEOUT_MINT * 60_000L) {
+            withTimeout(CHECKING_LOOP_TIMEOUT_MINT.minutes) {
                 while (isActive && !internetAvailable) {
 
                     checkNetworkConnection()
@@ -160,7 +164,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
                     }
 
                     val available = try {
-                        withTimeout(CHECKING_TIMEOUT_SEC * 1000L) {
+                        withTimeout(CHECKING_TIMEOUT_SEC.seconds) {
                             check(via)
                         }
                     } catch (e: SocketTimeoutException) {
@@ -218,7 +222,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
 
     private suspend fun makeDelay(delaySec: Int) {
         try {
-            delay(delaySec * 1000L)
+            delay(delaySec.seconds)
         } catch (_: Exception) {
         }
     }
@@ -232,10 +236,10 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
             Via.TOR -> {
                 logi("Checking connection via Tor")
                 dnsRepository.resolveDomainUDP(
-                    TOR_SITE_ADDRESS,
-                    true,
-                    pathVars.torDNSPort.toInt(),
-                    CHECK_SOCKET_TIMEOUT_SEC
+                    domain = TOR_SITE_ADDRESS,
+                    includeIPv6 = false,
+                    port = pathVars.torDNSPort.toInt(),
+                    timeout = CHECK_SOCKET_TIMEOUT_SEC
                 ).isNotEmpty()
             }
 
@@ -269,33 +273,41 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
                         proxyPass
                     )
                 } else {
-                    val dnsForConnectivityCheck = getNetworkDns()
-                        .plus(pathVars.dnsCryptFallbackRes.split(Regex(", ?")))
-                        .filter {
-                            if (modulesStatus.mode == OperationMode.ROOT_MODE) {
-                                !it.isIPv6()
-                            } else {
-                                true
-                            }
-                        }
-                        .shuffled()
-                        .first()
-
-                    logi("Checking connection directly using $dnsForConnectivityCheck")
-
-                    checkerRepository.checkInternetAvailableOverSocks(
-                        dnsForConnectivityCheck,
-                        PLAINTEXT_DNS_PORT,
-                        "",
-                        0,
-                        "",
-                        ""
-                    )
+                    checkDirectConnection(getNetworkDns())
                 }
 
             }
         }
 
+    }
+
+    private suspend fun checkDirectConnection(networkDns: List<String>): Boolean {
+        val candidates = (networkDns + pathVars.dnsCryptFallbackRes.split(Regex(", ?")))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val (ipv6, ipv4) = candidates.partition { it.isIPv6() }
+        val addresses = listOfNotNull(
+            ipv4.takeIf { it.isNotEmpty() }?.let { it[directCheckRound % it.size] },
+            ipv6.takeIf { it.isNotEmpty() && modulesStatus.mode != OperationMode.ROOT_MODE }
+                ?.let { it[directCheckRound % it.size] }
+        )
+        var failure: IOException? = null
+        for (address in addresses) {
+            currentCoroutineContext().ensureActive()
+            logi("Checking connection directly using $address")
+            try {
+                if (checkerRepository.checkInternetAvailableOverSocks(
+                        address, PLAINTEXT_DNS_PORT, "", 0, "", ""
+                    )) return true
+            } catch (e: IOException) {
+                failure = e
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        directCheckRound = if (directCheckRound == Int.MAX_VALUE) 0 else directCheckRound + 1
+        failure?.let { throw it }
+        return false
     }
 
     private fun getNetworkDns(): List<String> = try {
@@ -304,7 +316,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
             VpnUtils.getDefaultDNS(context)
                 .filter {
                     val dns = InetAddress.getByName(it)
-                    !dns.isLoopbackAddress && !dns.isAnyLocalAddress && dns is Inet4Address
+                    !dns.isLoopbackAddress && !dns.isAnyLocalAddress
                 }
         } else {
             emptyList()
