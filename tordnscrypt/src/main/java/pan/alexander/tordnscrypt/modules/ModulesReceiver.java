@@ -69,14 +69,17 @@ import android.net.VpnService;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Parcel;
 import android.os.PowerManager;
 import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
 
 import java.io.Serializable;
 import java.net.InetAddress;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -105,6 +108,7 @@ import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage;
 import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
@@ -427,22 +431,39 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-        }
+        builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
 
-        ConnectivityManager.NetworkCallback nc = new ConnectivityManager.NetworkCallback() {
+        ConnectivityManager.NetworkCallback nc = createNetworkCallback(cm,
+                Build.VERSION.SDK_INT < Build.VERSION_CODES.O);
+
+        if (cm != null) {
+            setNetworkAvailable(false);
+            cm.registerNetworkCallback(builder.build(), nc);
+            commonNetworkCallback = nc;
+        }
+    }
+
+    private ConnectivityManager.NetworkCallback createNetworkCallback(
+            ConnectivityManager cm, boolean trackLegacyLinks
+    ) {
+        return new ConnectivityManager.NetworkCallback() {
             private final Pattern SIGNAL_STRENGTH_PATTERN = Pattern.compile("SignalStrength: ?-(\\d+)");
             private static final int SIGNAL_STRENGTH_THRESHOLD = 20;
             private volatile Boolean connected = null;
             private final Set<Integer> validated = new HashSet<>();
             private final Map<Integer, List<InetAddress>> networkToDns = new HashMap<>();
             private final Map<Integer, String> networkToNat64 = new HashMap<>();
-            private volatile boolean dnsChanged;
+            private final Map<Network, LinkProperties> legacyLinks = new HashMap<>();
+            // A cached network can become active again without any new link properties.
+            private Network lastRecoveredNetwork;
+            private LinkProperties lastRecoveredLinks;
+            private final Object dnsRestartLock = new Object();
+            private boolean dnsChanged;
+            private String desiredNat64 = "";
+            private Object restartTask;
             private volatile int activeNetwork = 0;
             private final Set<Integer> networks = new HashSet<>();
             private volatile int savedSignalStrength = 0;
-            private volatile boolean restartLocked = false;
 
             @Override
             public void onAvailable(@NonNull Network network) {
@@ -457,10 +478,12 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 }
 
                 int lastActiveNetwork = activeNetwork;
-                if (networks.isEmpty()
+                boolean active = isActiveNetwork(cm, network);
+                boolean selectedNetwork = networks.isEmpty()
                         || !networks.contains(lastActiveNetwork)
-                        || isActiveNetwork(cm, network)
-                        || networkToId(cm, network) < activeNetwork) {
+                        || active
+                        || networkToId(cm, network) < activeNetwork;
+                if (selectedNetwork) {
                     activeNetwork = networkToId(cm, network);
                 }
                 
@@ -483,12 +506,18 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 connected = true;
 
                 if (isVpnMode() && !vpnRevoked) {
-                    reload("Network available", context);
+                    reload(VPNReason.NETWORK_AVAILABLE, context);
                 } else if (isRootMode()) {
                     updateIptablesRules(false);
                     resetArpScanner(true);
                 } else if (isProxyMode() || vpnRevoked) {
                     resetArpScanner(true);
+                }
+
+                // Availability can select a preferred transport before Android activates it.
+                // Keep the previous baseline so activation still reconciles cached properties.
+                if (trackLegacyLinks && active) {
+                    rememberLegacyRecovery(network);
                 }
 
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !networks.contains(networkToId(cm, network))) {
@@ -509,8 +538,29 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     return;
                 }
 
-                if (networks.isEmpty() || isActiveNetwork(cm, network)) {
-                    activeNetwork = networkToId(cm, network);
+                int networkId = networkToId(cm, network);
+                boolean legacyLinkChanged = false;
+                LinkProperties lastLink = trackLegacyLinks ? legacyLinks.get(network) : null;
+                if (trackLegacyLinks && (!linkProperties.equals(lastLink)
+                        // Older LinkProperties.equals compares only the IPs, not their prefixes/flags.
+                        || lastLink.getLinkAddresses().size() != linkProperties.getLinkAddresses().size()
+                        || !new HashSet<>(lastLink.getLinkAddresses()).containsAll(linkProperties.getLinkAddresses()))) {
+                    legacyLinkChanged = true;
+                    // Include stacked links (for example CLAT), addresses, routes and MTU.
+                    // The public SDK has no LinkProperties copy constructor.
+                    Parcel parcel = Parcel.obtain();
+                    try {
+                        linkProperties.writeToParcel(parcel, 0);
+                        parcel.setDataPosition(0);
+                        legacyLinks.put(network, LinkProperties.CREATOR.createFromParcel(parcel));
+                    } finally {
+                        parcel.recycle();
+                    }
+                }
+
+                boolean active = isActiveNetwork(cm, network);
+                if (networks.isEmpty() || active) {
+                    activeNetwork = networkId;
                     connected = true;
                 }
 
@@ -519,49 +569,31 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 // Make sure the right DNS servers are being used
                 List<InetAddress> dns = linkProperties.getDnsServers();
 
-                String nat64 = "";
-                if (isRootMode() || isDNSCryptBlockIPv6()) {
-                    nat64 = "";
-                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        && linkProperties.getNat64Prefix() != null) {
-                    nat64 = linkProperties.getNat64Prefix().toString();
-                } else if (linkProperties.toString().contains("Nat64Prefix:")) {
-                    Pattern pattern = Pattern.compile("Nat64Prefix: +(" + IPv6_REGEX_NO_BOUNDS + "/\\d+)");
-                    Matcher matcher = pattern.matcher(linkProperties.toString());
-                    if (matcher.find()) {
-                        nat64 = matcher.group(1);
-                    }
-                    if (nat64 == null) {
-                        nat64 = "";
-                    }
-                }
+                String nat64 = getNat64Prefix(linkProperties);
 
-                String lastNat64 = networkToNat64.get(networkToId(cm, network));
+                String lastNat64 = networkToNat64.get(networkId);
                 if (lastNat64 == null) {
                     lastNat64 = "";
                 }
-                networkToNat64.put(networkToId(cm, network), nat64);
+                networkToNat64.put(networkId, nat64);
 
-                List<InetAddress> lastDns = networkToDns.get(networkToId(cm, network));
-                if (lastDns == null) {
-                    lastDns = new ArrayList<>();
-                }
-                networkToDns.put(networkToId(cm, network), dns);
+                List<InetAddress> lastDns = networkToDns.get(networkId);
+                networkToDns.put(networkId, dns);
 
-                networks.add(networkToId(cm, network));
+                networks.add(networkId);
 
-                if (networkToId(cm, network) == activeNetwork &&
-                        (!networks.contains(networkToId(cm, network))
-                        || !same(lastDns, dns)
-                        || !lastNat64.equals(nat64))
-                        || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                if (networkId == activeNetwork
+                        && (legacyLinkChanged || !same(lastDns, dns) || !lastNat64.equals(nat64)
+                        || trackLegacyLinks && active && !network.equals(lastRecoveredNetwork))) {
 
                     logi("DNS cur: " + TextUtils.join(",", dns) +
-                            " prv: " + TextUtils.join(",", lastDns) +
+                            " prv: " + TextUtils.join(",", lastDns != null ? lastDns : Collections.emptyList()) +
                             " NAT64 cur: " + nat64 + " prev: " + lastNat64);
 
-                    if (isActiveNetwork(cm, network)) {
-                        manageNat64AndDns(nat64, dns, lastDns);
+                    if (active) {
+                        manageNat64AndDns(nat64, dns,
+                                trackLegacyLinks && lastRecoveredLinks != null
+                                        ? lastRecoveredLinks.getDnsServers() : lastDns);
                     }
 
                     if (isRootMode()) {
@@ -570,12 +602,16 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                     if (isVpnMode() && !vpnRevoked) {
                         setInternetAvailable(false);
-                        reload("Link properties changed", context);
+                        reload(VPNReason.LINK_PROPERTIES_CHANGED, context);
                     } else if (isRootMode() || vpnRevoked) {
                         resetArpScanner();
                         checkInternetConnection();
                     } else if (isProxyMode()) {
                         resetArpScanner();
+                    }
+
+                    if (trackLegacyLinks && active) {
+                        rememberLegacyRecovery(network);
                     }
 
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -587,52 +623,93 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
             }
 
+            private void rememberLegacyRecovery(Network network) {
+                lastRecoveredNetwork = network;
+                // Reuse the immutable snapshot; later cache updates must not change this baseline.
+                lastRecoveredLinks = legacyLinks.get(network);
+            }
+
+            private String getNat64Prefix(LinkProperties linkProperties) {
+                if (isRootMode() || isDNSCryptBlockIPv6()) {
+                    return "";
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                        && linkProperties.getNat64Prefix() != null) {
+                    return linkProperties.getNat64Prefix().toString();
+                }
+                String description = linkProperties.toString();
+                if (description.contains("Nat64Prefix:")) {
+                    Pattern pattern = Pattern.compile("Nat64Prefix: +(" + IPv6_REGEX_NO_BOUNDS + "/\\d+)");
+                    Matcher matcher = pattern.matcher(description);
+                    if (matcher.find()) {
+                        String prefix = matcher.group(1);
+                        return prefix == null ? "" : prefix;
+                    }
+                }
+                return "";
+            }
+
             private void manageNat64AndDns(
                     String nat64,
-                    List<InetAddress> dns,
-                    List<InetAddress> lastDns
+                    @Nullable List<InetAddress> dns,
+                    @Nullable List<InetAddress> lastDns
             ) {
 
                 if (nat64 == null) {
                     nat64 = "";
                 }
-                if (dns == null) {
-                    dns = new ArrayList<>();
-                }
-                if (lastDns == null) {
-                    lastDns = new ArrayList<>();
-                }
 
-                boolean restartRequested = false;
-                if (nat64.isEmpty() && isNat64Active()) {
-                    restartRequested = true;
-                } else if (!nat64.isEmpty() && (!isNat64Active() || !nat64.equals(getSavedNat64Prefix()))) {
-                    restartRequested = true;
+                synchronized (dnsRestartLock) {
+                    // Update even when this target matches the saved configuration: a pending
+                    // write may still be applying a different network's prefix.
+                    desiredNat64 = nat64;
+                    dnsChanged |= isRestartNeeded(lastDns, dns);
+                    boolean prefixChanged = nat64.isEmpty() ? isNat64Active()
+                            : !isNat64Active() || !nat64.equals(getSavedNat64Prefix());
+                    if (restartTask != null || (!prefixChanged && !dnsChanged)) {
+                        return;
+                    }
+                    Object task = new Object();
+                    restartTask = task;
+                    boolean posted = handler.get().postDelayed(() ->
+                            executor.submit("ModulesReceiver reconcile DNS", () -> {
+                                reconcileNat64AndDns(task);
+                                return null;
+                            }).invokeOnCompletion(error -> {
+                                synchronized (dnsRestartLock) {
+                                    // Also release a job cancelled before its worker starts.
+                                    if (restartTask == task) restartTask = null;
+                                }
+                                return null;
+                            }), RESTART_DNSCRYPT_DELAY_SEC * 1000);
+                    if (!posted) restartTask = null;
                 }
+            }
 
-                if (isRestartNeeded(lastDns, dns)) {
-                    dnsChanged = true;
-                    restartRequested = true;
-                }
-
-                if (restartRequested && !restartLocked) {
-                    restartLocked = true;
-                    String finalNat6 = nat64;
-                    handler.get().postDelayed(() -> {
-                        if (finalNat6.isEmpty() && isNat64Active()) {
-                            updateDNSCryptNat64Prefix(false, getSavedNat64Prefix());
-                            restartDNSCryptIfRunning();
-                        } else if (!finalNat6.isEmpty() && (!isNat64Active() || !finalNat6.equals(getSavedNat64Prefix()))) {
-                            updateDNSCryptNat64Prefix(true, finalNat6);
-                            restartDNSCryptIfRunning();
-                        } else if (dnsChanged) {
-                            restartDNSCryptIfRunning();
-                        }
-                        restartLocked = false;
+            private void reconcileNat64AndDns(Object task) {
+                boolean restart = false;
+                while (true) {
+                    String prefix;
+                    synchronized (dnsRestartLock) {
+                        prefix = desiredNat64;
+                        restart |= dnsChanged;
                         dnsChanged = false;
-                    }, RESTART_DNSCRYPT_DELAY_SEC * 1000);
-
+                    }
+                    // One worker owns all writes; callbacks never wait for file I/O.
+                    if (prefix.isEmpty() && isNat64Active()) {
+                        restart |= updateDNSCryptNat64Prefix(false, getSavedNat64Prefix());
+                    } else if (!prefix.isEmpty()
+                            && (!isNat64Active() || !prefix.equals(getSavedNat64Prefix()))) {
+                        restart |= updateDNSCryptNat64Prefix(true, prefix);
+                    }
+                    synchronized (dnsRestartLock) {
+                        if (prefix.equals(desiredNat64) && !dnsChanged) {
+                            if (restartTask == task) restartTask = null;
+                            break;
+                        }
+                    }
                 }
+                if (restart) restartDNSCryptIfRunning();
             }
 
             @Override
@@ -642,7 +719,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     return;
                 }
 
-                if (networks.isEmpty() || isActiveNetwork(cm, network)) {
+                boolean legacyHandover = trackLegacyLinks && !network.equals(lastRecoveredNetwork);
+                boolean active = isActiveNetwork(cm, network);
+                if (networks.isEmpty() || active) {
                     activeNetwork = networkToId(cm, network);
                     connected = true;
                 }
@@ -651,10 +730,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 setNetworkAvailable(true);
 
-                boolean networkValidated = false;
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    networkValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
-                }
+                boolean networkValidated = networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
 
                 int validatedNetworksCount = validated.size();
                 if (networkValidated) {
@@ -663,8 +739,16 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     validated.remove(networkToId(cm, network));
                 }
 
-                if ((lastConnected == null || !lastConnected || validatedNetworksCount != validated.size())
-                        && isActiveNetwork(cm, network)) {
+                if ((lastConnected == null || !lastConnected || validatedNetworksCount != validated.size()
+                        || legacyHandover) && active) {
+
+                    if (legacyHandover) {
+                        LinkProperties cached = legacyLinks.get(network);
+                        if (cached != null) {
+                            manageNat64AndDns(getNat64Prefix(cached), cached.getDnsServers(),
+                                    lastRecoveredLinks == null ? null : lastRecoveredLinks.getDnsServers());
+                        }
+                    }
 
                     if (isVpnMode()) {
                         if (vpnRevoked) {
@@ -672,7 +756,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                             checkInternetConnection();
                         } else {
                             setInternetAvailable(false);
-                            reload("Connected state changed", context);
+                            reload(VPNReason.CONNECTED_STATE_CHANGED, context);
                         }
                         logi("ModulesReceiver changed capabilities=" + network);
                     } else if (isRootMode()) {
@@ -683,6 +767,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     } else if (isProxyMode()) {
                         resetArpScanner();
                         logi("ModulesReceiver changed capabilities=" + network);
+                    }
+                    if (trackLegacyLinks) {
+                        rememberLegacyRecovery(network);
                     }
                 } else if (modulesStatus.getTorState() == RUNNING
                         && (isVpnMode() || isRootMode())) {
@@ -722,6 +809,11 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     logi("ModulesReceiver lost network=" + network + " connected=false");
                 }
 
+                legacyLinks.remove(network);
+                if (network.equals(lastRecoveredNetwork)) {
+                    lastRecoveredNetwork = null;
+                    lastRecoveredLinks = null;
+                }
                 networks.remove(networkToId(cm, network));
                 int lastActiveNetwork = activeNetwork;
                 if (networks.size() == 1) {
@@ -748,7 +840,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 if (isVpnMode() && !vpnRevoked) {
                     setInternetAvailable(false);
-                    reload("Network lost", context);
+                    reload(VPNReason.NETWORK_LOST, context);
                 } else if (isVpnMode() && vpnRevoked) {
                     setInternetAvailable(false);
                     resetArpScanner(false);
@@ -774,7 +866,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 return true;
             }
 
-            boolean isRestartNeeded(List<InetAddress> last, List<InetAddress> current) {
+            boolean isRestartNeeded(
+                    @Nullable List<InetAddress> last,
+                    @Nullable List<InetAddress> current
+            ) {
                 //Do not restart after the app start or if the network does not propagate DNS
                 if (last == null || current == null) {
                     return false;
@@ -811,45 +906,42 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 return defaultPreferences.get().getBoolean(DNSCRYPT_BLOCK_IPv6, false);
             }
 
-            void updateDNSCryptNat64Prefix(boolean active, String prefix) {
-                executor.submit("ModulesReceiver updateDNSCryptNat64Prefix", () -> {
-                    boolean consumed = false;
-                    Pattern pattern = Pattern.compile("#?prefix ?= ?\\['" + IPv6_REGEX_NO_BOUNDS + "/\\d+']");
-                    List<String> conf = FileManager.readTextFileSynchronous(
+            boolean updateDNSCryptNat64Prefix(boolean active, String prefix) {
+                boolean consumed = false;
+                Pattern pattern = Pattern.compile("#?prefix ?= ?\\['" + IPv6_REGEX_NO_BOUNDS + "/\\d+']");
+                List<String> conf = FileManager.readTextFileSynchronous(
+                        context,
+                        pathVars.get().getDnscryptConfPath()
+                );
+                String prefixLine;
+                if (active) {
+                    prefixLine = "prefix = ['" + prefix + "']";
+                } else {
+                    prefixLine = "#prefix = ['" + prefix + "']";
+                }
+                if (!pattern.matcher(prefixLine).matches()) {
+                    return false;
+                }
+                for (int i = 0; i < conf.size(); i++) {
+                    String line = conf.get(i);
+                    if (pattern.matcher(line).matches() && !line.equals(prefixLine)) {
+                        conf.set(i, prefixLine);
+                        consumed = true;
+                        break;
+                    }
+                }
+
+                if (consumed) {
+                    if (!FileManager.writeTextFileSynchronous(
                             context,
-                            pathVars.get().getDnscryptConfPath()
-                    );
-                    String prefixLine;
-                    if (active) {
-                        prefixLine = "prefix = ['" + prefix + "']";
-                    } else {
-                        prefixLine = "#prefix = ['" + prefix + "']";
-                    }
-                    if (!pattern.matcher(prefixLine).matches()) {
-                        return null;
-                    }
-                    for (int i = 0; i < conf.size(); i++) {
-                        String line = conf.get(i);
-                        if (pattern.matcher(line).matches() && !line.equals(prefixLine)) {
-                            conf.set(i, prefixLine);
-                            consumed = true;
-                            break;
-                        }
-                    }
+                            pathVars.get().getDnscryptConfPath(),
+                            conf
+                    )) return false;
+                    saveNat64Active(active);
+                    saveNat64Prefix(prefix);
+                }
 
-                    if (consumed) {
-                        saveNat64Active(active);
-                        saveNat64Prefix(prefix);
-
-                        FileManager.writeTextFileSynchronous(
-                                context,
-                                pathVars.get().getDnscryptConfPath(),
-                                conf
-                        );
-                    }
-
-                    return null;
-                });
+                return consumed;
             }
 
             private void restartDNSCryptIfRunning() {
@@ -861,12 +953,6 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 }
             }
         };
-
-        if (cm != null) {
-            setNetworkAvailable(false);
-            cm.registerNetworkCallback(builder.build(), nc);
-            commonNetworkCallback = nc;
-        }
     }
 
     private boolean isPreventDnsLeaks() {
@@ -968,10 +1054,6 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
     private void idleStateChanged() {
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
-            return;
-        }
-
         PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
         if (pm != null) {
             logi("ModulesReceiver device idle=" + pm.isDeviceIdleMode());
@@ -980,7 +1062,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         if (pm != null && !pm.isDeviceIdleMode()) {
             if (isVpnMode() && !vpnRevoked) {
                 setInternetAvailable(false);
-                reload("Idle state changed", context);
+                reload(VPNReason.IDLE_STATE_CHANGED, context);
             } else if (isVpnMode() && vpnRevoked) {
                 resetArpScanner();
                 checkInternetConnection();
@@ -1019,7 +1101,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 checkInternetConnection();
             } else {
                 setInternetAvailable(false);
-                reload("Connectivity changed", context);
+                reload(VPNReason.CONNECTIVITY_CHANGED, context);
             }
 
         } else if (isRootMode()) {
@@ -1171,9 +1253,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 return;
             }
             if (Intent.ACTION_PACKAGE_ADDED.equals(intent.getAction())) {
-                reload("Package added", context);
+                reload(VPNReason.PACKAGE_ADDED, context);
             } else if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())) {
-                reload("Package deleted", context);
+                reload(VPNReason.PACKAGE_REMOVED, context);
             }
         } else if (isRootMode()) {
 
@@ -1217,7 +1299,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         ) {
             defaultPreferences.get().edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
             ServiceVPNHelper.start(
-                    "ModulesReceiver start VPN service after revoke",
+                    VPNReason.VPN_REVOKE_RECOVERY,
                     context
             );
         }

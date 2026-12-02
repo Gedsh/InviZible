@@ -23,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import pan.alexander.tordnscrypt.App;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 
 /** Runs the production onStartCommand on the main thread without starting services or native workers. */
 @RunWith(AndroidJUnit4.class)
@@ -35,14 +36,17 @@ public final class ServiceVPNRecoveryTest {
         int recoveryStartId;
         long commandGeneration;
         boolean nativeRunning;
+        boolean rejectCommand;
         TestService(Context context, SharedPreferences preferences) {
             attachBaseContext(context);
             App.getInstance().getSubcomponentsManager().modulesServiceSubcomponent().inject(this);
             defaultPreferences = () -> preferences;
         }
-        @Override void queueNativeCommand(Intent intent) {
+        @Override boolean queueNativeCommand(Intent intent) {
+            if (rejectCommand) return false;
             commandGeneration = cancelNativeRetry();
             commands.add(new Intent(intent));
+            return true;
         }
         @Override boolean isNativeRunning() { return nativeRunning; }
         @Override void requestVpnRecovery(int startId) {
@@ -71,7 +75,7 @@ public final class ServiceVPNRecoveryTest {
                     () -> result.set(service.onStartCommand(intent, 0, startId)));
             return result.get();
         }
-        int command(VPNCommand command, String reason) {
+        int command(VPNCommand command, VPNReason reason) {
             return deliver(new Intent(context, ServiceVPN.class)
                     .putExtra(EXTRA_COMMAND, command).putExtra(EXTRA_REASON, reason)
                     .putExtra("showNotification", false));
@@ -98,9 +102,9 @@ public final class ServiceVPNRecoveryTest {
 
     @Test public void overlappingPackageAndAlwaysOnCleanupCannotUndoStart() {
         try (Fixture fixture = new Fixture()) {
-            assertEquals(Service.START_STICKY, fixture.command(VPNCommand.START, "MY_PACKAGE_REPLACED"));
+            assertEquals(Service.START_STICKY, fixture.command(VPNCommand.START, VPNReason.MY_PACKAGE_REPLACED));
             assertEquals(Service.START_STICKY, fixture.cleanup());
-            assertEquals(Service.START_STICKY, fixture.command(VPNCommand.START, "ALWAYS_ON_VPN"));
+            assertEquals(Service.START_STICKY, fixture.command(VPNCommand.START, VPNReason.ALWAYS_ON_VPN));
             assertEquals(Service.START_STICKY, fixture.cleanup());
             assertEquals(0, fixture.service.cleanupCalls);
             assertEquals(2, fixture.service.commands.size());
@@ -110,7 +114,7 @@ public final class ServiceVPNRecoveryTest {
 
     @Test public void cleanupCannotUndoQueuedReload() {
         try (Fixture fixture = new Fixture()) {
-            fixture.command(VPNCommand.RELOAD, "Network available");
+            fixture.command(VPNCommand.RELOAD, VPNReason.NETWORK_AVAILABLE);
             assertEquals(Service.START_STICKY, fixture.cleanup());
             assertEquals(0, fixture.service.cleanupCalls);
             assertEquals(1, fixture.service.commands.size());
@@ -127,7 +131,7 @@ public final class ServiceVPNRecoveryTest {
 
     private void assertSystemAlwaysOnPreservesCommand(VPNCommand command) {
         try (Fixture fixture = new Fixture()) {
-            fixture.command(command, "MY_PACKAGE_REPLACED");
+            fixture.command(command, VPNReason.MY_PACKAGE_REPLACED);
             assertEquals(Service.START_STICKY, fixture.alwaysOn());
             assertEquals(Service.START_STICKY, fixture.cleanup());
             assertEquals(0, fixture.service.recoveryCalls);
@@ -140,7 +144,7 @@ public final class ServiceVPNRecoveryTest {
     @Test public void nullRestartCannotUndoAcceptedStartOrReload() {
         for (VPNCommand command : new VPNCommand[]{VPNCommand.START, VPNCommand.RELOAD}) {
             try (Fixture fixture = new Fixture()) {
-                fixture.command(command, "MY_PACKAGE_REPLACED");
+                fixture.command(command, VPNReason.MY_PACKAGE_REPLACED);
                 assertEquals(Service.START_STICKY, fixture.deliver(null));
                 assertEquals(0, fixture.service.recoveryCalls);
                 assertEquals(1, fixture.service.commands.size());
@@ -154,8 +158,8 @@ public final class ServiceVPNRecoveryTest {
             assertEquals(1, fixture.service.recoveryCalls);
             assertEquals(1, fixture.service.recoveryStartId);
             assertTrue(fixture.service.commands.isEmpty());
-            fixture.command(VPNCommand.START, "MY_PACKAGE_REPLACED");
-            fixture.command(VPNCommand.STOP, "All modules stopped");
+            fixture.command(VPNCommand.START, VPNReason.MY_PACKAGE_REPLACED);
+            fixture.command(VPNCommand.STOP, VPNReason.ALL_MODULES_STOPPED);
             assertEquals(Service.START_NOT_STICKY, fixture.alwaysOn());
             assertEquals(2, fixture.service.recoveryCalls);
             assertEquals(4, fixture.service.recoveryStartId);
@@ -165,7 +169,7 @@ public final class ServiceVPNRecoveryTest {
     @Test public void failedStartOrReloadAllowsAlwaysOnRecoveryAndCleanup() {
         for (VPNCommand command : new VPNCommand[]{VPNCommand.START, VPNCommand.RELOAD}) {
             try (Fixture fixture = new Fixture()) {
-                fixture.command(command, "MY_PACKAGE_REPLACED");
+                fixture.command(command, VPNReason.MY_PACKAGE_REPLACED);
                 fixture.service.nativeStartFailed(fixture.service.commandGeneration);
                 InstrumentationRegistry.getInstrumentation().waitForIdleSync();
                 assertEquals(Service.START_NOT_STICKY, fixture.alwaysOn());
@@ -179,7 +183,7 @@ public final class ServiceVPNRecoveryTest {
 
     @Test public void failedReloadPreservesRunningTunnel() {
         try (Fixture fixture = new Fixture()) {
-            fixture.command(VPNCommand.RELOAD, "Settings changed");
+            fixture.command(VPNCommand.RELOAD, VPNReason.ARP_ATTACK_SETTINGS_CHANGED);
             fixture.service.nativeRunning = true;
             fixture.service.nativeStartFailed(fixture.service.commandGeneration);
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
@@ -193,7 +197,7 @@ public final class ServiceVPNRecoveryTest {
     @Test public void postedFailureCannotClearNewerStartOrReload() {
         for (VPNCommand command : new VPNCommand[]{VPNCommand.START, VPNCommand.RELOAD}) {
             try (Fixture fixture = new Fixture()) {
-                fixture.command(VPNCommand.START, "MY_PACKAGE_REPLACED");
+                fixture.command(VPNCommand.START, VPNReason.MY_PACKAGE_REPLACED);
                 // Hold the main thread until the newer command supersedes the posted failure.
                 InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
                     fixture.service.nativeStartFailed(fixture.service.commandGeneration);
@@ -210,10 +214,24 @@ public final class ServiceVPNRecoveryTest {
         }
     }
 
+    @Test public void rejectedConnectivityCannotProtectAStoppedServiceFromCleanup() {
+        try (Fixture fixture = new Fixture()) {
+            fixture.command(VPNCommand.STOP, VPNReason.ALL_MODULES_STOPPED);
+            fixture.service.rejectCommand = true;
+            fixture.deliver(new Intent(fixture.context, ServiceVPN.class)
+                    .putExtra(EXTRA_COMMAND, VPNCommand.RELOAD)
+                    .putExtra(EXTRA_REASON, VPNReason.NETWORK_AVAILABLE)
+                    .putExtra("showNotification", false));
+            assertEquals(Service.START_NOT_STICKY, fixture.cleanup());
+            assertEquals(1, fixture.service.cleanupCalls);
+            assertEquals(1, fixture.service.commands.size());
+        }
+    }
+
     @Test public void explicitStopAllowsRecoveryCleanup() {
         try (Fixture fixture = new Fixture()) {
-            fixture.command(VPNCommand.START, "MY_PACKAGE_REPLACED");
-            fixture.command(VPNCommand.STOP, "All modules stopped");
+            fixture.command(VPNCommand.START, VPNReason.MY_PACKAGE_REPLACED);
+            fixture.command(VPNCommand.STOP, VPNReason.ALL_MODULES_STOPPED);
             assertEquals(Service.START_NOT_STICKY, fixture.cleanup());
             assertEquals(1, fixture.service.cleanupCalls);
             assertEquals(3, fixture.service.cleanupStartId);
@@ -223,12 +241,13 @@ public final class ServiceVPNRecoveryTest {
 
     @Test public void commandlessStartWhileDisabledAllowsCleanupAfterGeneratedStop() {
         try (Fixture fixture = new Fixture()) {
-            fixture.command(VPNCommand.START, "MY_PACKAGE_REPLACED");
+            fixture.command(VPNCommand.START, VPNReason.MY_PACKAGE_REPLACED);
             assertTrue(fixture.preferences.edit().putBoolean(VPN_SERVICE_ENABLED, false).commit());
             fixture.deliver(new Intent(fixture.context, ServiceVPN.class).putExtra("showNotification", false));
             assertEquals(Service.START_NOT_STICKY, fixture.cleanup());
             assertEquals(1, fixture.service.cleanupCalls);
             assertEquals(VPNCommand.STOP, fixture.service.commands.get(1).getSerializableExtra(EXTRA_COMMAND));
+            assertEquals(VPNReason.ALWAYS_ON_VPN_DISABLED, ServiceVPN.getReason(fixture.service.commands.get(1)));
         }
     }
 }

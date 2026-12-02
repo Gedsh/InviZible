@@ -1138,6 +1138,9 @@ Both app build files register `tests/handler/src/androidTest/java` as an
 `androidTest` source directory; the checkout ignores the default `src/androidTest`.
 These app tests are separate from the `:native-tests` suite above. Select the
 appropriate app build/signing configuration for your checkout when running them.
+The test APK requests both optional framework test libraries: `android.test.runner`
+provides mock classes on older Android releases, while `android.test.mock` supplies
+them on newer releases. These declarations do not affect the production APK.
 
 `pan.alexander.tordnscrypt.vpn.RuleInventoryTest` covers inventory reuse across
 VPN reloads. Each handler caches only UID/package/display-name identities, without
@@ -1299,6 +1302,65 @@ foreign apps before the grant, so an increased app count is not required. The te
 restores preferences and closes its root service; uninstall the isolated app after
 the run to remove its permission. Without the opt-in argument, this case is skipped.
 
+On Android 6–7, link-property callbacks compare a per-network snapshot before
+requesting a reload. Identical callbacks and address reordering do not reload;
+address/prefix/flag, route, interface, MTU and stacked-link changes still do.
+DNS and NAT64 comparisons remain in place, and Android 8+ keeps its existing
+reload behavior. Snapshots are copied only on change using the public Parcelable
+API and removed on network loss; no polling or additional delayed work is added.
+`ModulesReceiverLinkPropertiesTest` exercises the real callback in controlled
+legacy and modern modes, intercepting VPN service requests. It covers duplicate
+suppression, defensive snapshots, recovery changes, inactive-network filtering,
+per-network isolation and loss/reconnect cleanup. NAT64 removal is modeled from
+the previously recorded prefix. Synthetic networks use the public Parcelable
+creator. Link-property constructors/mutators and the capabilities constructor
+are accessed reflectively inside the fixture: these members exist on Android 6,
+but were exposed in the public SDK only in Android 10/11. This avoids direct
+references to newer SDK APIs without skipping the legacy tests or suppressing
+API checks. Intent assertions use the typed AndroidX compatibility helper.
+Availability and validation recovery remain
+independent of snapshot comparison. Legacy callbacks also remember the actual
+network for which recovery was last requested. Switching between already-known
+networks triggers recovery even with identical properties and unchanged
+validation; a following duplicate callback does not repeat the handover reload.
+Tests cover selection changes first observed in link properties or capabilities.
+Availability only marks a legacy network recovered when Android reports it as
+active. Otherwise the previous recovery baseline is retained, so properties
+cached before activation still trigger recovery. Regressions cover inactive
+availability/capabilities/link callbacks followed by activation, through either
+capabilities or unchanged link properties, with one recovery and no duplicate.
+They execute pending reconciliation and verify NAT64 removal in preferences and
+the isolated DNSCrypt configuration file.
+Capabilities-first handovers reconcile cached DNS/NAT64 settings before marking
+the network recovered. The previous recovery snapshot supplies the DNS baseline,
+even if an inactive network's cache was updated meanwhile; the snapshot is reused
+without another copy and cleared on loss. Controlled regressions check that cached
+NAT64 removal and disjoint DNS changes schedule the existing DNSCrypt reconciliation
+once, with no repeat from duplicate callbacks or unrelated startup work.
+Delayed reconciliation coalesces the latest NAT64 target, including a return to
+the saved prefix before the timer fires. A single worker serializes configuration
+writes, rechecks changes arriving during I/O, and restarts DNSCrypt after writes
+complete. Regressions execute queued work against an isolated configuration file
+and assert both file and preference contents, including a handover while the
+worker is blocked on file I/O. This adds no polling or extra periodic wakeups.
+DNS restart decisions preserve the distinction between an unknown previous DNS
+list (`null`) and a known empty list. An initial observation with no previous
+DNS information does not request a DNS-based restart. With both lists known,
+different lists request a restart only when they have no server in common;
+NAT64 reconciliation remains independent of that decision. The DNS/NAT64 caches
+use the existing transport-type keys (Wi-Fi, cellular or Ethernet), whereas
+legacy link snapshots use actual `Network` objects. Availability and loss
+callbacks also compare the selected transports' cached DNS lists, so the first
+link-properties callback is not the only path that can request reconciliation.
+The DNSCrypt timer waits five seconds from the first pending request and uses
+the latest reconciliation state; this is separate from VPN reload coalescing.
+Live Wi-Fi-to-cellular and cellular-to-Wi-Fi transitions showed one DNSCrypt
+restart request per profile per transition after this delay. These observations
+do not establish every callback ordering or older Android handover behavior.
+The callback regressions also pass on Android 7 using its actual framework
+classes. Controlled tests do not establish Android 6 runtime or live CLAT/NAT64
+handover behavior.
+
 `pan.alexander.tordnscrypt.modules.ModulesReceiverPackageTest` exercises package
 change handling and records the real VPN helper's service requests. In VPN mode,
 `PACKAGE_REMOVED` and `PACKAGE_ADDED` events with `EXTRA_REPLACING=true` do not
@@ -1317,7 +1379,33 @@ optional refresh setting is disabled. Replacement events do not suppress a
 subsequent real uninstall. These tests run no root commands or discovery tasks;
 they verify scheduling, not application of rules to the device's firewall.
 
-The same app instrumentation source directory also contains fifteen boot-recovery
+VPN start, stop and reload callers pass `VPNReason` enum values through the existing
+helper methods and intent extra. Logs use enum names. Connectivity recovery reasons
+are `NETWORK_AVAILABLE`, `LINK_PROPERTIES_CHANGED`, `CONNECTED_STATE_CHANGED` and
+`INTERNET_AVAILABLE`. These reloads wait for a two-second quiet window, capped at five
+seconds per pending burst. Other reasons remain immediate. Missing, legacy string
+or incorrectly typed extras become `UNKNOWN`; no string matching is performed.
+Regressions round-trip every reason through an Intent parcel for START, STOP and
+RELOAD, verify invalid-extra fallback and immediate handling of all non-connectivity
+reasons, and ensure a connectivity reason cannot delay explicit START.
+Reload preparation reads
+the latest state. Notifications during an executing reload produce at most one
+pending follow-up. Ordinary policy reloads, network loss and firewall network-group
+changes bypass this delay. STOP retains its existing scheduling and immediately
+cancels pending connectivity work (including immediate firewall network-group
+reloads) and cleanup retries; late connectivity requests
+cannot undo it. Explicit START or ordinary RELOAD can resume normal processing.
+Handler regressions cover bursts, continuous notifications, in-flight follow-ups,
+policy priority and stop cancellation, including cancellation of an immediate
+connectivity reload queued behind a busy handler. Later routine notifications
+cannot postpone an immediate reload. A confirmation regression runs the real
+internet-check callback and VPN helper into the handler queue: repeated successful
+confirmations retain the quiet window and cannot cancel STOP. JNI availability
+notification remains immediate. Receiver tests check the request reasons,
+and service recovery tests ensure rejected requests cannot protect a stopped
+service from cleanup. Coalescing adds no polling or periodic timer.
+
+The same app instrumentation source directory also contains boot-recovery
 regressions. `BootCompleteManagerTest` records service requests without launching
 them and verifies that VPN/TTL recovery targets the manifest-declared `ServiceVPN`,
 while other modes only target `ModulesService`. `ServiceVPNRecoveryTest` runs the

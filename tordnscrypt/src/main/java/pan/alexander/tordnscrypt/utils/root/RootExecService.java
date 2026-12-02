@@ -59,6 +59,7 @@ import pan.alexander.tordnscrypt.di.SharedPreferencesModule;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper;
 
 @SuppressLint("UnsafeOptInUsageWarning")
@@ -263,7 +264,7 @@ public class RootExecService extends Service
                 || modulesStatus.getFirewallState() == RUNNING) {
             defaultPreferences.get().edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
             ServiceVPNHelper.start(
-                    "Root exec service start VPN service after root console failed",
+                    VPNReason.ROOT_CONSOLE_FAILED,
                     this
             );
         }

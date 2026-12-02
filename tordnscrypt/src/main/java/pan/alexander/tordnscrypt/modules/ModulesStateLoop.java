@@ -20,7 +20,6 @@
 package pan.alexander.tordnscrypt.modules;
 
 import android.annotation.SuppressLint;
-import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.VpnService;
 import android.os.Build;
@@ -51,6 +50,7 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.connectivitycheck.ConnectivityCheckManager;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.workers.UpdateIPsManager;
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper;
 
@@ -447,10 +447,10 @@ public class ModulesStateLoop implements Runnable,
                 if (vpnServiceEnabled &&
                         dnsCryptState == STOPPED && torState == STOPPED
                         && (firewallState == STOPPED || firewallState == STOPPING)) {
-                    ServiceVPNHelper.stop("All modules stopped", modulesService);
+                    ServiceVPNHelper.stop(VPNReason.ALL_MODULES_STOPPED, modulesService);
                     modulesVersions.get().refreshVersions(modulesService);
                 } else if (vpnServiceEnabled) {
-                    ServiceVPNHelper.reload("Modules state changed", modulesService);
+                    ServiceVPNHelper.reload(VPNReason.MODULES_STATE_CHANGED, modulesService);
                 } else {
                     startVPNService();
                 }
@@ -460,17 +460,17 @@ public class ModulesStateLoop implements Runnable,
 
             if (isFixTTL()) {
                 if (((dnsCryptState == STOPPED && torState == STOPPED) || useModulesWithRoot) && vpnServiceEnabled) {
-                    ServiceVPNHelper.stop("All modules stopped", modulesService);
+                    ServiceVPNHelper.stop(VPNReason.ALL_MODULES_STOPPED, modulesService);
                 } else if (vpnServiceEnabled
                         /*Do not reload service during ARP attack to prevent loop*/
                         && !ArpScanner.getDhcpGatewayAttackDetected()
                         && !ArpScanner.getArpAttackDetected()) {
-                    ServiceVPNHelper.reload("TTL is fixed", modulesService);
+                    ServiceVPNHelper.reload(VPNReason.TTL_FIXED, modulesService);
                 } else {
                     startVPNService();
                 }
             } else if ((operationMode == ROOT_MODE || operationMode == PROXY_MODE) && vpnServiceEnabled) {
-                ServiceVPNHelper.stop("TTL stop fixing", modulesService);
+                ServiceVPNHelper.stop(VPNReason.TTL_FIX_STOPPED, modulesService);
             }
 
             //Avoid too frequent iptables update
@@ -563,7 +563,7 @@ public class ModulesStateLoop implements Runnable,
                         || modulesStatus.getFirewallState() == RUNNING)
                         && VpnService.prepare(modulesService) == null) {
                     sharedPreferences.edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
-                    ServiceVPNHelper.start("ModulesStateLoop start VPN service", modulesService);
+                    ServiceVPNHelper.start(VPNReason.MODULES_STATE_LOOP_START_VPN_SERVICE, modulesService);
                 }
             }, 10000);
         }
@@ -640,7 +640,7 @@ public class ModulesStateLoop implements Runnable,
         //If DNSCrypt is ready, app will use DNSCrypt DNS instead of Tor Exit node DNS in VPN mode
         if (ready && !savedReady && modulesStatus.isTorReady()
                 && (modulesStatus.getMode() == VPN_MODE || isFixTTL())) {
-            ServiceVPNHelper.reload("Use DNSCrypt DNS instead of Tor", modulesService);
+            ServiceVPNHelper.reload(VPNReason.DNSCRYPT_DNS_SELECTED, modulesService);
         }
     }
 
@@ -685,7 +685,7 @@ public class ModulesStateLoop implements Runnable,
 
             if (modulesStatus.getMode() == VPN_MODE || isFixTTL()) {
                 modulesStatus.setSystemDNSAllowed(false);
-                ServiceVPNHelper.reload("DNSCrypt Deny system DNS", modulesService);
+                ServiceVPNHelper.reload(VPNReason.DNSCRYPT_DENY_SYSTEM_DNS, modulesService);
             }
         }
     }

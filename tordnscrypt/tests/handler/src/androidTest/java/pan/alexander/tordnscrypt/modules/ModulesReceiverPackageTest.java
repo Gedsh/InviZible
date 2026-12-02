@@ -14,6 +14,7 @@ import android.content.SharedPreferences;
 import android.net.Uri;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.core.content.IntentCompat;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
@@ -27,6 +28,7 @@ import java.util.List;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPN;
 
 /** Exercises package handling and the real VPN helper without starting services. */
@@ -73,11 +75,11 @@ public final class ModulesReceiverPackageTest {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
         }
 
-        void assertReload(int index, String reason) {
+        void assertReload(int index, VPNReason reason) {
             Intent command = commands.get(index);
             assertEquals(ServiceVPN.class.getName(), command.getComponent().getClassName());
             assertEquals(VPNCommand.RELOAD, command.getSerializableExtra("Command"));
-            assertEquals(reason, command.getStringExtra("Reason"));
+            assertEquals(reason, IntentCompat.getSerializableExtra(command, "Reason", VPNReason.class));
         }
 
         @Override public void close() {
@@ -108,7 +110,7 @@ public final class ModulesReceiverPackageTest {
         try (Fixture fixture = new Fixture()) {
             fixture.deliver(Intent.ACTION_PACKAGE_ADDED, "example.installed", false);
             assertEquals(1, fixture.commands.size());
-            fixture.assertReload(0, "Package added");
+            fixture.assertReload(0, VPNReason.PACKAGE_ADDED);
         }
     }
 
@@ -116,7 +118,7 @@ public final class ModulesReceiverPackageTest {
         try (Fixture fixture = new Fixture()) {
             fixture.deliver(Intent.ACTION_PACKAGE_REMOVED, "example.removed", false);
             assertEquals(1, fixture.commands.size());
-            fixture.assertReload(0, "Package deleted");
+            fixture.assertReload(0, VPNReason.PACKAGE_REMOVED);
         }
     }
 
@@ -125,8 +127,8 @@ public final class ModulesReceiverPackageTest {
             fixture.deliver(Intent.ACTION_PACKAGE_ADDED, "example.installed", null);
             fixture.deliver(Intent.ACTION_PACKAGE_REMOVED, "example.installed", null);
             assertEquals(2, fixture.commands.size());
-            fixture.assertReload(0, "Package added");
-            fixture.assertReload(1, "Package deleted");
+            fixture.assertReload(0, VPNReason.PACKAGE_ADDED);
+            fixture.assertReload(1, VPNReason.PACKAGE_REMOVED);
         }
     }
 
@@ -136,13 +138,13 @@ public final class ModulesReceiverPackageTest {
             fixture.deliver(Intent.ACTION_PACKAGE_REMOVED, "example.second", true);
             fixture.deliver(Intent.ACTION_PACKAGE_REMOVED, "example.uninstalled", false);
             assertEquals(1, fixture.commands.size());
-            fixture.assertReload(0, "Package deleted");
+            fixture.assertReload(0, VPNReason.PACKAGE_REMOVED);
             fixture.deliver(Intent.ACTION_PACKAGE_ADDED, "example.second", true);
             fixture.deliver(Intent.ACTION_PACKAGE_ADDED, "example.first", true);
             assertEquals(1, fixture.commands.size());
             fixture.deliver(Intent.ACTION_PACKAGE_ADDED, "example.installed", false);
             assertEquals(2, fixture.commands.size());
-            fixture.assertReload(1, "Package added");
+            fixture.assertReload(1, VPNReason.PACKAGE_ADDED);
         }
     }
 }

@@ -66,6 +66,7 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.ap.ApManager;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.filemanager.FileShortener;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
 import pan.alexander.tordnscrypt.utils.workers.UpdateIPsManager;
@@ -260,11 +261,11 @@ public class BootCompleteManager {
                 handler.get().postDelayed(() -> {
                     defaultPreferences.edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
 
-                    String reason = switch (action) {
-                        case MY_PACKAGE_REPLACED -> "MY_PACKAGE_REPLACED";
-                        case ALWAYS_ON_VPN -> "ALWAYS_ON_VPN";
-                        case SHELL_SCRIPT_CONTROL -> "SHELL_SCRIPT_CONTROL";
-                        default -> "Boot complete";
+                    VPNReason reason = switch (action) {
+                        case MY_PACKAGE_REPLACED -> VPNReason.MY_PACKAGE_REPLACED;
+                        case ALWAYS_ON_VPN -> VPNReason.ALWAYS_ON_VPN;
+                        case SHELL_SCRIPT_CONTROL -> VPNReason.SHELL_SCRIPT_CONTROL;
+                        default -> VPNReason.BOOT_COMPLETE;
                     };
 
                     ServiceVPNHelper.start(reason, context);

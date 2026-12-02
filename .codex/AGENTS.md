@@ -31,6 +31,7 @@
 - For memory or lifecycle changes, verify allocation, socket, file, and JNI-reference balance across success, failure, retry, and cleanup. Exercise allocation failure and partial initialization where relevant.
 - For concurrency changes, check overlapping start/stop/reload, cleanup completion, cancellation, stale callbacks, and resource ownership where applicable.
 - Run ASan/UBSan on supported Android devices for native memory changes. Do not use LeakSanitizer or claim sanitizer success proves there are no leaks; retain explicit resource-balance checks.
+- Check compiler and linter warnings alongside tests, including changed test sources. Use Android Lint for Android changes and appropriate native diagnostics for C/C++ changes. Inspect findings against the changed lines, fix actionable warnings introduced by the patch, and distinguish pre-existing project warnings/errors from new findings. Report checks that could not run; do not suppress warnings merely to make validation pass.
 - Do not add tests for documentation-only or trivial reversible edits unless there is behavior to verify.
 
 ## Device validation

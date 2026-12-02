@@ -37,6 +37,7 @@ import android.os.SystemClock;
 import android.widget.Toast;
 
 import androidx.annotation.Keep;
+import androidx.core.content.IntentCompat;
 
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
@@ -64,6 +65,7 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.vpn.Allowed;
 import pan.alexander.tordnscrypt.vpn.Packet;
@@ -124,6 +126,11 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
 
     static final String EXTRA_COMMAND = "Command";
     static final String EXTRA_REASON = "Reason";
+
+    static VPNReason getReason(Intent intent) {
+        VPNReason reason = IntentCompat.getSerializableExtra(intent, EXTRA_REASON, VPNReason.class);
+        return reason == null ? VPNReason.UNKNOWN : reason;
+    }
 
     @Inject
     public Lazy<PreferenceRepository> preferenceRepository;
@@ -737,6 +744,7 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
                 // Recreate intent
                 intent = new Intent(this, ServiceVPN.class);
                 intent.putExtra(EXTRA_COMMAND, VPNCommand.STOP);
+                intent.putExtra(EXTRA_REASON, VPNReason.VPN_DISABLED);
                 cmd = VPNCommand.STOP;
             }
         }
@@ -749,11 +757,12 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
                 return START_NOT_STICKY;
             } else {
                 intent.putExtra(EXTRA_COMMAND, VPNCommand.STOP);
+                intent.putExtra(EXTRA_REASON, VPNReason.ALWAYS_ON_VPN_DISABLED);
                 cmd = VPNCommand.STOP;
             }
         }
 
-        String reason = intent.getStringExtra(EXTRA_REASON);
+        VPNReason reason = getReason(intent);
         logi("VPN Start intent="
                 + intent
                 + " command="
@@ -765,18 +774,18 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
                 + " user="
                 + (pathVars.get().getAppUid() / 100000));
 
-        if (cmd == VPNCommand.START || cmd == VPNCommand.RELOAD)
-            vpnStartRequested = true;
-        else if (cmd == VPNCommand.STOP)
-            vpnStartRequested = false;
-
-        queueNativeCommand(intent);
+        if (queueNativeCommand(intent)) {
+            if (cmd == VPNCommand.START || cmd == VPNCommand.RELOAD)
+                vpnStartRequested = true;
+            else if (cmd == VPNCommand.STOP)
+                vpnStartRequested = false;
+        }
 
         return START_STICKY;
     }
 
-    void queueNativeCommand(Intent intent) {
-        commandHandler.queue(intent);
+    boolean queueNativeCommand(Intent intent) {
+        return commandHandler.queue(intent);
     }
 
     void requestVpnRecovery(int startId) {
@@ -893,7 +902,7 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
         jni_internet_is_available(available);
         if (available) {
             if (!savedInternetAvailable) {
-                reload("VPN - Internet is available due to confirmation.", this);
+                reload(VPNReason.INTERNET_AVAILABLE, this);
             }
         } else {
             logi("VPN - Internet is not available due to confirmation.");

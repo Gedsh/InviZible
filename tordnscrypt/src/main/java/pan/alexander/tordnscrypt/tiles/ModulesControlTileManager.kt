@@ -44,6 +44,7 @@ import pan.alexander.tordnscrypt.utils.Utils
 import pan.alexander.tordnscrypt.utils.Utils.isInterfaceLocked
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
+import pan.alexander.tordnscrypt.utils.enums.VPNReason
 import pan.alexander.tordnscrypt.utils.filemanager.FileShortener
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
 import pan.alexander.tordnscrypt.utils.root.RootCommands
@@ -418,7 +419,7 @@ class ModulesControlTileManager @Inject constructor(
                     it.putBoolean(VPN_SERVICE_ENABLED, true)
                     it.apply()
                 }
-                ServiceVPNHelper.start("Tile start", context)
+                ServiceVPNHelper.start(VPNReason.TILE_START, context)
             }
         }
 

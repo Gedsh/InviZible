@@ -102,6 +102,7 @@ import pan.alexander.tordnscrypt.dialogs.Registration;
 import pan.alexander.tordnscrypt.utils.enums.AccessPointState;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper;
 
 import static pan.alexander.tordnscrypt.assistance.AccelerateDevelop.accelerated;
@@ -993,7 +994,7 @@ public class MainActivity extends LangAppCompatActivity
         SharedPreferences prefs = defaultPreferences.get();
         prefs.edit().putBoolean(VPN_SERVICE_ENABLED, resultCode == RESULT_OK).apply();
         if (resultCode == RESULT_OK) {
-            ServiceVPNHelper.start("VPN Service is Prepared", this);
+            ServiceVPNHelper.start(VPNReason.VPN_PREPARED, this);
             Toast.makeText(this, getText(R.string.vpn_mode_active), Toast.LENGTH_SHORT).show();
         } else if (resultCode == RESULT_CANCELED) {
             Toast.makeText(this, getText(R.string.vpn_mode_off), Toast.LENGTH_LONG).show();

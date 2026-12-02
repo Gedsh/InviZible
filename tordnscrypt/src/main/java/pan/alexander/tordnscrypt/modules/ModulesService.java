@@ -57,6 +57,7 @@ import pan.alexander.tordnscrypt.utils.portchecker.PortChecker;
 import pan.alexander.tordnscrypt.utils.root.RootExecService;
 import pan.alexander.tordnscrypt.utils.wakelock.WakeLocksManager;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper;
 
@@ -894,7 +895,7 @@ public class ModulesService extends Service {
         }
         SharedPreferences prefs = defaultSharedPreferences.get();
         if (((operationMode == VPN_MODE) || modulesStatus.isFixTTL()) && prefs.getBoolean(VPN_SERVICE_ENABLED, false)) {
-            ServiceVPNHelper.stop("ModulesService is destroyed", this);
+            ServiceVPNHelper.stop(VPNReason.MODULES_SERVICE_DESTROYED, this);
         }
     }
 

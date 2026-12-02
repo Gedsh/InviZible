@@ -65,6 +65,7 @@ import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.integrity.Verifier;
 import pan.alexander.tordnscrypt.utils.enums.FileOperationsVariants;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.utils.filemanager.OnTextFileOperationsCompleteListener;
 import pan.alexander.tordnscrypt.utils.session.AppSessionStore;
@@ -440,7 +441,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
                             && !modulesStatus.isUseModulesWithRoot();
                     if (fixTTL) {
                         //Manually reload the VPN service because setIptablesRulesUpdateRequested does not do this in case of an ARP attack detected
-                        ServiceVPNHelper.reload("Internet blocking settings for ARP attacks changed", context);
+                        ServiceVPNHelper.reload(VPNReason.ARP_ATTACK_SETTINGS_CHANGED, context);
                     }
                     modulesStatus.setIptablesRulesUpdateRequested(context, true);
 
@@ -451,7 +452,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
                         && !modulesStatus.isUseModulesWithRoot();
                 if (fixTTL) {
                     //Manually reload the VPN service because setIptablesRulesUpdateRequested does not do this in case of an ARP attack detected
-                    ServiceVPNHelper.reload("Internet blocking settings for ARP attacks changed", context);
+                    ServiceVPNHelper.reload(VPNReason.ARP_ATTACK_SETTINGS_CHANGED, context);
                 }
                 modulesStatus.setIptablesRulesUpdateRequested(context, true);
                 break;

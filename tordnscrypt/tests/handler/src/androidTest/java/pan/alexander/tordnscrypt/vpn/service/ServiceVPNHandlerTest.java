@@ -3,13 +3,17 @@ package pan.alexander.tordnscrypt.vpn.service;
 import static org.junit.Assert.*;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.VPN_SERVICE_ENABLED;
 import static pan.alexander.tordnscrypt.vpn.service.ServiceVPN.EXTRA_COMMAND;
+import static pan.alexander.tordnscrypt.vpn.service.ServiceVPN.EXTRA_REASON;
 
 import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.HandlerThread;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Parcel;
 import android.os.ParcelFileDescriptor;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -29,6 +33,10 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
+import pan.alexander.tordnscrypt.modules.ModulesStatus;
+import pan.alexander.tordnscrypt.utils.enums.ModuleState;
+import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 
 /** Exercises descriptor ownership, the production queue, cleanup retries and reload sequencing. */
 @RunWith(AndroidJUnit4.class)
@@ -119,8 +127,13 @@ public final class ServiceVPNHandlerTest {
         final CountDownLatch unblocked = new CountDownLatch(1);
         final CountDownLatch stopped = new CountDownLatch(1);
         final List<String> events = Collections.synchronizedList(new ArrayList<>());
+        final AtomicInteger networkState = new AtomicInteger();
+        final BlockingQueue<Integer> preparedStates = new LinkedBlockingQueue<>();
+        final CountDownLatch reloadPaused = new CountDownLatch(1);
+        volatile CountDownLatch reloadGate;
         volatile Thread restartThread;
         volatile boolean failStartup;
+        volatile boolean networkPolicyChanged;
         TestHandler(Looper looper, TestService service, SharedPreferences preferences) {
             super(looper, service);
             this.service = service;
@@ -135,13 +148,27 @@ public final class ServiceVPNHandlerTest {
             started.countDown();
         }
         @Override boolean shouldFixTTL() { return true; }
-        @Override ReloadPlan prepareReload(VpnPreferenceHolder preferences) { return null; }
+        @Override boolean connectivityChangesPolicy() { return networkPolicyChanged; }
+        @Override ReloadPlan prepareReload(VpnPreferenceHolder preferences) {
+            preparedStates.add(networkState.get());
+            return null;
+        }
         @Override String blockTethering() {
             events.add("block");
             blocks.incrementAndGet();
             return "tun-test";
         }
         @Override void restartVpn(ReloadPlan plan, VpnPreferenceHolder preferences) {
+            CountDownLatch gate = reloadGate;
+            if (gate != null) {
+                reloadGate = null;
+                reloadPaused.countDown();
+                try { await(gate); }
+                catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(error);
+                }
+            }
             service.owner.start(() -> {}, context -> {});
             events.add("restart");
             reloads.incrementAndGet();
@@ -160,13 +187,52 @@ public final class ServiceVPNHandlerTest {
             assertTrue(post(delivered::countDown));
             await(delivered);
         }
+        void afterConnectivityWindow() throws InterruptedException {
+            CountDownLatch delivered = new CountDownLatch(1);
+            assertTrue(postDelayed(delivered::countDown, CONNECTIVITY_RELOAD_DELAY_MS + 200));
+            await(delivered);
+        }
+    }
+
+    private static final class PausedHandler implements AutoCloseable {
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        PausedHandler(Handler handler) throws InterruptedException {
+            CountDownLatch entered = new CountDownLatch(1);
+            try {
+                assertTrue(handler.post(() -> {
+                    entered.countDown();
+                    try { await(release); }
+                    catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(error);
+                    }
+                }));
+                await(entered);
+            } catch (InterruptedException | AssertionError error) {
+                close();
+                throw error;
+            }
+        }
+
+        @Override public void close() { release.countDown(); }
     }
 
     private static final class Fixture implements AutoCloseable {
         final Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         final SharedPreferences preferences = context.getSharedPreferences("handler-regression", 0);
         final HandlerThread thread = new HandlerThread("VPN handler regression");
-        final TestService service = new TestService(context);
+        final BlockingQueue<Intent> serviceRequests = new LinkedBlockingQueue<>();
+        final TestService service = new TestService(new ContextWrapper(context) {
+            @Override public SharedPreferences getSharedPreferences(String name, int mode) {
+                return preferences;
+            }
+            @Override public ComponentName startService(Intent intent) {
+                serviceRequests.add(new Intent(intent));
+                handler.queue(intent);
+                return intent.getComponent();
+            }
+        });
         final TestHandler handler;
         Fixture() {
             assertTrue(preferences.edit().clear().putBoolean(VPN_SERVICE_ENABLED, true).commit());
@@ -178,6 +244,11 @@ public final class ServiceVPNHandlerTest {
             Intent intent = new Intent().putExtra(EXTRA_COMMAND, command);
             handler.queue(intent);
         }
+        void connectivity(int state) {
+            handler.networkState.set(state);
+            handler.queue(new Intent().putExtra(EXTRA_COMMAND, VPNCommand.RELOAD)
+                    .putExtra(EXTRA_REASON, VPNReason.NETWORK_AVAILABLE));
+        }
         @Override public void close() throws InterruptedException {
             service.owner.retire();
             service.backend.release();
@@ -187,6 +258,255 @@ public final class ServiceVPNHandlerTest {
             assertFalse("Handler leaked", thread.isAlive());
             service.owner.close();
             assertTrue(preferences.edit().clear().commit());
+        }
+    }
+
+    @Test public void internetConfirmationsCoalesceAndRespectStop() throws Exception {
+        ModulesStatus status = ModulesStatus.getInstance();
+        OperationMode savedMode = status.getMode();
+        ModuleState savedDnsState = status.getDnsCryptState();
+        try (Fixture fixture = new Fixture()) {
+            status.setMode(OperationMode.VPN_MODE);
+            status.setDnsCryptState(ModuleState.RUNNING);
+            fixture.connectivity(1);
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                fixture.service.onConnectionChecked(true);
+                fixture.service.onConnectionChecked(true);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            fixture.handler.barrier();
+            assertEquals("Confirmation must retain the pending quiet window", 0,
+                    fixture.handler.reloads.get());
+            assertEquals(1, fixture.serviceRequests.size());
+            assertEquals(VPNReason.INTERNET_AVAILABLE,
+                    ServiceVPN.getReason(fixture.serviceRequests.remove()));
+            fixture.connectivity(2);
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(2), fixture.handler.preparedStates.poll());
+
+            fixture.queue(VPNCommand.STOP);
+            long generation = fixture.service.commandGeneration;
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
+                fixture.service.onConnectionChecked(false);
+                fixture.service.onConnectionChecked(true);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertEquals(1, fixture.serviceRequests.size());
+            assertEquals("Confirmation must not cancel the accepted stop", generation,
+                    fixture.service.commandGeneration);
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+        } finally {
+            status.setMode(savedMode);
+            status.setDnsCryptState(savedDnsState);
+        }
+    }
+
+    @Test public void networkPolicyChangesBypassConnectivityDelay() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.handler.networkPolicyChanged = true;
+            fixture.connectivity(1);
+            fixture.handler.barrier();
+            assertEquals(1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(1), fixture.handler.preparedStates.poll());
+        }
+    }
+
+    @Test public void stopCancelsImmediateConnectivityReload() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            try (PausedHandler ignored = new PausedHandler(fixture.handler)) {
+                fixture.handler.networkPolicyChanged = true;
+                fixture.connectivity(1);
+                fixture.queue(VPNCommand.STOP);
+                long generation = fixture.service.commandGeneration;
+                fixture.connectivity(2);
+                assertEquals(generation, fixture.service.commandGeneration);
+            }
+            fixture.handler.barrier();
+            assertEquals("STOP must cancel connectivity work even when it is immediate", 0,
+                    fixture.handler.reloads.get());
+            await(fixture.handler.stopped);
+            assertTrue(fixture.handler.preparedStates.isEmpty());
+            assertFalse(fixture.service.owner.isRunning());
+        }
+    }
+
+    @Test public void laterConnectivityCannotDelayAnImmediateConnectivityReload() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            try (PausedHandler ignored = new PausedHandler(fixture.handler)) {
+                fixture.handler.networkPolicyChanged = true;
+                fixture.connectivity(1);
+                fixture.handler.networkPolicyChanged = false;
+                fixture.connectivity(2);
+            }
+            fixture.handler.barrier();
+            assertEquals(1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(2), fixture.handler.preparedStates.poll());
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+        }
+    }
+
+    @Test public void connectivityReasonsShareQuietWindow() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            VPNReason[] reasons = {VPNReason.NETWORK_AVAILABLE, VPNReason.LINK_PROPERTIES_CHANGED,
+                    VPNReason.CONNECTED_STATE_CHANGED, VPNReason.INTERNET_AVAILABLE};
+            for (int i = 0; i < reasons.length; i++) {
+                fixture.handler.networkState.set(i);
+                fixture.handler.queue(new Intent().putExtra(EXTRA_COMMAND, VPNCommand.RELOAD)
+                        .putExtra(EXTRA_REASON, reasons[i]));
+                fixture.handler.barrier();
+                assertEquals("Reason must retain the quiet window: " + reasons[i], 0,
+                        fixture.handler.reloads.get());
+            }
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(reasons.length - 1), fixture.handler.preparedStates.poll());
+            assertTrue(fixture.handler.preparedStates.isEmpty());
+        }
+    }
+
+    @Test public void otherReloadReasonsRemainImmediate() throws Exception {
+        for (VPNReason reason : VPNReason.values()) {
+            if (reason == VPNReason.NETWORK_AVAILABLE || reason == VPNReason.LINK_PROPERTIES_CHANGED
+                    || reason == VPNReason.CONNECTED_STATE_CHANGED || reason == VPNReason.INTERNET_AVAILABLE) {
+                continue;
+            }
+            try (Fixture fixture = new Fixture()) {
+                fixture.handler.queue(new Intent().putExtra(EXTRA_COMMAND, VPNCommand.RELOAD)
+                        .putExtra(EXTRA_REASON, reason));
+                fixture.handler.barrier();
+                assertEquals("Reason must remain immediate: " + reason, 1,
+                        fixture.handler.reloads.get());
+            }
+        }
+    }
+
+    @Test public void missingAndInvalidReasonsRemainImmediate() throws Exception {
+        Intent[] requests = {new Intent(),
+                new Intent().putExtra(EXTRA_REASON, "Network available"),
+                new Intent().putExtra(EXTRA_REASON, VPNCommand.RELOAD),
+                new Intent().putExtra(EXTRA_REASON, 42)};
+        for (Intent request : requests) {
+            try (Fixture fixture = new Fixture()) {
+                assertEquals(VPNReason.UNKNOWN, ServiceVPN.getReason(request));
+                fixture.handler.queue(request.putExtra(EXTRA_COMMAND, VPNCommand.RELOAD));
+                fixture.handler.barrier();
+                assertEquals(1, fixture.handler.reloads.get());
+            }
+        }
+    }
+
+    @Test public void enumReasonsSurviveIntentParcelingForEveryCommand() {
+        for (VPNCommand command : VPNCommand.values()) {
+            for (VPNReason reason : VPNReason.values()) {
+                Intent intent = new Intent().putExtra(EXTRA_COMMAND, command).putExtra(EXTRA_REASON, reason);
+                Parcel parcel = Parcel.obtain();
+                try {
+                    intent.writeToParcel(parcel, 0);
+                    parcel.setDataPosition(0);
+                    Intent delivered = Intent.CREATOR.createFromParcel(parcel);
+                    delivered.setExtrasClassLoader(VPNReason.class.getClassLoader());
+                    assertEquals(reason, ServiceVPN.getReason(delivered));
+                } finally {
+                    parcel.recycle();
+                }
+            }
+        }
+    }
+
+    @Test public void connectivityReasonDoesNotDelayExplicitStart() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.handler.queue(new Intent().putExtra(EXTRA_COMMAND, VPNCommand.START)
+                    .putExtra(EXTRA_REASON, VPNReason.NETWORK_AVAILABLE));
+            fixture.handler.barrier();
+            assertEquals(1, fixture.handler.starts.get());
+            assertEquals(0, fixture.handler.reloads.get());
+        }
+    }
+
+    @Test public void connectivityBurstReloadsOnceUsingLatestState() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.connectivity(1);
+            fixture.handler.barrier();
+            assertEquals("Connectivity must wait for the burst to settle", 0, fixture.handler.reloads.get());
+            fixture.connectivity(2);
+            fixture.connectivity(3);
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(3), fixture.handler.preparedStates.poll());
+            assertTrue(fixture.handler.preparedStates.isEmpty());
+        }
+    }
+
+    @Test public void immediatePolicyReloadSupersedesConnectivityDelay() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            try (PausedHandler ignored = new PausedHandler(fixture.handler)) {
+                fixture.connectivity(1);
+                fixture.queue(VPNCommand.RELOAD);
+                fixture.connectivity(2);
+            }
+            fixture.handler.barrier();
+            assertEquals("Policy reload must not inherit the connectivity delay", 1, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(2), fixture.handler.preparedStates.poll());
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+        }
+    }
+
+    @Test public void stopCancelsConnectivityAndIgnoresLateNotifications() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.connectivity(1);
+            fixture.queue(VPNCommand.STOP);
+            long generation = fixture.service.commandGeneration;
+            fixture.connectivity(2);
+            assertEquals(generation, fixture.service.commandGeneration);
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(0, fixture.handler.reloads.get());
+            assertTrue(fixture.handler.hasMessages(VPNCommand.STOP.ordinal())
+                    || fixture.handler.stopped.getCount() == 0);
+            fixture.queue(VPNCommand.START);
+            await(fixture.handler.started);
+            fixture.connectivity(3);
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(1, fixture.handler.reloads.get());
+        }
+    }
+
+    @Test public void connectivityDuringReloadProducesOneLatestFollowup() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            CountDownLatch release = new CountDownLatch(1);
+            fixture.handler.reloadGate = release;
+            try {
+                fixture.connectivity(1);
+                await(fixture.handler.reloadPaused);
+                fixture.connectivity(2);
+                fixture.connectivity(3);
+                fixture.connectivity(4);
+            } finally {
+                release.countDown();
+            }
+            fixture.handler.afterConnectivityWindow();
+            assertEquals(2, fixture.handler.reloads.get());
+            assertEquals(Integer.valueOf(1), fixture.handler.preparedStates.poll());
+            assertEquals(Integer.valueOf(4), fixture.handler.preparedStates.poll());
+            assertTrue(fixture.handler.preparedStates.isEmpty());
+        }
+    }
+
+    @Test public void continuousConnectivityHasABoundedDelay() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.connectivity(0);
+            for (int i = 1; i <= 12; i++) {
+                int state = i;
+                assertTrue(fixture.handler.postDelayed(() -> fixture.connectivity(state), i * 500L));
+            }
+            Integer prepared = fixture.handler.preparedStates.poll(7, TimeUnit.SECONDS);
+            assertNotNull("Continuous notifications postponed recovery indefinitely", prepared);
+            assertTrue("Recovery must happen before the notifications finish", prepared < 12);
+            fixture.handler.barrier();
+            assertEquals(1, fixture.handler.reloads.get());
         }
     }
 

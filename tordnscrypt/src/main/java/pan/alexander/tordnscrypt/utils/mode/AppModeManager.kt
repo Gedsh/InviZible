@@ -37,6 +37,7 @@ import pan.alexander.tordnscrypt.utils.enums.ModuleState.RESTARTING
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
+import pan.alexander.tordnscrypt.utils.enums.VPNReason
 import pan.alexander.tordnscrypt.utils.logger.Logger.logi
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper
@@ -63,7 +64,7 @@ class AppModeManager @Inject constructor(
         val fixTTL = modulesStatus.isFixTTL && !modulesStatus.isUseModulesWithRoot
         val operationMode: OperationMode = modulesStatus.mode
         if (operationMode == OperationMode.VPN_MODE && !fixTTL) {
-            ServiceVPNHelper.stop("Switch to root mode", context)
+            ServiceVPNHelper.stop(VPNReason.SWITCH_TO_ROOT_MODE, context)
             Toast.makeText(context, context.getText(R.string.vpn_mode_off), Toast.LENGTH_LONG)
                 .show()
         } else if (operationMode == OperationMode.PROXY_MODE && fixTTL) {
@@ -110,7 +111,7 @@ class AppModeManager @Inject constructor(
             iptablesRules.sendToRootExecService(commands)
             logi("Iptables rules removed")
         } else if (operationMode == OperationMode.VPN_MODE) {
-            ServiceVPNHelper.stop("Switch to proxy mode", context)
+            ServiceVPNHelper.stop(VPNReason.SWITCH_TO_PROXY_MODE, context)
             Toast.makeText(context, context.getText(R.string.vpn_mode_off), Toast.LENGTH_LONG)
                 .show()
         }

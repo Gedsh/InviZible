@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.vpn.service;
@@ -35,6 +35,7 @@ import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
@@ -52,7 +53,7 @@ public class ServiceVPNHelper {
 
     private static final ReentrantLock reentrantLock = new ReentrantLock();
 
-    public static void start(String reason, Context context) {
+    public static void start(VPNReason reason, Context context) {
         Handler handler = getMainHandler(context);
         if (handler != null) {
             handler.post(() -> startVpnService(reason, context));
@@ -61,14 +62,14 @@ public class ServiceVPNHelper {
         }
     }
 
-    private static void startVpnService(String reason, Context context) {
+    private static void startVpnService(VPNReason reason, Context context) {
         Intent intent = new Intent(context, ServiceVPN.class);
         intent.putExtra(EXTRA_COMMAND, VPNCommand.START);
         intent.putExtra(EXTRA_REASON, reason);
         sendIntent(context, intent, true);
     }
 
-    public static void reload(String reason, Context context) {
+    public static void reload(VPNReason reason, Context context) {
         Handler handler = getMainHandler(context);
         if (handler != null) {
             handler.post(() -> reloadVpnService(reason, context));
@@ -77,7 +78,7 @@ public class ServiceVPNHelper {
         }
     }
 
-    private static void reloadVpnService(String reason, Context context) {
+    private static void reloadVpnService(VPNReason reason, Context context) {
         ModulesStatus modulesStatus = ModulesStatus.getInstance();
         OperationMode operationMode = modulesStatus.getMode();
         ModuleState dnsCryptState = modulesStatus.getDnsCryptState();
@@ -99,7 +100,7 @@ public class ServiceVPNHelper {
         }
     }
 
-    public static void stop(String reason, Context context) {
+    public static void stop(VPNReason reason, Context context) {
         Handler handler = getMainHandler(context);
         if (handler != null) {
             handler.post(() -> stopVpnService(reason, context));
@@ -108,7 +109,7 @@ public class ServiceVPNHelper {
         }
     }
 
-    private static void stopVpnService(String reason, Context context) {
+    private static void stopVpnService(VPNReason reason, Context context) {
         boolean vpnServiceEnabled = isVpnServiceEnabled(context);
         if (vpnServiceEnabled) {
             Intent intent = new Intent(context, ServiceVPN.class);

@@ -30,6 +30,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Message;
+import android.os.SystemClock;
 import android.os.ParcelFileDescriptor;
 import android.widget.Toast;
 
@@ -56,6 +57,7 @@ import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
+import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.vpn.Rule;
 
 import static pan.alexander.tordnscrypt.di.SharedPreferencesModule.DEFAULT_PREFERENCES_NAME;
@@ -77,7 +79,7 @@ import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.VPN_SER
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPED;
 import static pan.alexander.tordnscrypt.utils.enums.OperationMode.ROOT_MODE;
 import static pan.alexander.tordnscrypt.vpn.service.ServiceVPN.EXTRA_COMMAND;
-import static pan.alexander.tordnscrypt.vpn.service.ServiceVPN.EXTRA_REASON;
+import static pan.alexander.tordnscrypt.vpn.service.ServiceVPN.getReason;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -116,12 +118,25 @@ public class ServiceVPNHandler extends Handler {
     private static final class CommandRequest {
         final Intent intent;
         final long generation;
+        final boolean connectivity;
+        final boolean delayedConnectivity;
 
-        CommandRequest(Intent intent, long generation) {
+        CommandRequest(Intent intent, long generation, boolean connectivity, boolean delayedConnectivity) {
             this.intent = new Intent(intent);
             this.generation = generation;
+            this.connectivity = connectivity;
+            this.delayedConnectivity = delayedConnectivity;
         }
     }
+
+    static final int CONNECTIVITY_RELOAD_DELAY_MS = 2000;
+    static final int CONNECTIVITY_RELOAD_MAX_DELAY_MS = 5000;
+    private final Object commandLock = new Object();
+    private CommandRequest pendingReload;
+    private boolean stopRequested;
+    private long connectivityDeadlineUptimeMs;
+    private volatile String appliedNetworkPolicy;
+    private String preparedNetworkPolicy;
 
     ServiceVPNHandler(Looper looper, @NonNull ServiceVPN serviceVPN) {
         super(looper);
@@ -133,20 +148,46 @@ public class ServiceVPNHandler extends Handler {
         return new ServiceVPNHandler(looper, serviceVPN);
     }
 
-    void queue(Intent intent) {
+    boolean queue(Intent intent) {
         VPNCommand cmd = (VPNCommand) intent.getSerializableExtra(EXTRA_COMMAND);
-        Message msg = obtainMessage();
-        if (cmd != null) {
+        if (cmd == null) return false;
+        VPNReason reason = getReason(intent);
+        boolean connectivity = cmd == VPNCommand.RELOAD && reason.isConnectivityChange();
+        synchronized (commandLock) {
+            // A pending immediate reload already reads the latest state when it executes.
+            // Connectivity must never postpone it or cancel an accepted stop.
+            if (connectivity && (stopRequested
+                    || pendingReload != null && !pendingReload.delayedConnectivity)) {
+                return false;
+            }
+            boolean delayedConnectivity = connectivity && !connectivityChangesPolicy();
+            if (!connectivity) stopRequested = cmd == STOP;
+            long now = SystemClock.uptimeMillis();
+            if (delayedConnectivity && pendingReload == null) {
+                connectivityDeadlineUptimeMs = now + CONNECTIVITY_RELOAD_MAX_DELAY_MS;
+            }
+            if (cmd != VPNCommand.RELOAD && pendingReload != null && pendingReload.connectivity) {
+                removeMessages(VPNCommand.RELOAD.ordinal());
+                pendingReload = null;
+            }
             long generation = serviceVPN.cancelNativeRetry();
-            msg.obj = new CommandRequest(intent, generation);
+            CommandRequest request = new CommandRequest(intent, generation, connectivity, delayedConnectivity);
+            Message msg = obtainMessage();
+            msg.obj = request;
             msg.what = cmd.ordinal();
             removeMessages(msg.what);
+            if (cmd == VPNCommand.RELOAD) pendingReload = request;
+            boolean sent;
             if (cmd != STOP) {
                 removeMessages(STOP.ordinal());
-                sendMessage(msg);
+                sent = delayedConnectivity ? sendMessageAtTime(msg,
+                        Math.min(now + CONNECTIVITY_RELOAD_DELAY_MS, connectivityDeadlineUptimeMs))
+                        : sendMessage(msg);
             } else {
-                sendMessageDelayed(msg, 3000);
+                sent = sendMessageDelayed(msg, 3000);
             }
+            if (!sent && pendingReload == request) pendingReload = null;
+            return sent;
         }
     }
 
@@ -154,6 +195,10 @@ public class ServiceVPNHandler extends Handler {
     public void handleMessage(@NonNull Message msg) {
         try {
             CommandRequest request = (CommandRequest) msg.obj;
+            synchronized (commandLock) {
+                if (request.connectivity && pendingReload != request) return;
+                if (pendingReload == request) pendingReload = null;
+            }
             handleIntent(request.intent, request.generation);
         } catch (Throwable ex) {
             loge("ServiceVPNHandler handleMessage", ex, true);
@@ -165,7 +210,7 @@ public class ServiceVPNHandler extends Handler {
         final SharedPreferences prefs = defaultSharedPreferences.get();
 
         VPNCommand cmd = (VPNCommand) intent.getSerializableExtra(EXTRA_COMMAND);
-        String reason = intent.getStringExtra(EXTRA_REASON);
+        VPNReason reason = getReason(intent);
 
         logi("VPN Handler Executing intent=" + intent + " command=" + cmd + " reason=" + reason +
                 " vpn=" + (serviceVPN.vpn != null) + " user=" + (pathVars.get().getAppUid() / 100000));
@@ -245,6 +290,7 @@ public class ServiceVPNHandler extends Handler {
         }
 
         startNative(serviceVPN.vpn, listAllowed, preferences);
+        appliedNetworkPolicy = preparedNetworkPolicy;
 
         ModulesStatus modulesStatus = ModulesStatus.getInstance();
         if (modulesStatus.getMode() == OperationMode.VPN_MODE
@@ -278,6 +324,7 @@ public class ServiceVPNHandler extends Handler {
         }
 
         restartVpn(plan, preferences);
+        appliedNetworkPolicy = preparedNetworkPolicy;
 
         if (fixTTL) {
             String finalOldVpnInterfaceName = oldVpnInterfaceName;
@@ -417,6 +464,22 @@ public class ServiceVPNHandler extends Handler {
         stopServiceVPN();
     }
 
+    private String currentNetworkPolicy() {
+        if (NetworkChecker.isWifiActive(serviceVPN) || NetworkChecker.isEthernetActive(serviceVPN)) {
+            return APPS_ALLOW_WIFI_PREF;
+        }
+        if (NetworkChecker.isRoaming(serviceVPN)) return APPS_ALLOW_ROAMING;
+        if (NetworkChecker.isCellularActive(serviceVPN)) return APPS_ALLOW_GSM_PREF;
+        return "";
+    }
+
+    boolean connectivityChangesPolicy() {
+        VpnPreferenceHolder preferences = serviceVPN.vpnPreferences;
+        return preferences != null && preferences.getFirewallEnabled()
+                && ModulesStatus.getInstance().getMode() != ROOT_MODE
+                && !currentNetworkPolicy().equals(appliedNetworkPolicy);
+    }
+
     private List<String> getAllowedRules() {
         List<String> listAllowed = new ArrayList<>();
 
@@ -436,14 +499,12 @@ public class ServiceVPNHandler extends Handler {
             for (Rule rule : listRule) {
                 listAllowed.add(String.valueOf(rule.uid));
             }
-        } else if (NetworkChecker.isWifiActive(serviceVPN) || NetworkChecker.isEthernetActive(serviceVPN)) {
-            listAllowed.addAll(preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF));
-        } else if (NetworkChecker.isRoaming(serviceVPN)) {
-            listAllowed.addAll(preferences.getStringSetPreference(APPS_ALLOW_ROAMING));
-        } else if (NetworkChecker.isCellularActive(serviceVPN)) {
-            listAllowed.addAll(preferences.getStringSetPreference(APPS_ALLOW_GSM_PREF));
+            preparedNetworkPolicy = null;
+        } else {
+            String policy = currentNetworkPolicy();
+            if (!policy.isEmpty()) listAllowed.addAll(preferences.getStringSetPreference(policy));
+            preparedNetworkPolicy = policy;
         }
-        //}
 
         logi("VPN Handler Allowed " + listAllowed.size() + " of " + listRule.size());
         return listAllowed;
