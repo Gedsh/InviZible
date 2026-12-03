@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_checker
@@ -22,11 +22,15 @@ package pan.alexander.tordnscrypt.domain.connection_checker
 interface ConnectionCheckerInteractor {
     fun <T : OnInternetConnectionCheckedListener> addListener(listener: T)
     fun checkInternetConnection()
+    fun checkInternetConnection(retryImmediately: Boolean)
+    suspend fun confirmTorConnectionFailure(): Boolean
     fun <T : OnInternetConnectionCheckedListener> removeListener(listener: T)
     fun getInternetConnectionResult(): Boolean
     fun setInternetConnectionResult(internetIsAvailable: Boolean)
     fun checkNetworkConnection()
     fun getNetworkConnectionResult(): Boolean
     fun setNetworkConnectionResult(networkIsAvailable: Boolean)
+    fun onNetworkChanged()
+    fun onInteractiveStateChanged()
     fun isFreeWiFiAccessPointDetected(): Boolean
 }

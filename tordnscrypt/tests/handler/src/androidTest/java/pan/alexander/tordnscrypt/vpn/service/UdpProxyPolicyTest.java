@@ -42,6 +42,8 @@ public final class UdpProxyPolicyTest {
         final ModuleState tor = modules.getTorState(), dns = modules.getDnsCryptState(), itpd = modules.getItpdState();
         final OperationMode mode = modules.getMode();
         final boolean fixTTL = modules.isFixTTL();
+        final boolean torReady = modules.isTorReady();
+        final ModuleState firewall = modules.getFirewallState();
         final ConcurrentSkipListSet<String> dnsSet = VpnBuilder.vpnDnsSet;
         final TestService service = new TestService(context);
         final VpnRulesHolder rules;
@@ -95,8 +97,16 @@ public final class UdpProxyPolicyTest {
         @Override public void close() {
             VpnBuilder.vpnDnsSet = dnsSet;
             modules.setTorState(tor); modules.setDnsCryptState(dns); modules.setItpdState(itpd);
+            modules.setTorReady(torReady);
+            try { setFirewallState(firewall); }
+            catch (ReflectiveOperationException error) { throw new AssertionError(error); }
             modules.setMode(mode); modules.setFixTTL(fixTTL);
             assertTrue(preferences.edit().clear().commit());
+        }
+        void setFirewallState(ModuleState state) throws ReflectiveOperationException {
+            java.lang.reflect.Field field = ModulesStatus.class.getDeclaredField("firewallState");
+            field.setAccessible(true);
+            field.set(modules, state);
         }
     }
 
@@ -183,6 +193,57 @@ public final class UdpProxyPolicyTest {
             assertNotNull(bypass); assertFalse(bypass.udpProxy);
             f.configureProxy("192.0.2.10", true);
             assertNull(f.packet(17, 443, 12345, 6));
+        }
+    }
+
+    @Test public void faultedDnsUsesTorIpv6PolicyWithoutClearingFault() {
+        try (Fixture f = new Fixture()) {
+            f.modules.setDnsCryptState(ModuleState.FAULT);
+            f.modules.setTorState(ModuleState.RUNNING);
+            for (boolean torIPv6 : new boolean[]{false, true}) {
+                assertTrue(f.preferences.edit().putBoolean(USE_PROXY_NON_TOR, false)
+                        .putBoolean(DNSCRYPT_BLOCK_IPv6, true).putBoolean(TOR_USE_IPV6, torIPv6).commit());
+                f.service.vpnPreferences = new VpnPreferenceHolder(f.preferences, f.repository,
+                        App.getInstance().getDaggerComponent().getPathVars().get());
+                assertEquals(torIPv6, f.packet(6, 443, 12345, 6) != null);
+                assertEquals(ModuleState.FAULT, f.modules.getDnsCryptState());
+            }
+        }
+    }
+
+    @Test public void faultedTorDoesNotApplyTorIpv6Blocking() {
+        try (Fixture f = new Fixture()) {
+            f.modules.setTorState(ModuleState.FAULT);
+            assertTrue(f.preferences.edit().putBoolean(USE_PROXY_NON_TOR, false)
+                    .putBoolean(TOR_USE_IPV6, false).commit());
+            f.service.vpnPreferences = new VpnPreferenceHolder(f.preferences, f.repository,
+                    App.getInstance().getDaggerComponent().getPathVars().get());
+            assertNotNull(f.packet(6, 443, 12345, 6));
+            assertEquals(ModuleState.FAULT, f.modules.getTorState());
+        }
+    }
+
+    @Test public void faultedDnsForwardsToStartingTor() {
+        try (Fixture f = new Fixture()) {
+            f.modules.setDnsCryptState(ModuleState.FAULT);
+            f.modules.setTorState(ModuleState.STARTING);
+            f.modules.setTorReady(false);
+            f.rules.prepareForwarding();
+            Forward dns = f.rules.mapForwardPort.get(53);
+            assertNotNull(dns);
+            int port = Integer.parseInt(App.getInstance().getDaggerComponent().getPathVars().get().getTorDNSPort());
+            assertEquals(port, dns.rport);
+            assertEquals(ModuleState.FAULT, f.modules.getDnsCryptState());
+        }
+    }
+
+    @Test public void faultedResolversLeaveDnsUnredirectedInFirewallOnlyMode() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.modules.setDnsCryptState(ModuleState.FAULT);
+            f.modules.setTorState(ModuleState.FAULT);
+            f.setFirewallState(ModuleState.RUNNING);
+            f.rules.prepareForwarding();
+            assertTrue(f.rules.mapForwardPort.isEmpty());
         }
     }
 }

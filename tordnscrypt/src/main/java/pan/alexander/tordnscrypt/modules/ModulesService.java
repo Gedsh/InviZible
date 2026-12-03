@@ -819,10 +819,9 @@ public class ModulesService extends Service {
         }).start();
     }
 
-    private void checkInternetConnection() {
+    void checkInternetConnection() {
         ConnectionCheckerInteractor interactor = internetCheckerInteractor.get();
-        interactor.setInternetConnectionResult(false);
-        interactor.checkInternetConnection();
+        interactor.checkInternetConnection(true);
     }
 
     private void dismissNotification(int startId) {

@@ -45,7 +45,6 @@ import java.util.Collections;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -97,6 +96,8 @@ public final class ModulesReceiverLinkPropertiesTest {
             }
         };
         final List<Intent> commands = new ArrayList<>();
+        int networkChanges;
+        boolean networkAvailable;
         final Network network = network(60000);
         final ConnectivityManager.NetworkCallback callback;
         final ExecutorService worker = Executors.newSingleThreadExecutor();
@@ -120,7 +121,15 @@ public final class ModulesReceiverLinkPropertiesTest {
             ConnectionCheckerInteractor checker = (ConnectionCheckerInteractor) Proxy.newProxyInstance(
                     ConnectionCheckerInteractor.class.getClassLoader(),
                     new Class<?>[]{ConnectionCheckerInteractor.class},
-                    (proxy, method, args) -> method.getReturnType() == boolean.class ? false : null);
+                    (proxy, method, args) -> {
+                        if (method.getName().equals("onNetworkChanged")) networkChanges++;
+                        if (method.getName().equals("setNetworkConnectionResult")) {
+                            boolean available = (boolean) args[0];
+                            if (networkAvailable != available) networkChanges++;
+                            networkAvailable = available;
+                        }
+                        return method.getReturnType() == boolean.class ? false : null;
+                    });
             Constructor<PathVars> constructor = PathVars.class.getDeclaredConstructor(Context.class);
             constructor.setAccessible(true);
             PathVars paths = constructor.newInstance(new ContextWrapper(target) {
@@ -312,6 +321,17 @@ public final class ModulesReceiverLinkPropertiesTest {
         }
     }
 
+    private static NetworkCapabilities capabilities(int transport) {
+        NetworkCapabilities result = capabilities();
+        try {
+            NetworkCapabilities.class.getMethod("addTransportType", int.class)
+                    .invoke(result, transport);
+            return result;
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError("Cannot set NetworkCapabilities transport", error);
+        }
+    }
+
     private static void setLinkAddresses(LinkProperties properties, Collection<LinkAddress> addresses) {
         updateProperties(properties, "setLinkAddresses", Collection.class, addresses);
     }
@@ -410,6 +430,8 @@ public final class ModulesReceiverLinkPropertiesTest {
     @Test public void legacyDuplicatesAndAddressReorderingDoNotReload() throws Exception {
         try (Fixture fixture = new Fixture(true, null)) {
             fixture.deliver(properties());
+            int changes = fixture.networkChanges;
+            assertTrue(changes > 0);
             fixture.deliver(properties());
             LinkProperties reordered = properties();
             List<LinkAddress> addresses = new ArrayList<>(reordered.getLinkAddresses());
@@ -417,6 +439,99 @@ public final class ModulesReceiverLinkPropertiesTest {
             setLinkAddresses(reordered, addresses);
             fixture.deliver(reordered);
             fixture.assertReloads(1);
+            assertEquals(changes, fixture.networkChanges);
+        }
+    }
+
+    @Test public void modernHandoverResetsProbeBackoffWithoutRepeatedCapabilityResets() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.deliver(properties());
+            int changes = fixture.networkChanges;
+            Network other = network(60001);
+            NetworkCapabilities capabilities = capabilities();
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(other, capabilities));
+            assertTrue(fixture.networkChanges > changes);
+            changes = fixture.networkChanges;
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(other, capabilities));
+            assertEquals(changes, fixture.networkChanges);
+        }
+    }
+
+    @Test public void vpnFilteringUsesNotVpnCapabilityFromCallback() throws Exception {
+        for (boolean vpnTransport : new boolean[]{false, true}) {
+            for (boolean notVpn : new boolean[]{false, true}) {
+                try (Fixture fixture = new Fixture(false, null)) {
+                    NetworkCapabilities supplied = vpnTransport
+                            ? capabilities(NetworkCapabilities.TRANSPORT_VPN) : capabilities();
+                    if (!notVpn) {
+                        NetworkCapabilities.class.getMethod("removeCapability", int.class)
+                                .invoke(supplied, NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+                    }
+                    assertEquals(notVpn, supplied.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN));
+                    assertEquals(vpnTransport, supplied.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
+                    fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, supplied));
+                    assertEquals("Availability must follow NOT_VPN, regardless of transport",
+                            notVpn, fixture.networkAvailable);
+                    assertEquals(!notVpn, ((Map<?, ?>) field(fixture.callback, "networks")).isEmpty());
+                    assertEquals(!notVpn, fixture.networkChanges == 0);
+                    assertTrue(fixture.commands.isEmpty());
+                }
+            }
+        }
+    }
+
+    @Test public void losingSecondaryNetworkDoesNotResetProbeBackoff() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            Network other = network(60001);
+            NetworkCapabilities mobile = capabilities(NetworkCapabilities.TRANSPORT_CELLULAR);
+            NetworkCapabilities wifi = capabilities(NetworkCapabilities.TRANSPORT_WIFI);
+            fixture.run(() -> fixture.callback.onAvailable(fixture.network));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, mobile));
+            fixture.run(() -> fixture.callback.onAvailable(other));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(other, wifi));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, mobile));
+            int changes = fixture.networkChanges;
+            fixture.run(() -> fixture.callback.onLost(other));
+            assertTrue(fixture.networkAvailable);
+            assertEquals(changes, fixture.networkChanges);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, mobile));
+            assertEquals(changes, fixture.networkChanges);
+        }
+    }
+
+    @Test public void losingLastNetworkStillResetsProbeBackoff() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.run(() -> fixture.callback.onAvailable(fixture.network));
+            int changes = fixture.networkChanges;
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertFalse(fixture.networkAvailable);
+            assertTrue(fixture.networkChanges > changes);
+        }
+    }
+
+    @Test public void lossUsesCachedTransportWhenPlatformCapabilitiesAreGone() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        ConnectivityManager connectivity = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        assertNotNull(connectivity);
+        try (Fixture fixture = new Fixture(false, connectivity)) {
+            assertNull(connectivity.getNetworkCapabilities(fixture.network));
+            NetworkCapabilities mobile = capabilities(NetworkCapabilities.TRANSPORT_CELLULAR);
+            fixture.run(() -> fixture.callback.onAvailable(fixture.network));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, mobile));
+            @SuppressWarnings("unchecked")
+            Map<Network, Integer> networks = (Map<Network, Integer>) field(fixture.callback, "networks");
+            assertEquals(Integer.valueOf(NetworkChecker.networkToId(mobile)), networks.get(fixture.network));
+            // Link callbacks with a failed platform lookup must retain the known transport.
+            fixture.deliver(properties());
+            assertEquals(Integer.valueOf(NetworkChecker.networkToId(mobile)), networks.get(fixture.network));
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertTrue(networks.isEmpty());
+            assertFalse(fixture.networkAvailable);
+            int changes = fixture.networkChanges;
+            int commands = fixture.commands.size();
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertEquals(changes, fixture.networkChanges);
+            assertEquals(commands, fixture.commands.size());
         }
     }
 
@@ -425,7 +540,8 @@ public final class ModulesReceiverLinkPropertiesTest {
             try (Fixture fixture = new Fixture(legacy, null)) {
                 fixture.deliver(emptyProperties());
                 fixture.deliver(emptyProperties());
-                fixture.assertReloads(legacy ? 1 : 0);
+                // First discovery changes the DNS baseline from null to an empty list in both modes.
+                fixture.assertReloads(1);
             }
         }
     }
@@ -495,8 +611,9 @@ public final class ModulesReceiverLinkPropertiesTest {
             Field active = fixture.callback.getClass().getDeclaredField("activeNetwork");
             active.setAccessible(true);
             active.setInt(fixture.callback, -1);
-            @SuppressWarnings("unchecked") Set<Integer> networks = (Set<Integer>) field(fixture.callback, "networks");
-            fixture.run(() -> networks.add(-1));
+            @SuppressWarnings("unchecked") Map<Network, Integer> networks =
+                    (Map<Network, Integer>) field(fixture.callback, "networks");
+            fixture.run(() -> networks.put(network(60001), -1));
             fixture.deliver(properties());
             LinkProperties changed = properties();
             setMtu(changed, 1400);

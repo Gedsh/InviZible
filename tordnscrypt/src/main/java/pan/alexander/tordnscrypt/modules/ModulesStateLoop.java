@@ -320,11 +320,11 @@ public class ModulesStateLoop implements Runnable,
                 }
             }
 
-            if (dnsCryptState != STOPPED && dnsCryptState != RUNNING) {
+            if (dnsCryptState != STOPPED && dnsCryptState != RUNNING && dnsCryptState != FAULT) {
                 return;
-            } else if (torState != STOPPED && torState != RUNNING) {
+            } else if (torState != STOPPED && torState != RUNNING && torState != FAULT) {
                 return;
-            } else if (itpdState != STOPPED && itpdState != RUNNING) {
+            } else if (itpdState != STOPPED && itpdState != RUNNING && itpdState != FAULT) {
                 return;
             } else if (iptablesUpdateTemporaryBlocked) {
                 return;
@@ -374,6 +374,9 @@ public class ModulesStateLoop implements Runnable,
                     }
                     modulesStatusBroadcaster.get().broadcastTorStopped();
                     setTorReady(false);
+                    if (dnsCryptState == RUNNING || firewallState == RUNNING) {
+                        modulesService.checkInternetConnection();
+                    }
                     denySystemDNS();
                     if (!nflogStop && modulesStatus.getDnsCryptState() != RUNNING
                             && modulesStatus.getFirewallState() != RUNNING) {
@@ -421,12 +424,14 @@ public class ModulesStateLoop implements Runnable,
             }
 
             boolean vpnServiceEnabled = sharedPreferences.getBoolean(VPN_SERVICE_ENABLED, false);
+            boolean dnsCryptStopped = dnsCryptState == STOPPED || dnsCryptState == FAULT;
+            boolean torStopped = torState == STOPPED || torState == FAULT;
 
             if (iptablesRules != null && rootIsAvailable && operationMode == ROOT_MODE) {
                 List<String> commands = iptablesRules.configureIptables(
-                        dnsCryptState,
-                        torState,
-                        itpdState,
+                        dnsCryptState == FAULT ? STOPPED : dnsCryptState,
+                        torState == FAULT ? STOPPED : torState,
+                        itpdState == FAULT ? STOPPED : itpdState,
                         firewallState
                 );
                 int hashCode = commands.hashCode();
@@ -445,7 +450,7 @@ public class ModulesStateLoop implements Runnable,
             } else if (operationMode == VPN_MODE) {
 
                 if (vpnServiceEnabled &&
-                        dnsCryptState == STOPPED && torState == STOPPED
+                        dnsCryptStopped && torStopped
                         && (firewallState == STOPPED || firewallState == STOPPING)) {
                     ServiceVPNHelper.stop(VPNReason.ALL_MODULES_STOPPED, modulesService);
                     modulesVersions.get().refreshVersions(modulesService);
@@ -459,7 +464,8 @@ public class ModulesStateLoop implements Runnable,
             }
 
             if (isFixTTL()) {
-                if (((dnsCryptState == STOPPED && torState == STOPPED) || useModulesWithRoot) && vpnServiceEnabled) {
+                if (((dnsCryptStopped && torStopped)
+                        || useModulesWithRoot) && vpnServiceEnabled) {
                     ServiceVPNHelper.stop(VPNReason.ALL_MODULES_STOPPED, modulesService);
                 } else if (vpnServiceEnabled
                         /*Do not reload service during ARP attack to prevent loop*/
@@ -475,7 +481,7 @@ public class ModulesStateLoop implements Runnable,
 
             //Avoid too frequent iptables update
             if (handler != null
-                    && (dnsCryptState != STOPPED || torState != STOPPED || itpdState != STOPPED)) {
+                    && (dnsCryptState == RUNNING || torState == RUNNING || itpdState == RUNNING)) {
                 iptablesUpdateTemporaryBlocked = true;
                 handler.get().postDelayed(() -> {
                     iptablesUpdateTemporaryBlocked = false;
@@ -671,6 +677,7 @@ public class ModulesStateLoop implements Runnable,
         }
 
         if (ready && !savedReady) {
+            modulesService.checkInternetConnection();
             updateIPsManager.get().startRefreshTorUnlockIPs();
         }
     }

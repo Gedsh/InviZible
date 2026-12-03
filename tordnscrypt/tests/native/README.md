@@ -18,6 +18,60 @@ interactors. Cleared listeners no longer keep the log loop alive, including
 when there are no records to convert. Tests also cover live listener delivery,
 inactive listeners and preserving a replacement registered during cleanup.
 
+Internet recovery probes retry every ten seconds while the screen is interactive.
+While non-interactive, retries back off for 10, 10, 20, 40, 80 and then at most 120
+seconds within the twenty-minute loop, including when no network is available.
+The existing screen receiver wakes a pending backoff on screen-on without
+invalidating successful results or in-flight probes. Screen-on during a probe
+does not queue a wakeup for the subsequent retry; failed probes retain their
+normal delay, including when the screen turns off again before they finish.
+Screen-off does not wake the checker; progressive retries start from ten seconds
+after interactive failures.
+Controlled-clock tests cover both transitions, DIRECT and Tor wakeup, fixed
+interactive retries, unavailable networks and preserving successful probes.
+I/O errors add no separate delay. Meaningful network changes, module startup/restart
+and Tor readiness request quick retries; ordinary repeated checks preserve the wait.
+When Tor reaches STOPPED or FAULT with DNSCrypt or the firewall still running, the state
+loop requests a fresh non-Tor check, invalidating cached Tor success and any
+in-flight Tor result. The check waits for transient module states and the
+rules-update cooldown to finish. FAULT permits state and rules updates for every
+module, so a failed module cannot indefinitely block the check. Tests cover I2P starting, restarting,
+stopping or faulted, blocked rules updates, retry-wait reset and duplicate
+suppression, with DNSCrypt, only the firewall or neither service running.
+No live modules are stopped by these regressions.
+Fault states remain visible and persisted as FAULT. Routing treats them as
+STOPPED when choosing root rules, DNS forwarding, VPN IPv6 routes and DNS servers, IPv6 packet
+policy, VPN/TTL shutdown and foreground-service recovery. Instrumentation covers
+DNSCrypt-only, Tor-only and firewall-only fallback, all-failed shutdown, readiness
+cleanup, duplicate suppression and avoiding a cooldown when no module is active.
+Root commands and service intents are intercepted; no real root rules or VPN
+interfaces are applied by these tests.
+Changes during a probe discard its result before listener notification. Recovery
+acceptance and result commits share a lock; replacement jobs wait for cancellation
+to finish. Network tracking caches transport IDs by `Network`, so loss works without
+platform capabilities and preserves availability when another transport remains.
+
+Controlled-clock instrumentation covers backoff/reset timing, stale DIRECT and
+handover results, conflated changes, listener-triggered recovery, cancellation
+before startup and during waits, successful recovery and the overall timeout.
+Callback tests cover duplicate events, secondary/last-network loss, missing
+capabilities and cached network cleanup. VPN filtering uses the callback's
+`NOT_VPN` capability without another platform lookup; tests cover all combinations
+of that capability and the VPN transport flag.
+
+Tor recovery confirms failure through the existing checker before configuration
+reloads or full restarts. Confirmation wakes probe backoff and waits for a fresh
+Tor result; success, network/Tor changes, cancellation or an inconclusive check
+suppress the action. Tests cover ready and bootstrapping Tor, suspended probes,
+timeouts, cancellation, stale confirmations and preserving cached consensus until
+a full restart is confirmed. Timer tests intercept service commands and use an
+isolated cache directory; they do not restart a running Tor instance.
+Final network lookups run before confirmation validation, while its identity is
+still retained. Regressions inject network changes and cancellation during that
+lookup, and Tor-state changes or cancellation during the restarter's final cached
+availability read, verifying that reloads, full restarts and cache deletion are
+suppressed.
+
 The `:native-tests` Android library module runs the native regressions as standard
 Android JUnit instrumentation tests. Run a source-specific test class from
 Android Studio, or run the whole module on a connected ARM/ARM64 device or

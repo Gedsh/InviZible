@@ -23,6 +23,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.selects.select
 import pan.alexander.tordnscrypt.di.CoroutinesModule.Companion.SUPERVISOR_JOB_IO_DISPATCHER_SCOPE
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsRepository
@@ -38,9 +40,7 @@ import pan.alexander.tordnscrypt.vpn.VpnUtils
 import java.io.IOException
 import java.lang.ref.WeakReference
 import java.net.InetAddress
-import java.net.SocketTimeoutException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -48,7 +48,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 
 private const val CHECK_INTERVAL_SEC = 10
-private const val ADDITIONAL_DELAY_SEC = 30
+private const val MAX_CHECK_INTERVAL_SEC = 120
 private const val CHECK_SOCKET_TIMEOUT_SEC = 20
 private const val CHECKING_LOOP_TIMEOUT_MINT = 20
 private const val CHECKING_TIMEOUT_SEC = 120
@@ -71,8 +71,6 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         ConcurrentHashMap<String, WeakReference<OnInternetConnectionCheckedListener>>()
     private val modulesStatus = ModulesStatus.getInstance()
 
-    private val checking by lazy { AtomicBoolean(false) }
-
     @Volatile
     private var internetAvailable = false
 
@@ -82,10 +80,20 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     @Volatile
     private var networkAvailableViaNetworkCallback = false
 
-    @Volatile
     private var task: Job? = null
 
     private var directCheckRound = 0
+    private val networkChanges = Channel<Unit>(Channel.CONFLATED)
+    private val screenOnEvents = Channel<Unit>(Channel.CONFLATED)
+    private var waitingForRetry = false
+    private var recoveryPending = false
+    private var restartAfterCancellation = false
+    private class TorConfirmation(
+        val state: ModuleState,
+        val ready: Boolean,
+        val failureConfirmed: CompletableDeferred<Boolean> = CompletableDeferred()
+    )
+    private var torConfirmation: TorConfirmation? = null
 
     @Synchronized
     override fun <T : OnInternetConnectionCheckedListener> addListener(listener: T) {
@@ -96,18 +104,15 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     override fun <T : OnInternetConnectionCheckedListener> removeListener(listener: T) {
 
         listenersMap.remove(listener.javaClass.name)
-        if (listenersMap.isEmpty()) {
-            task?.let {
-                if (!it.isCompleted) {
-                    it.cancel()
-                }
-            }
-            task = null
+        if (listenersMap.isEmpty() && torConfirmation == null) {
+            restartAfterCancellation = false
+            task?.cancel()
         }
     }
 
     override fun getInternetConnectionResult(): Boolean = internetAvailable
 
+    @Synchronized
     override fun setInternetConnectionResult(internetIsAvailable: Boolean) {
         this.internetAvailable = internetIsAvailable
     }
@@ -120,8 +125,27 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     override fun getNetworkConnectionResult(): Boolean =
         networkAvailableViaNetworkCallback || networkAvailable
 
+    @Synchronized
     override fun setNetworkConnectionResult(networkIsAvailable: Boolean) {
+        val changed = networkAvailableViaNetworkCallback != networkIsAvailable
         networkAvailableViaNetworkCallback = networkIsAvailable
+        if (changed) onNetworkChanged()
+    }
+
+    @Synchronized
+    override fun onNetworkChanged() {
+        torConfirmation?.failureConfirmed?.complete(false)
+        torConfirmation = null
+        recoveryPending = true
+        if (task?.isCompleted == false) internetAvailable = false
+        networkChanges.trySend(Unit)
+    }
+
+    @Synchronized
+    override fun onInteractiveStateChanged() {
+        if (modulesStatus.isDeviceInteractive && waitingForRetry) {
+            screenOnEvents.trySend(Unit)
+        }
     }
 
     override fun isFreeWiFiAccessPointDetected(): Boolean {
@@ -129,77 +153,156 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     }
 
     override fun checkInternetConnection() {
-        if (checking.compareAndSet(false, true)) {
-            checkConnection()
+        checkInternetConnection(false)
+    }
+
+    override suspend fun confirmTorConnectionFailure(): Boolean {
+        checkNetworkConnection()
+        val confirmation = synchronized(this) {
+            if (!isTorAvailable() || !getNetworkConnectionResult()) return false
+            torConfirmation ?: run {
+                checkInternetConnection(true)
+                TorConfirmation(modulesStatus.torState, modulesStatus.isTorReady).also {
+                    torConfirmation = it
+                }
+            }
+        }
+        return try {
+            // Allow an old in-flight probe to finish and then run the fresh probe.
+            val failed = withTimeoutOrNull((CHECKING_TIMEOUT_SEC * 2).seconds) {
+                confirmation.failureConfirmed.await()
+            } == true
+            if (failed) checkNetworkConnection()
+            val confirmationContext = currentCoroutineContext()
+            synchronized(this) {
+                confirmationContext.ensureActive()
+                failed && torConfirmation === confirmation && !recoveryPending
+                        && !internetAvailable && getNetworkConnectionResult()
+                        && modulesStatus.torState == confirmation.state
+                        && modulesStatus.isTorReady == confirmation.ready
+            }
+        } finally {
+            synchronized(this) {
+                if (torConfirmation === confirmation) {
+                    confirmation.failureConfirmed.complete(false)
+                    torConfirmation = null
+                }
+                if (torConfirmation == null && listenersMap.isEmpty()) {
+                    restartAfterCancellation = false
+                    task?.cancel()
+                }
+            }
         }
     }
 
-    private fun checkConnection() {
-
-        if (task?.isCompleted == false) {
-            task?.cancel()
+    @Synchronized
+    override fun checkInternetConnection(retryImmediately: Boolean) {
+        if (retryImmediately) {
+            internetAvailable = false
+            onNetworkChanged()
+        }
+        val running = task
+        if (running?.isCompleted == false) {
+            if (running.isCancelled) restartAfterCancellation = true
+            return
         }
 
-        task = coroutineScope.launch {
+        restartAfterCancellation = false
+        var completedNormally = false
+        val next = coroutineScope.launch(start = CoroutineStart.LAZY) {
             directCheckRound = 0
-            tryCheckConnection()
+            completedNormally = tryCheckConnection()
         }
+        task = next
+        next.invokeOnCompletion {
+            synchronized(this) {
+                if (task === next) {
+                    task = null
+                    torConfirmation?.failureConfirmed?.complete(false)
+                    val retry = restartAfterCancellation || completedNormally && recoveryPending
+                    restartAfterCancellation = false
+                    if (retry && coroutineScope.isActive) checkInternetConnection()
+                }
+            }
+        }
+        next.start()
     }
 
-    private suspend fun tryCheckConnection() {
-        try {
+    @Synchronized
+    private fun needsCheck() = !internetAvailable || recoveryPending
+
+    @Synchronized
+    private fun publishResult(available: Boolean, via: Via): Boolean {
+        if (networkChanges.tryReceive().isSuccess) {
+            internetAvailable = false
+            return false
+        }
+        recoveryPending = false
+        internetAvailable = available
+        torConfirmation?.failureConfirmed?.complete(via == Via.TOR && !available)
+        return true
+    }
+
+    private suspend fun tryCheckConnection(): Boolean {
+        return try {
             withTimeout(CHECKING_LOOP_TIMEOUT_MINT.minutes) {
-                while (isActive && !internetAvailable) {
+                var failures = 0
+                var retryDelaySec = CHECK_INTERVAL_SEC
+                while (isActive && needsCheck()) {
+                    if (networkChanges.tryReceive().isSuccess) {
+                        failures = 0
+                        retryDelaySec = CHECK_INTERVAL_SEC
+                    }
 
                     checkNetworkConnection()
-                    if (!getNetworkConnectionResult()) {
-                        makeDelay(CHECK_INTERVAL_SEC)
-                        continue
-                    }
-
-                    val via = if (isTorAvailable()) {
-                        Via.TOR
-                    } else {
-                        Via.DIRECT
-                    }
-
-                    val available = try {
-                        withTimeout(CHECKING_TIMEOUT_SEC.seconds) {
-                            check(via)
+                    if (getNetworkConnectionResult()) {
+                        val via = if (isTorAvailable()) Via.TOR else Via.DIRECT
+                        val available = try {
+                            withTimeout(CHECKING_TIMEOUT_SEC.seconds) {
+                                check(via)
+                            }
+                        } catch (e: Exception) {
+                            logException(via, e)
+                            false
                         }
-                    } catch (e: SocketTimeoutException) {
-                        logException(via, e)
-                        false
-                    } catch (e: IOException) {
-                        logException(via, e)
-                        makeDelay(ADDITIONAL_DELAY_SEC)
-                        false
-                    } catch (e: Exception) {
-                        logException(via, e)
-                        false
+
+                        ensureActive()
+
+                        if (!publishResult(available, via)) {
+                            failures = 0
+                            retryDelaySec = CHECK_INTERVAL_SEC
+                            continue
+                        }
+
+                        logi("Internet is ${if (available) "available" else "not available"}")
+
+                        informListeners(available)
                     }
 
-                    ensureActive()
-
-                    logi("Internet is ${if (available) "available" else "not available"}")
-
-                    internetAvailable = available
-
-                    informListeners(available)
-
-                    if (!available) {
-                        makeDelay(CHECK_INTERVAL_SEC)
+                    if (needsCheck()) {
+                        if (modulesStatus.isDeviceInteractive) {
+                            failures = 0
+                            retryDelaySec = CHECK_INTERVAL_SEC
+                        } else {
+                            if (failures < 3) failures++
+                            if (failures > 2) {
+                                retryDelaySec = (retryDelaySec * 2).coerceAtMost(MAX_CHECK_INTERVAL_SEC)
+                            }
+                        }
+                        if (waitForRetry(retryDelaySec)) {
+                            failures = 0
+                            retryDelaySec = CHECK_INTERVAL_SEC
+                        }
                     }
                 }
 
-                checking.getAndSet(false)
             }
+            true
         } catch (e: Exception) {
             if (e !is CancellationException) {
                 loge("ConnectionCheckerInteractor tryCheckConnection", e)
             }
-        } finally {
-            checking.compareAndSet(true, false)
+            false
         }
     }
 
@@ -220,10 +323,24 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         }
     }
 
-    private suspend fun makeDelay(delaySec: Int) {
-        try {
-            delay(delaySec.seconds)
-        } catch (_: Exception) {
+    private suspend fun waitForRetry(delaySec: Int): Boolean {
+        val timeoutSec = synchronized(this) {
+            waitingForRetry = true
+            if (modulesStatus.isDeviceInteractive) CHECK_INTERVAL_SEC else delaySec
+        }
+        return try {
+            withTimeoutOrNull(timeoutSec.seconds) {
+                select {
+                    networkChanges.onReceive { }
+                    screenOnEvents.onReceive { }
+                }
+                true
+            } ?: false
+        } finally {
+            synchronized(this) {
+                waitingForRetry = false
+                screenOnEvents.tryReceive()
+            }
         }
     }
 

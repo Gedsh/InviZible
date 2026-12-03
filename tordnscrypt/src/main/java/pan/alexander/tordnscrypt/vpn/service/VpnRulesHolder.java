@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.vpn.service;
@@ -35,6 +35,7 @@ import static pan.alexander.tordnscrypt.utils.Constants.LOOPBACK_ADDRESS_IPv6;
 import static pan.alexander.tordnscrypt.utils.Constants.NETWORK_STACK_DEFAULT_UID;
 import static pan.alexander.tordnscrypt.utils.Constants.PLAINTEXT_DNS_PORT;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RESTARTING;
+import static pan.alexander.tordnscrypt.utils.enums.ModuleState.FAULT;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPED;
@@ -132,19 +133,20 @@ public class VpnRulesHolder {
             return null;
         }
 
-        boolean torIsRunning = modulesStatus.getTorState() == RUNNING
-                || modulesStatus.getTorState() == STARTING
-                || modulesStatus.getTorState() == RESTARTING;
+        ModuleState torState = modulesStatus.getTorState();
+        boolean torIsRunning = torState == RUNNING || torState == STARTING || torState == RESTARTING;
+        boolean torStopped = torState == STOPPED || torState == FAULT;
+
+        ModuleState dnsCryptState = modulesStatus.getDnsCryptState();
+        boolean dnsCryptIsRunning = dnsCryptState == RUNNING
+                || dnsCryptState == STARTING || dnsCryptState == RESTARTING;
+        boolean dnsCryptStopped = dnsCryptState == STOPPED || dnsCryptState == FAULT;
 
         boolean itpdIsRunning = modulesStatus.getItpdState() == RUNNING
                 || modulesStatus.getItpdState() == STARTING
                 || modulesStatus.getItpdState() == RESTARTING;
 
         boolean fixTTLForPacket = isFixTTLForPacket(packet);
-
-        boolean dnsCryptIsRunning = modulesStatus.getDnsCryptState() == RUNNING
-                || modulesStatus.getDnsCryptState() == STARTING
-                || modulesStatus.getDnsCryptState() == RESTARTING;
 
         lock.readLock().lock();
 
@@ -203,10 +205,9 @@ public class VpnRulesHolder {
         } else if (vpn.reloading) {
             // Reload service
             logi("Block due to reloading " + packet);
-        } else if ((modulesStatus.getDnsCryptState() != STOPPED &&
+        } else if ((!dnsCryptStopped &&
                 vpnPreferences.getBlockIPv6DnsCrypt()
-                || modulesStatus.getDnsCryptState() == STOPPED &&
-                modulesStatus.getTorState() != STOPPED &&
+                || dnsCryptStopped && !torStopped &&
                 !vpnPreferences.getUseIPv6Tor()
                 || fixTTLForPacket
                 || (vpnPreferences.getUseProxy()
@@ -512,12 +513,12 @@ public class VpnRulesHolder {
             }
         } else if (torState == RUNNING && torReady) {
             forwardDnsToTor(torDNSPort, ownUID);
-        } else if (dnsCryptState != STOPPED) {
+        } else if (dnsCryptState != STOPPED && dnsCryptState != FAULT) {
             forwardDnsToDnsCrypt(dnsCryptPort, ownUID);
             if (itpdState == RUNNING) {
                 forwardAddressToITPD(itpdHttpPort, ownUID);
             }
-        } else if (torState != STOPPED) {
+        } else if (torState != STOPPED && torState != FAULT) {
             forwardDnsToTor(torDNSPort, ownUID);
         } else if (firewallState == STARTING || firewallState == RUNNING) {
             logi("Firewall only operation");

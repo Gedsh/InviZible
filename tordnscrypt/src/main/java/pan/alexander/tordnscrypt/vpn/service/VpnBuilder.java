@@ -39,6 +39,7 @@ import static pan.alexander.tordnscrypt.utils.Constants.QUAD_DNS_61;
 import static pan.alexander.tordnscrypt.utils.Constants.QUAD_DNS_62;
 import static pan.alexander.tordnscrypt.utils.Constants.VPN_DNS_2;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RESTARTING;
+import static pan.alexander.tordnscrypt.utils.enums.ModuleState.FAULT;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPED;
@@ -88,6 +89,7 @@ import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
+import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
 import pan.alexander.tordnscrypt.vpn.IPUtil;
 import pan.alexander.tordnscrypt.vpn.Rule;
@@ -232,14 +234,17 @@ public class VpnBuilder {
         SharedPreferences prefs = defaultPreferences.get();
         boolean blockIPv6DnsCrypt = prefs.getBoolean(DNSCRYPT_BLOCK_IPv6, false);
         boolean useIPv6Tor = prefs.getBoolean(TOR_USE_IPV6, true);
+        ModuleState dnsCryptState = modulesStatus.getDnsCryptState();
+        ModuleState torState = modulesStatus.getTorState();
+        boolean dnsCryptStopped = dnsCryptState == STOPPED || dnsCryptState == FAULT;
+        boolean torStopped = torState == STOPPED || torState == FAULT;
         boolean captivePortal = false;
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
             captivePortal = NetworkChecker.isCaptivePortalDetected(context);
         }
 
-        if (lan && (!(blockIPv6DnsCrypt && modulesStatus.getDnsCryptState() != STOPPED)
-                || useIPv6Tor && modulesStatus.getDnsCryptState() == STOPPED
-                && modulesStatus.getTorState() != STOPPED)) {
+        if (lan && (!(blockIPv6DnsCrypt && !dnsCryptStopped)
+                || useIPv6Tor && dnsCryptStopped && !torStopped)) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && captivePortal) {
                 try {
                     builder.addRoute("::", 0);
@@ -367,11 +372,13 @@ public class VpnBuilder {
         boolean blockIPv6DnsCrypt = prefs.getBoolean(DNSCRYPT_BLOCK_IPv6, false);
         boolean useIPv6Tor = prefs.getBoolean(TOR_USE_IPV6, true);
 
-        boolean ip6 = (!blockIPv6DnsCrypt && modulesStatus.getDnsCryptState() != STOPPED
-                || useIPv6Tor && modulesStatus.getDnsCryptState() == STOPPED
-                && modulesStatus.getTorState() != STOPPED
-                || modulesStatus.getDnsCryptState() == STOPPED
-                && modulesStatus.getTorState() == STOPPED
+        ModuleState dnsCryptState = modulesStatus.getDnsCryptState();
+        ModuleState torState = modulesStatus.getTorState();
+        boolean dnsCryptStopped = dnsCryptState == STOPPED || dnsCryptState == FAULT;
+        boolean torStopped = torState == STOPPED || torState == FAULT;
+        boolean ip6 = (!blockIPv6DnsCrypt && !dnsCryptStopped
+                || useIPv6Tor && dnsCryptStopped && !torStopped
+                || dnsCryptStopped && torStopped
                 && modulesStatus.getFirewallState() == RUNNING);
 
         // Get custom DNS servers

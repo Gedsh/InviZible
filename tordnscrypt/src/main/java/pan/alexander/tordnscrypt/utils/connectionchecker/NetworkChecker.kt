@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.connectionchecker
@@ -371,10 +371,7 @@ object NetworkChecker {
         if (connectivityManager == null) {
             return false
         }
-        val capabilities = connectivityManager.getNetworkCapabilities(network)
-        if (capabilities == null) {
-            return false
-        }
+        val capabilities = connectivityManager.getNetworkCapabilities(network) ?: return false
         return !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
     }
 
@@ -530,11 +527,9 @@ object NetworkChecker {
         if (connectivityManager == null) {
             return UNKNOWN_NETWORK_HASH
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            val activeNetwork = connectivityManager.activeNetwork
-            if (activeNetwork != null) {
-                return networkToId(connectivityManager, activeNetwork)
-            }
+        val activeNetwork = connectivityManager.activeNetwork
+        if (activeNetwork != null) {
+            return networkToId(connectivityManager, activeNetwork)
         }
         return UNKNOWN_NETWORK_HASH
     }
@@ -544,16 +539,16 @@ object NetworkChecker {
         if (connectivityManager == null || network == null) {
             return UNKNOWN_NETWORK_HASH
         }
-        val capabilities = connectivityManager.getNetworkCapabilities(network)
-        if (capabilities == null) {
-            return UNKNOWN_NETWORK_HASH
-        }
+        return networkToId(connectivityManager.getNetworkCapabilities(network))
+    }
 
-        return when {
+    @JvmStatic
+    fun networkToId(capabilities: NetworkCapabilities?): Int =
+        when {
+            capabilities == null -> UNKNOWN_NETWORK_HASH
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> ETHERNET_NETWORK_HASH
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> WIFI_NETWORK_HASH
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> CELLULAR_NETWORK_HASH
             else -> UNKNOWN_NETWORK_HASH
         }
-    }
 }

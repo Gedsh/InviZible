@@ -93,7 +93,9 @@ class TorRestarterReconnector @Inject constructor(
                 makeTorDelayedFullRestart()
                 break
             } else if (isNetworkAvailable()) {
+                if (!confirmTorFailure()) return@launch
                 logi("Reload Tor configuration to re-establish a connection")
+                currentCoroutineContext().ensureActive()
                 ModulesRestarter.rebootTor(context)
             }
         }
@@ -105,7 +107,9 @@ class TorRestarterReconnector @Inject constructor(
             if (fullRestartCounter == DELAY_BEFORE_RESTART_TOR_SEC
                 && modulesStatus.isTorReady
                 && isNetworkAvailable()) {
+                if (!confirmTorFailure()) return@launch
                 logi("Reload Tor configuration to re-establish a connection")
+                currentCoroutineContext().ensureActive()
                 ModulesRestarter.rebootTor(context)
             }
             fullRestartCounter++
@@ -117,7 +121,10 @@ class TorRestarterReconnector @Inject constructor(
             && isNetworkAvailable()
             && coroutineContext.isActive
         ) {
+            if (!confirmTorFailure()) return@launch
+            currentCoroutineContext().ensureActive()
             deleteTorCachedFiles()
+            currentCoroutineContext().ensureActive()
             ModulesRestarter.restartTor(context)
             lockFullRestarterCounter()
             logi("Restart Tor to re-establish a connection")
@@ -125,6 +132,19 @@ class TorRestarterReconnector @Inject constructor(
             resetCounters()
             logi("Reset Tor restarter counter")
         }
+    }
+
+    private suspend fun confirmTorFailure(): Boolean {
+        val state = modulesStatus.torState
+        val ready = modulesStatus.isTorReady
+        val checker = connectionCheckerInteractor.get()
+        val failed = checker.confirmTorConnectionFailure()
+        val networkAvailable = checker.getNetworkConnectionResult()
+        currentCoroutineContext().ensureActive()
+        if (failed && modulesStatus.torState == state && modulesStatus.isTorReady == ready
+            && networkAvailable) return true
+        stopRestarterCounters()
+        return false
     }
 
     private fun deleteTorCachedFiles() {

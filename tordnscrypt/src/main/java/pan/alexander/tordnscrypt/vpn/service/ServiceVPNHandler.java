@@ -63,6 +63,7 @@ import pan.alexander.tordnscrypt.vpn.Rule;
 import static pan.alexander.tordnscrypt.di.SharedPreferencesModule.DEFAULT_PREFERENCES_NAME;
 import static pan.alexander.tordnscrypt.modules.ModulesService.DEFAULT_NOTIFICATION_ID;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING;
+import static pan.alexander.tordnscrypt.utils.enums.ModuleState.FAULT;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPING;
 import static pan.alexander.tordnscrypt.utils.enums.VPNCommand.STOP;
@@ -589,7 +590,9 @@ public class ServiceVPNHandler extends Handler {
         ModuleState itpdState = modulesStatus.getItpdState();
 
         //If modules are running start ModulesService Foreground, which is background because of serviceVPN.stopSelf() with same notification id
-        if (dnsCryptState != STOPPED || torState != STOPPED || itpdState != STOPPED) {
+        if (dnsCryptState != STOPPED && dnsCryptState != FAULT
+                || torState != STOPPED && torState != FAULT
+                || itpdState != STOPPED && itpdState != FAULT) {
             ModulesAux.requestModulesStatusUpdate(serviceVPN);
         }
     }

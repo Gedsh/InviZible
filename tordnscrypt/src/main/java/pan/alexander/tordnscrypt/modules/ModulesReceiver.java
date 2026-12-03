@@ -84,6 +84,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.TimeUnit;
@@ -466,12 +467,13 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             // A cached network can become active again without any new link properties.
             private Network lastRecoveredNetwork;
             private LinkProperties lastRecoveredLinks;
+            private Network probeNetwork;
             private final Object dnsRestartLock = new Object();
             private boolean dnsChanged;
             private String desiredNat64 = "";
             private Object restartTask;
             private volatile int activeNetwork = 0;
-            private final Set<Integer> networks = new HashSet<>();
+            private final Map<Network, Integer> networks = new HashMap<>();
             private volatile int savedSignalStrength = 0;
 
             @Override
@@ -487,13 +489,15 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 }
 
                 int lastActiveNetwork = activeNetwork;
+                int networkId = getNetworkId(network);
                 boolean active = isActiveNetwork(cm, network);
                 boolean selectedNetwork = networks.isEmpty()
-                        || !networks.contains(lastActiveNetwork)
+                        || !networks.containsValue(lastActiveNetwork)
                         || active
-                        || networkToId(cm, network) < activeNetwork;
+                        || networkId < activeNetwork;
                 if (selectedNetwork) {
-                    activeNetwork = networkToId(cm, network);
+                    activeNetwork = networkId;
+                    updateProbeNetwork(network);
                 }
                 
                 if (lastActiveNetwork != activeNetwork) {
@@ -529,13 +533,13 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     rememberLegacyRecovery(network);
                 }
 
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !networks.contains(networkToId(cm, network))) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && !networks.containsKey(network)) {
                     PrivateDnsProxyManager.INSTANCE.checkPrivateDNSAndProxy(
                             context, null, isPreventDnsLeaks()
                     );
                 }
 
-                networks.add(networkToId(cm, network));
+                networks.put(network, networkId);
             }
 
             @Override
@@ -547,7 +551,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     return;
                 }
 
-                int networkId = networkToId(cm, network);
+                int networkId = getNetworkId(network);
                 boolean legacyLinkChanged = false;
                 LinkProperties lastLink = trackLegacyLinks ? legacyLinks.get(network) : null;
                 if (trackLegacyLinks && (!linkProperties.equals(lastLink)
@@ -571,6 +575,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 if (networks.isEmpty() || active) {
                     activeNetwork = networkId;
                     connected = true;
+                    updateProbeNetwork(network);
                 }
 
                 setNetworkAvailable(true);
@@ -589,7 +594,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 List<InetAddress> lastDns = networkToDns.get(networkId);
                 networkToDns.put(networkId, dns);
 
-                networks.add(networkId);
+                networks.put(network, networkId);
 
                 if (networkId == activeNetwork
                         && (legacyLinkChanged || !same(lastDns, dns) || !lastNat64.equals(nat64)
@@ -598,6 +603,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     logi("DNS cur: " + TextUtils.join(",", dns) +
                             " prv: " + TextUtils.join(",", lastDns != null ? lastDns : Collections.emptyList()) +
                             " NAT64 cur: " + nat64 + " prev: " + lastNat64);
+
+                    connectionCheckerInteractor.get().onNetworkChanged();
 
                     if (active) {
                         manageNat64AndDns(nat64, dns,
@@ -636,6 +643,19 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 lastRecoveredNetwork = network;
                 // Reuse the immutable snapshot; later cache updates must not change this baseline.
                 lastRecoveredLinks = legacyLinks.get(network);
+            }
+
+            private int getNetworkId(Network network) {
+                int current = networkToId(cm, network);
+                Integer cached = networks.get(network);
+                return current == UNKNOWN_NETWORK_HASH && cached != null ? cached : current;
+            }
+
+            private void updateProbeNetwork(@Nullable Network network) {
+                if (!Objects.equals(network, probeNetwork)) {
+                    probeNetwork = network;
+                    connectionCheckerInteractor.get().onNetworkChanged();
+                }
             }
 
             private String getNat64Prefix(LinkProperties linkProperties) {
@@ -724,15 +744,19 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             @Override
             public void onCapabilitiesChanged(@NonNull Network network, @NonNull NetworkCapabilities networkCapabilities) {
 
-                if (isVpnNetwork(cm, network)) {
+                if (!networkCapabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
                     return;
                 }
 
+                int networkId = networkToId(networkCapabilities);
+                Integer cachedId = networks.get(network);
+                if (networkId == UNKNOWN_NETWORK_HASH && cachedId != null) networkId = cachedId;
                 boolean legacyHandover = trackLegacyLinks && !network.equals(lastRecoveredNetwork);
                 boolean active = isActiveNetwork(cm, network);
                 if (networks.isEmpty() || active) {
-                    activeNetwork = networkToId(cm, network);
+                    activeNetwork = networkId;
                     connected = true;
+                    updateProbeNetwork(network);
                 }
 
                 Boolean lastConnected = connected;
@@ -743,13 +767,15 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 int validatedNetworksCount = validated.size();
                 if (networkValidated) {
-                    validated.add(networkToId(cm, network));
+                    validated.add(networkId);
                 } else {
-                    validated.remove(networkToId(cm, network));
+                    validated.remove(networkId);
                 }
 
                 if ((lastConnected == null || !lastConnected || validatedNetworksCount != validated.size()
                         || legacyHandover) && active) {
+
+                    connectionCheckerInteractor.get().onNetworkChanged();
 
                     if (legacyHandover) {
                         LinkProperties cached = legacyLinks.get(network);
@@ -804,29 +830,29 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     }
                 }
 
-                networks.add(networkToId(cm, network));
+                networks.put(network, networkId);
 
             }
 
             @Override
             public void onLost(@NonNull Network network) {
 
-                if (isVpnNetwork(cm, network)) {
-                    logi("ModulesReceiver lost VPN network=" + network + " connected=false");
+                Integer lostId = networks.remove(network);
+                if (lostId == null) {
+                    logi("ModulesReceiver lost untracked network=" + network);
                     return;
-                } else {
-                    logi("ModulesReceiver lost network=" + network + " connected=false");
                 }
+                logi("ModulesReceiver lost network=" + network + " connected=false");
 
                 legacyLinks.remove(network);
                 if (network.equals(lastRecoveredNetwork)) {
                     lastRecoveredNetwork = null;
                     lastRecoveredLinks = null;
                 }
-                networks.remove(networkToId(cm, network));
+                if (!networks.containsValue(lostId)) validated.remove(lostId);
                 int lastActiveNetwork = activeNetwork;
                 if (networks.size() == 1) {
-                    activeNetwork = networks.iterator().next();
+                    activeNetwork = networks.values().iterator().next();
                 } else {
                     int hash = getActiveNetworkHash(cm);
                     if (hash != UNKNOWN_NETWORK_HASH) {
@@ -837,7 +863,11 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 if (!connected) {
                     savedSignalStrength = 0;
                 }
-                setNetworkAvailable(false);
+                setNetworkAvailable(connected);
+
+                if (network.equals(probeNetwork)) {
+                    updateProbeNetwork(null);
+                }
 
                 if (isNetworkAvailable() && !networks.isEmpty() && lastActiveNetwork != activeNetwork) {
                     manageNat64AndDns(
@@ -1068,7 +1098,11 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     private void updateInteractiveState(boolean interactive) {
+        boolean changed = modulesStatus.isDeviceInteractive() != interactive;
         modulesStatus.setDeviceInteractive(interactive);
+        if (changed) {
+            connectionCheckerInteractor.get().onInteractiveStateChanged();
+        }
         UsageStatistic statistic = usageStatistic;
         if (statistic != null) {
             statistic.onInteractiveStateChanged();

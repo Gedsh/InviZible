@@ -85,10 +85,16 @@ class UsageStatisticTest {
         private val scope = CoroutineScope(SupervisorJob() + object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) { workerTasks.add(block) }
         })
+        val checkerScreenStates = mutableListOf<Boolean>()
         private val checker = Proxy.newProxyInstance(
             ConnectionCheckerInteractor::class.java.classLoader,
             arrayOf(ConnectionCheckerInteractor::class.java)
-        ) { _, method, _ -> if (method.returnType == Boolean::class.javaPrimitiveType) true else null }
+        ) { _, method, _ ->
+            if (method.name == "onInteractiveStateChanged") {
+                checkerScreenStates.add(status.isDeviceInteractive)
+            }
+            if (method.returnType == Boolean::class.javaPrimitiveType) true else null
+        }
             as ConnectionCheckerInteractor
         val receiver = ModulesReceiver(null, null, { checker }, null,
             CoroutineExecutor(scope, CoroutineExceptionHandler { _, error -> throw AssertionError(error) }),
@@ -133,6 +139,16 @@ class UsageStatisticTest {
             startTime = oldStartTime
             status.mode = oldMode
             status.isDeviceInteractive = oldInteractive
+        }
+    }
+
+    @Test fun screenChangesNotifyCheckerSynchronouslyOncePerTransition() {
+        Fixture().use { f ->
+            f.context.screen(true)
+            f.context.screen(true)
+            f.context.screen(false)
+            f.context.screen(false)
+            assertEquals(listOf(true, false), f.checkerScreenStates)
         }
     }
 
