@@ -156,6 +156,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private volatile boolean lock = false;
     private volatile Job checkTetheringTask;
     private volatile boolean vpnRevoked = false;
+    private volatile UsageStatistic usageStatistic;
 
     private static final int CHECK_INTERNET_CONNECTION_DELAY_SEC = 30;
     private static final int RESTART_DNSCRYPT_DELAY_SEC = 5;
@@ -182,6 +183,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         this.torRestarterReconnector = torRestarterReconnector;
         this.installedAppNamesStorage = installedAppNamesStorage;
         this.pathVars = pathVars;
+    }
+
+    void setUsageStatistic(@Nullable UsageStatistic usageStatistic) {
+        this.usageStatistic = usageStatistic;
     }
 
     @Override
@@ -211,6 +216,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         if (this.context == null) {
             logw("ModulesReceiver context is null");
             return;
+        }
+
+        if (SCREEN_ON_ACTION.equals(action) || SCREEN_OFF_ACTION.equals(action)) {
+            interactiveStateChanged(SCREEN_ON_ACTION.equals(action));
         }
 
         PendingResult pendingResult = goAsync();
@@ -1049,7 +1058,21 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         screenIntentFilter.addAction(SCREEN_ON_ACTION);
         screenIntentFilter.addAction(SCREEN_OFF_ACTION);
         context.registerReceiver(this, screenIntentFilter);
+        setCurrentInteractiveState();
         commonReceiversRegistered = true;
+    }
+
+    private void setCurrentInteractiveState() {
+        PowerManager pm = (PowerManager) context.getSystemService(Context.POWER_SERVICE);
+        updateInteractiveState(pm != null ? pm.isInteractive() : modulesStatus.isDeviceInteractive());
+    }
+
+    private void updateInteractiveState(boolean interactive) {
+        modulesStatus.setDeviceInteractive(interactive);
+        UsageStatistic statistic = usageStatistic;
+        if (statistic != null) {
+            statistic.onInteractiveStateChanged();
+        }
     }
 
     private void idleStateChanged() {
@@ -1119,11 +1142,13 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         }
     }
 
+    private void interactiveStateChanged(boolean interactive) {
+        updateInteractiveState(interactive);
+    }
+
     private void interactiveStateChanged(Intent intent) {
 
         if (SCREEN_ON_ACTION.equals(intent.getAction())) {
-
-            modulesStatus.setDeviceInteractive(true);
 
             ConnectionCheckerInteractor interactor = connectionCheckerInteractor.get();
             if (!interactor.getNetworkConnectionResult()) {
@@ -1137,8 +1162,6 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     && isCheckingInternetConnection.compareAndSet(false, true)) {
                 checkInternetConnection();
             }
-        } else if (SCREEN_OFF_ACTION.equals(intent.getAction())) {
-            modulesStatus.setDeviceInteractive(false);
         }
     }
 

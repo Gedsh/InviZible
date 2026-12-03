@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 @file:JvmName("UsageStatistics")
@@ -23,6 +23,7 @@ package pan.alexander.tordnscrypt.modules
 
 import android.content.Context
 import android.net.TrafficStats
+import android.os.PowerManager
 import android.os.Process
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.R
@@ -33,11 +34,11 @@ import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import java.text.CharacterIterator
 import java.text.StringCharacterIterator
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -60,8 +61,8 @@ class UsageStatistic(private val context: Context) {
 
     @Volatile private var timer: ScheduledExecutorService? = null
     private val modulesStatus = ModulesStatus.getInstance()
-
-    private val updating = AtomicBoolean(false)
+    private var enabled = false
+    private var scheduleVersion = 0L
 
     @Volatile private var task: ScheduledFuture<*>? = null
     @Volatile private var updatePeriod = 0
@@ -75,7 +76,6 @@ class UsageStatistic(private val context: Context) {
     @Volatile private var savedTX = 0L
 
     init {
-        initModulesLogsTimer()
         startTime = System.currentTimeMillis()
         App.instance.daggerComponent.inject(this)
     }
@@ -87,28 +87,58 @@ class UsageStatistic(private val context: Context) {
         tryStartUpdate(period)
     }
 
+    @Synchronized
     private fun tryStartUpdate(period: Int) {
         try {
+            require(period > 0)
+            if (!enabled) {
+                (context.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.let {
+                    modulesStatus.isDeviceInteractive = it.isInteractive
+                }
+                enabled = true
+            }
             if (period == updatePeriod && task?.isDone == false) {
                 return
             }
 
             updatePeriod = period
-
-            initModulesLogsTimer()
-
-            if (task != null && task?.isCancelled == false) {
-                task?.cancel(false)
-            }
-
-            task = timer?.scheduleWithFixedDelay({
-                if (updating.compareAndSet(false, true)) {
-                    tryUpdate()
-                }
-            }, 1, period.toLong(), TimeUnit.SECONDS)
+            if (modulesStatus.isDeviceInteractive) scheduleUpdate(1)
         } catch (e: Exception) {
             loge("UsageStatistic tryStartUpdate", e)
         }
+    }
+
+    @Synchronized
+    fun onInteractiveStateChanged() {
+        if (!enabled) return
+        try {
+            if (!modulesStatus.isDeviceInteractive) {
+                cancelTask()
+            } else if (task?.isDone != false) {
+                scheduleUpdate(0)
+            }
+        } catch (e: Exception) {
+            loge("UsageStatistic onInteractiveStateChanged", e)
+        }
+    }
+
+    private fun cancelTask() {
+        scheduleVersion++
+        task?.cancel(false)
+        task = null
+    }
+
+    private fun scheduleUpdate(initialDelay: Long) {
+        cancelTask()
+        initModulesLogsTimer()
+        val version = scheduleVersion
+        task = timer?.scheduleWithFixedDelay({
+            synchronized(this) {
+                if (enabled && modulesStatus.isDeviceInteractive && version == scheduleVersion) {
+                    tryUpdate()
+                }
+            }
+        }, initialDelay, updatePeriod.toLong(), TimeUnit.SECONDS)
     }
 
     private fun tryUpdate() {
@@ -128,15 +158,14 @@ class UsageStatistic(private val context: Context) {
             }
 
             if (counter > 100) {
-                startUpdate(NOTIFICATION_UPDATE_LONG_PERIOD_SEC)
+                updatePeriod = NOTIFICATION_UPDATE_LONG_PERIOD_SEC
+                scheduleUpdate(1)
                 counter = -1
             } else if (counter >= 0) {
                 counter++
             }
         } catch (exception: Exception) {
             loge("UsageStatistics", exception)
-        } finally {
-            updating.compareAndSet(true, false)
         }
     }
 
@@ -144,11 +173,15 @@ class UsageStatistic(private val context: Context) {
         tryStopUpdate()
     }
 
+    @Synchronized
     private fun tryStopUpdate() {
         try {
+            enabled = false
+            cancelTask()
             if (timer != null && timer?.isShutdown == false) {
                 timer?.shutdown()
             }
+            timer = null
 
             startRX = 0
             startTX = 0
@@ -297,7 +330,7 @@ class UsageStatistic(private val context: Context) {
             i -= 10
         }
         value *= java.lang.Long.signum(bytes).toLong()
-        return String.format("%.1f %ciB", value / 1024.0, ci.current())
+        return String.format(Locale.ROOT, "%.1f %ciB", value / 1024.0, ci.current())
     }
 
 }

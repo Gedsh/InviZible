@@ -1,3 +1,17 @@
+Notification statistics pause their scheduled traffic sampling while the screen
+is non-interactive and refresh immediately on screen-on. Totals and sampling
+baselines survive the pause; the first speed reading averages over that interval.
+`UsageStatisticTest` in the app instrumentation suite covers screen-off startup,
+immediate resume, duplicate events, stale callbacks, the long-period transition,
+and timer cleanup. Statistics reuse `ModulesReceiver` and the shared interactive
+flag; the service attaches and detaches the statistics callback. Screen state is
+updated before dispatching asynchronous connection checks, so delayed workers
+cannot reverse newer screen events. Receiver registration and statistics startup
+read the actual initial power state, including screen-off service startup.
+Regressions also cover worker reordering and detachment at service cleanup.
+A real-executor regression checks that sampling stays paused across a scheduled
+deadline and that stopping updates terminates the executor.
+
 The `:native-tests` Android library module runs the native regressions as standard
 Android JUnit instrumentation tests. Run a source-specific test class from
 Android Studio, or run the whole module on a connected ARM/ARM64 device or
