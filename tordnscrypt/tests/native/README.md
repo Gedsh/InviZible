@@ -12,6 +12,12 @@ Regressions also cover worker reordering and detachment at service cleanup.
 A real-executor regression checks that sampling stays paused across a scheduled
 deadline and that stopping updates terminates the executor.
 
+`LogListenerCleanupTest` in the app instrumentation suite verifies stale weak
+listener cleanup across DNSCrypt, Tor, I2P log/HTML and connection-record
+interactors. Cleared listeners no longer keep the log loop alive, including
+when there are no records to convert. Tests also cover live listener delivery,
+inactive listeners and preserving a replacement registered during cleanup.
+
 The `:native-tests` Android library module runs the native regressions as standard
 Android JUnit instrumentation tests. Run a source-specific test class from
 Android Studio, or run the whole module on a connected ARM/ARM64 device or

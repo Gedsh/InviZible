@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.log_reader.itpd
@@ -45,6 +45,11 @@ class ITPDInteractor(private val modulesLogRepository: ModulesLogRepository) {
     }
 
     fun hasAnyListener(): Boolean {
+        listeners.forEach { (key, reference) ->
+            if (reference.get() == null) {
+                listeners.remove(key, reference)
+            }
+        }
         return listeners.isNotEmpty()
     }
 
@@ -63,7 +68,7 @@ class ITPDInteractor(private val modulesLogRepository: ModulesLogRepository) {
     }
 
     private fun parseLog() {
-        if (listeners.isEmpty()) {
+        if (!hasAnyListener()) {
             return
         }
 
@@ -74,10 +79,14 @@ class ITPDInteractor(private val modulesLogRepository: ModulesLogRepository) {
         val itpdLogData = parser?.parseLog()
 
         listeners.forEach { listener ->
-            if (listener.value.get()?.isActive() == true) {
-                itpdLogData?.let { listener.value.get()?.onITPDLogUpdated(it) }
+            val target = listener.value.get()
+            if (target?.isActive() == true) {
+                itpdLogData?.let { target.onITPDLogUpdated(it) }
             } else {
-                removeListener(listener.value.get())
+                listeners.remove(listener.key, listener.value)
+                if (listeners.isEmpty()) {
+                    resetParserState()
+                }
             }
         }
     }

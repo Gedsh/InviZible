@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_records
@@ -55,6 +55,11 @@ class ConnectionRecordsInteractor @Inject constructor(
     }
 
     fun hasAnyListener(): Boolean {
+        listeners.forEach { (key, reference) ->
+            if (reference.get() == null) {
+                listeners.remove(key, reference)
+            }
+        }
         return listeners.isNotEmpty()
     }
 
@@ -80,7 +85,7 @@ class ConnectionRecordsInteractor @Inject constructor(
     private fun convert() {
         val context = applicationContext
 
-        if (context == null || listeners.isEmpty() || isRealTimeLogsDisabled()) {
+        if (context == null || !hasAnyListener() || isRealTimeLogsDisabled()) {
             return
         }
 
@@ -121,10 +126,11 @@ class ConnectionRecordsInteractor @Inject constructor(
         }
 
         listeners.forEach { listener ->
-            if (listener.value.get()?.isActive() == true) {
-                listener.value.get()?.onConnectionRecordsUpdated(records)
+            val target = listener.value.get()
+            if (target?.isActive() == true) {
+                target.onConnectionRecordsUpdated(records)
             } else {
-                removeListener(listener.value.get())
+                listeners.remove(listener.key, listener.value)
 
             }
         }
