@@ -1,3 +1,12 @@
+ARP scanning cancels its periodic task on cellular-only or unavailable connections
+and resumes on an eligible connection, preserving the ten-second scan interval.
+Stopping a paused scanner explicitly runs cleanup instead of waiting for a timer.
+`ArpScannerTest` covers cancellation, duplicate pause/resume events, an idle period
+across the former scan deadline, executor shutdown and late connectivity events.
+Real local-shell regressions inject close failures while active and paused,
+checking executor termination, shell callback-thread cleanup and reference release.
+These controlled lifecycle tests do not measure LTE battery consumption.
+
 Notification statistics pause their scheduled traffic sampling while the screen
 is non-interactive and refresh immediately on screen-on. Totals and sampling
 baselines survive the pause; the first speed reading averages over that interval.

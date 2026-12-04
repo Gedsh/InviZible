@@ -92,12 +92,14 @@ class CommandExecutor @Inject constructor() {
     }
 
     fun closeRootCommandShell() {
-        console?.let { console ->
-            if (!console.isClosed) {
+        val console = console ?: return
+        this.console = null
+        if (!console.isClosed) {
+            try {
                 console.run("exit")
+            } finally {
                 console.close()
             }
         }
-        console = null
     }
 }

@@ -25,8 +25,9 @@ import pan.alexander.tordnscrypt.di.arp.ArpSubcomponent
 import pan.alexander.tordnscrypt.utils.delegates.MutableLazy
 import pan.alexander.tordnscrypt.utils.logger.Logger.logi
 import pan.alexander.tordnscrypt.utils.logger.Logger.logw
-import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import kotlin.concurrent.withLock
@@ -43,10 +44,12 @@ class ArpScanner @Inject constructor(
 
     @Volatile
     private var scheduledExecutorService: ScheduledExecutorService? = null
+    private var scanTask: ScheduledFuture<*>? = null
 
+    @Synchronized
     fun start() {
 
-        if (arpScannerHelper.get().isArpDetectionDisabled()) return
+        if (arpScannerHelper.get().isArpDetectionDisabled() || arpScannerLoop.get().stopping) return
 
         val connections = connectionManager.get()
 
@@ -60,7 +63,9 @@ class ArpScanner @Inject constructor(
         }
 
         if (scheduledExecutorService == null || scheduledExecutorService?.isShutdown == true) {
-            scheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+            scheduledExecutorService = ScheduledThreadPoolExecutor(1).apply {
+                removeOnCancelPolicy = true
+            }
         } else {
             return
         }
@@ -69,7 +74,17 @@ class ArpScanner @Inject constructor(
 
         logi("Start ArpScanner")
 
-        scheduledExecutorService?.scheduleWithFixedDelay({
+        if (!connections.isConnected() && !connections.connectionAvailable) {
+            arpScannerHelper.get().makePause(true, resetInternalValues = true)
+        } else {
+            scheduleScanning()
+        }
+    }
+
+    private fun scheduleScanning() {
+        if (scanTask?.isDone == false) return
+        val executor = scheduledExecutorService ?: return
+        scanTask = executor.scheduleWithFixedDelay({
 
             val reentrantLock = arpScannerHelper.get().arpScannerReentrantLock
 
@@ -78,22 +93,19 @@ class ArpScanner @Inject constructor(
                 return@scheduleWithFixedDelay
             }
 
-            arpScannerLoop.get().checkArpAttack(scheduledExecutorService)
-
-            if (reentrantLock.isHeldByCurrentThread && reentrantLock.isLocked) {
+            try {
+                arpScannerLoop.get().checkArpAttack(executor)
+            } finally {
                 reentrantLock.unlock()
             }
 
         }, 1, 10, TimeUnit.SECONDS)
-
-        if (!connections.isConnected() && !connections.connectionAvailable) {
-            arpScannerHelper.get().makePause(true, resetInternalValues = true)
-        }
     }
 
+    @Synchronized
     fun reset(connectionAvailable: Boolean) {
 
-        if (arpScannerHelper.get().isArpDetectionDisabled()) return
+        if (arpScannerHelper.get().isArpDetectionDisabled() || arpScannerLoop.get().stopping) return
 
         val attackDetected = arpAttackDetected || dhcpGatewayAttackDetected
 
@@ -119,21 +131,35 @@ class ArpScanner @Inject constructor(
                     arpScannerHelper.get().resetArpScannerState()
                 }
 
+                scheduleScanning()
                 logi("ArpScanner reset due to connectivity changed")
             } else {
                 start()
             }
         } else {
             arpScannerHelper.get().makePause(true, resetInternalValues = true)
+            scanTask?.cancel(false)
+            scanTask = null
         }
     }
 
+    @Synchronized
     fun stop() {
+        if (arpScannerLoop.get().stopping) return
 
         arpScannerHelper.get().arpScannerReentrantLock.withLock {
             try {
 
                 arpScannerLoop.get().stopping = true
+                scanTask?.cancel(false)
+                scanTask = null
+                scheduledExecutorService?.takeUnless { it.isShutdown }?.let { executor ->
+                    executor.execute {
+                        arpScannerHelper.get().arpScannerReentrantLock.withLock {
+                            arpScannerLoop.get().checkArpAttack(executor)
+                        }
+                    }
+                }
 
                 connectionManager.get().clearActiveNetworks()
 

@@ -43,6 +43,7 @@ class ArpScannerLoop @Inject constructor(
 
     @Volatile
     var stopping = false
+    @Volatile
     var paused = false
 
     fun checkArpAttack(scheduledExecutorService: ScheduledExecutorService?) {
@@ -60,16 +61,18 @@ class ArpScannerLoop @Inject constructor(
 
         if (stopping) {
 
-            if (defaultGatewayManager.defaultGateway.isNotEmpty()) {
-                arpScannerHelper.resetArpScannerState()
-            }
+            try {
+                if (defaultGatewayManager.defaultGateway.isNotEmpty()) {
+                    arpScannerHelper.resetArpScannerState()
+                }
 
-            commandExecutor.closeRootCommandShell()
-
-            scheduledExecutorService?.let {
-                if (!it.isShutdown) {
-                    logi("ArpScanner Stopped")
-                    it.shutdownNow()
+                commandExecutor.closeRootCommandShell()
+            } finally {
+                scheduledExecutorService?.let {
+                    if (!it.isShutdown) {
+                        it.shutdownNow()
+                        logi("ArpScanner Stopped")
+                    }
                 }
             }
 
