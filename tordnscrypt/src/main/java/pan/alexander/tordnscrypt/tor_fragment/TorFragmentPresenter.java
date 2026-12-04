@@ -500,9 +500,13 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             return;
         }
 
+        if (!modulesStatus.isTorReady()) {
+            return;
+        }
+
         logi("Tor connection is checked. " + (available ? "Tor ready." : "Tor not ready."));
 
-        if (!available || !modulesStatus.isTorReady()) {
+        if (!available) {
             return;
         }
 
