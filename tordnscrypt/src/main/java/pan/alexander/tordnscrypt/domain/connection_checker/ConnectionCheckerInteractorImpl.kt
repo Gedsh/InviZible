@@ -233,7 +233,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
 
     @Synchronized
     private fun publishResult(available: Boolean, via: Via): Boolean {
-        if (networkChanges.tryReceive().isSuccess) {
+        if (networkChanges.tryReceive().isSuccess || (via == Via.TOR) != isTorAvailable()) {
             internetAvailable = false
             return false
         }
@@ -274,7 +274,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
                             continue
                         }
 
-                        logi("Internet is ${if (available) "available" else "not available"}")
+                        logi("Internet via $via is ${if (available) "available" else "not available"}")
 
                         informListeners(available)
                     }
@@ -306,10 +306,10 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         }
     }
 
-    private fun isTorAvailable() =
-        modulesStatus.torState == ModuleState.RUNNING
-                || modulesStatus.torState == ModuleState.STARTING
-                || modulesStatus.torState == ModuleState.RESTARTING
+    private fun isTorAvailable() = when (modulesStatus.torState) {
+        ModuleState.RUNNING, ModuleState.STARTING, ModuleState.RESTARTING -> true
+        else -> false
+    }
 
     private fun informListeners(available: Boolean) {
         val iterator = listenersMap.iterator()

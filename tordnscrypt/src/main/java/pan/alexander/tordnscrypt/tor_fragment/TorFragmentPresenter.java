@@ -451,8 +451,6 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
 
             showNewTorIdentityIcon(true);
 
-            checkInternetAvailable();
-
             setFixedReadyState(true);
             setFixedErrorState(false);
         }
@@ -495,18 +493,16 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
         }
     }
 
-    private void checkInternetAvailable() {
-        if (isActive()) {
-            checkConnectionInteractor.get().setInternetConnectionResult(false);
-            checkConnectionInteractor.get().checkInternetConnection();
-        }
-    }
-
     @Override
     public void onConnectionChecked(boolean available) {
+        ModuleState state = modulesStatus.getTorState();
+        if (state != STARTING && state != RESTARTING && state != RUNNING) {
+            return;
+        }
+
         logi("Tor connection is checked. " + (available ? "Tor ready." : "Tor not ready."));
 
-        if (!available) {
+        if (!available || !modulesStatus.isTorReady()) {
             return;
         }
 

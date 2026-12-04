@@ -26,6 +26,10 @@ import pan.alexander.tordnscrypt.modules.ModulesService
 import pan.alexander.tordnscrypt.modules.ModulesStateLoop
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.settings.PathVars
+import pan.alexander.tordnscrypt.tor_fragment.TorFragmentPresenter
+import pan.alexander.tordnscrypt.tor_fragment.TorFragmentView
+import pan.alexander.tordnscrypt.domain.log_reader.LogDataModel
+import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_BOOTSTRAP_RESOLVERS
@@ -922,6 +926,210 @@ class ConnectionCheckerInteractorTest {
             assertEquals(10_000L, clock.nextDelay())
             clock.advanceBy(10_000)
             assertEquals(10_000L, clock.nextDelay())
+        }
+    }
+
+    @Test fun torPresenterBootstrapDoesNotInvalidateOrRepeatSuccessfulCheck() {
+        val clock = Clock()
+        Fixture(dispatcher = clock).use { f ->
+            f.torRunning()
+            f.checker.setInternetConnectionResult(true)
+            val statuses = mutableListOf<Int>()
+            val view = Proxy.newProxyInstance(TorFragmentView::class.java.classLoader,
+                arrayOf(TorFragmentView::class.java)) { _, method, args ->
+                if (method.name == "setTorStatus") statuses.add(args[0] as Int)
+                null
+            } as TorFragmentView
+            var subscriptions = 0
+            val presenter = object : TorFragmentPresenter(view) {
+                override fun isActive() = true
+                override fun displayLog() {
+                    subscriptions++
+                    f.checker.addListener(this)
+                }
+            }
+            presenter.checkConnectionInteractor = dagger.Lazy { f.checker }
+            val bootstrap = TorFragmentPresenter::class.java.getDeclaredMethod(
+                "torStartingSuccessfully", LogDataModel::class.java
+            ).apply { isAccessible = true }
+            bootstrap.invoke(presenter, LogDataModel(startedSuccessfully = true, percents = 100))
+            clock.runCurrent()
+            assertEquals(listOf(R.string.tvTorRunning), statuses)
+            assertEquals(1, subscriptions)
+            assertTrue(f.checker.getInternetConnectionResult())
+            f.assertDnsCalls(0)
+            assertTrue(f.repository.attempts.isEmpty())
+        }
+    }
+
+    @Test fun torPresenterRetainsSubscriptionUntilReadyBeforeBootstrapUiCallback() {
+        val clock = Clock()
+        Fixture(dispatcher = clock).use { f ->
+            f.torRunning()
+            var activityReads = 0
+            val view = Proxy.newProxyInstance(TorFragmentView::class.java.classLoader,
+                arrayOf(TorFragmentView::class.java)) { _, method, _ ->
+                if (method.name == "getFragmentActivity") activityReads++
+                null
+            } as TorFragmentView
+            val presenter = object : TorFragmentPresenter(view) {
+                override fun isActive() = true
+                override fun displayLog() { f.checker.addListener(this) }
+            }
+            presenter.checkConnectionInteractor = dagger.Lazy { f.checker }
+            presenter.displayLog()
+
+            f.checker.checkInternetConnection()
+            clock.runCurrent()
+            assertTrue(f.checker.getInternetConnectionResult())
+            assertEquals(0, activityReads)
+            f.assertDnsCalls(1)
+
+            ModulesStatus.getInstance().isTorReady = true
+            f.checker.checkInternetConnection(true)
+            clock.runCurrent()
+            assertEquals(1, activityReads)
+            f.assertDnsCalls(2)
+
+            TorFragmentPresenter::class.java.getDeclaredMethod(
+                "torStartingSuccessfully", LogDataModel::class.java
+            ).apply { isAccessible = true }.invoke(
+                presenter, LogDataModel(startedSuccessfully = true, percents = 100)
+            )
+            clock.runCurrent()
+            assertTrue(f.checker.getInternetConnectionResult())
+            f.assertDnsCalls(2)
+        }
+    }
+
+    @Test fun torPresenterIgnoresResultsWhenTorIsInactive() {
+        for (state in listOf(ModuleState.STOPPED, ModuleState.STOPPING,
+                            ModuleState.FAULT, ModuleState.UNDEFINED)) {
+            for (available in listOf(false, true)) {
+                Fixture().use { f ->
+                    ModulesStatus.getInstance().setTorState(state)
+                    var activityChecks = 0
+                    var checkerAccesses = 0
+                    val presenter = object : TorFragmentPresenter(null) {
+                        override fun isActive(): Boolean {
+                            activityChecks++
+                            return false
+                        }
+                    }
+                    presenter.checkConnectionInteractor = dagger.Lazy {
+                        checkerAccesses++
+                        f.checker
+                    }
+                    presenter.onConnectionChecked(available)
+                    assertEquals(0, activityChecks)
+                    assertEquals(0, checkerAccesses)
+                }
+            }
+        }
+    }
+
+    @Test fun torPresenterPreservesActiveTorResultHandling() {
+        for (state in listOf(ModuleState.STARTING, ModuleState.RESTARTING, ModuleState.RUNNING)) {
+            for (available in listOf(false, true)) {
+                Fixture().use { f ->
+                    ModulesStatus.getInstance().setTorState(state)
+                    ModulesStatus.getInstance().isTorReady = true
+                    var activityChecks = 0
+                    var checkerAccesses = 0
+                    val presenter = object : TorFragmentPresenter(null) {
+                        override fun isActive(): Boolean {
+                            activityChecks++
+                            return false
+                        }
+                    }
+                    presenter.checkConnectionInteractor = dagger.Lazy {
+                        checkerAccesses++
+                        f.checker
+                    }
+                    presenter.onConnectionChecked(available)
+                    assertEquals(if (available) 1 else 0, activityChecks)
+                    assertEquals(if (available) 1 else 0, checkerAccesses)
+                }
+            }
+        }
+    }
+
+    @Test fun directResultIsDiscardedWhenTorBecomesAvailableWithoutARequest() {
+        for (torState in listOf(ModuleState.STARTING, ModuleState.RESTARTING, ModuleState.RUNNING)) {
+            for (oldResult in listOf(false, true)) {
+                val clock = Clock()
+                Fixture("192.0.2.1", clock).use { f ->
+                    val results = mutableListOf<Boolean>()
+                    val listener = object : OnInternetConnectionCheckedListener {
+                        override fun isActive() = true
+                        override fun onConnectionChecked(available: Boolean) { results.add(available) }
+                    }
+                    f.checker.addListener(listener)
+                    f.dnsResult = if (oldResult) emptySet() else setOf("192.0.2.99")
+                    f.repository.probe = {
+                        ModulesStatus.getInstance().setTorState(torState)
+                        oldResult
+                    }
+                    f.checker.checkInternetConnection()
+                    clock.runCurrent()
+                    assertEquals(1, f.repository.attempts.size)
+                    f.assertDnsCalls(1)
+                    assertEquals(listOf(!oldResult), results)
+                    assertEquals(!oldResult, f.checker.getInternetConnectionResult())
+                }
+            }
+        }
+    }
+
+    @Test fun torResultIsDiscardedWhenTorBecomesUnavailableWithoutARequest() {
+        for (torState in listOf(ModuleState.STOPPED, ModuleState.STOPPING, ModuleState.FAULT)) {
+            for (oldResult in listOf(false, true)) {
+                val clock = Clock()
+                Fixture("192.0.2.1", clock).use { f ->
+                    f.torRunning()
+                    val results = mutableListOf<Boolean>()
+                    val listener = object : OnInternetConnectionCheckedListener {
+                        override fun isActive() = true
+                        override fun onConnectionChecked(available: Boolean) { results.add(available) }
+                    }
+                    f.checker.addListener(listener)
+                    f.dnsResult = if (oldResult) setOf("192.0.2.99") else emptySet()
+                    f.dnsProbe = { ModulesStatus.getInstance().setTorState(torState) }
+                    f.repository.probe = { !oldResult }
+                    f.checker.checkInternetConnection()
+                    clock.runCurrent()
+                    f.assertDnsCalls(1)
+                    assertEquals(listOf("192.0.2.1"), f.repository.attempts)
+                    assertEquals(listOf(!oldResult), results)
+                    assertEquals(!oldResult, f.checker.getInternetConnectionResult())
+                }
+            }
+        }
+    }
+
+    @Test fun unchangedTorAvailabilityDoesNotRepeatProbe() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture("192.0.2.1", clock).use { f ->
+                if (tor) f.torRunning()
+                val results = mutableListOf<Boolean>()
+                val listener = object : OnInternetConnectionCheckedListener {
+                    override fun isActive() = true
+                    override fun onConnectionChecked(available: Boolean) { results.add(available) }
+                }
+                f.checker.addListener(listener)
+                f.dnsProbe = { ModulesStatus.getInstance().setTorState(ModuleState.RESTARTING) }
+                f.repository.probe = {
+                    ModulesStatus.getInstance().setTorState(ModuleState.FAULT)
+                    true
+                }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                f.assertDnsCalls(if (tor) 1 else 0)
+                assertEquals(if (tor) 0 else 1, f.repository.attempts.size)
+                assertEquals(listOf(true), results)
+                assertTrue(f.checker.getInternetConnectionResult())
+            }
         }
     }
 

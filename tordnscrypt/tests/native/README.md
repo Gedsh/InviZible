@@ -46,8 +46,21 @@ DNSCrypt-only, Tor-only and firewall-only fallback, all-failed shutdown, readine
 cleanup, duplicate suppression and avoiding a cooldown when no module is active.
 Root commands and service intents are intercepted; no real root rules or VPN
 interfaces are applied by these tests.
-Changes during a probe discard its result before listener notification. Recovery
-acceptance and result commits share a lock; replacement jobs wait for cancellation
+Changes during a probe discard its result before listener notification. The checker
+also compares the selected DIRECT/Tor route with current Tor availability before
+committing a result. A route change immediately retries using the current route,
+even without an explicit retry request; unchanged availability preserves the result.
+Regressions cover both directions, stale success and failure, and state changes
+that leave the selected route unchanged.
+The Tor presenter ignores connection callbacks while Tor is stopping, stopped,
+faulted or undefined, before logging Tor readiness or considering update checks.
+Presenter regressions also preserve success/failure handling in active Tor states.
+Bootstrap completion in the presenter preserves cached connectivity and leaves
+the readiness-triggered probe to the module state loop, avoiding a duplicate check.
+Early success keeps the presenter subscribed until Tor is ready, so the readiness
+result can trigger update handling even before the queued bootstrap UI callback.
+Instrumentation covers that ordering without issuing another presenter probe.
+Recovery acceptance and result commits share a lock; replacement jobs wait for cancellation
 to finish. Network tracking caches transport IDs by `Network`, so loss works without
 platform capabilities and preserves availability when another transport remains.
 
