@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings;
@@ -456,6 +456,15 @@ public class PreferencesFastFragment extends PreferenceFragmentCompat
                     return true;
                 }
             case SITES_IPS_REFRESH_INTERVAL:
+                if (!newValue.toString().matches("\\d+")) {
+                    return false;
+                }
+                try {
+                    updateIPsManager.get().setRefreshInterval(Long.parseLong(newValue.toString()));
+                    return true;
+                } catch (NumberFormatException e) {
+                    return false;
+                }
             case AUTO_START_DELAY:
                 return newValue.toString().matches("\\d+");
             case PREVENT_DNS_LEAKS:

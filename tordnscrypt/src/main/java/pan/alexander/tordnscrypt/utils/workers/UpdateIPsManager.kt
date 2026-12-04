@@ -14,12 +14,13 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.workers
 
 import android.content.Context
+import androidx.core.content.edit
 import androidx.preference.PreferenceManager
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
@@ -28,6 +29,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkRequest.Companion.DEFAULT_BACKOFF_DELAY_MILLIS
+import pan.alexander.tordnscrypt.modules.ModulesAux
 import pan.alexander.tordnscrypt.utils.Constants.DEFAULT_SITES_IPS_REFRESH_INTERVAL
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.SITES_IPS_REFRESH_INTERVAL
@@ -42,10 +44,12 @@ private const val REFRESH_INITIAL_DELAY_MINUTES = 1L
 class UpdateIPsManager @Inject constructor(
     private val context: Context
 ) {
+    @Synchronized
     fun startRefreshTorUnlockIPs() {
 
         val interval = getInterval()
-        if (interval == 0L) {
+        if (interval <= 0L) {
+            stopRefreshTorUnlockIPs()
             return
         }
 
@@ -73,12 +77,20 @@ class UpdateIPsManager @Inject constructor(
             )
     }
 
-    fun stopRefreshTorUnlockIPs() {
-
-        val interval = getInterval()
-        if (interval == 0L) {
-            return
+    @Synchronized
+    fun setRefreshInterval(interval: Long) {
+        require(interval >= 0L)
+        val preferences = PreferenceManager.getDefaultSharedPreferences(context)
+        preferences.edit { putString(SITES_IPS_REFRESH_INTERVAL, interval.toString()) }
+        if (ModulesAux.isTorSavedStateRunning() || preferences.getBoolean("swAutostartTor", false)) {
+            startRefreshTorUnlockIPs()
+        } else {
+            stopRefreshTorUnlockIPs()
         }
+    }
+
+    @Synchronized
+    fun stopRefreshTorUnlockIPs() {
 
         WorkManager.getInstance(context)
             .cancelUniqueWork(REFRESH_IPS_WORK)

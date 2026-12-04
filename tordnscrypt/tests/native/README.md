@@ -1,3 +1,12 @@
+IP-refresh work is cancelled even when the saved interval is zero. Interval edits
+persist and reconcile the schedule under the same lock as lifecycle starts/stops,
+so an older start cannot recreate disabled work or overwrite a new interval.
+Positive intervals schedule work only when Tor is running or autostart is enabled.
+`UpdateIPsManagerTest` checks the real WorkManager queue and settings callback,
+including cancellation, interval replacement, controlled overlapping starts/edits,
+invalid input and retaining the existing constraints and delay. The tests cancel
+their work before execution and make no external DNS requests.
+
 ARP scanning cancels its periodic task on cellular-only or unavailable connections
 and resumes on an eligible connection, preserving the ten-second scan interval.
 Stopping a paused scanner explicitly runs cleanup instead of waiting for a timer.
