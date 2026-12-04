@@ -22,6 +22,7 @@ package pan.alexander.tordnscrypt.domain.connection_checker
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import android.os.SystemClock
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.selects.select
@@ -52,6 +53,7 @@ private const val MAX_CHECK_INTERVAL_SEC = 120
 private const val CHECK_SOCKET_TIMEOUT_SEC = 20
 private const val CHECKING_LOOP_TIMEOUT_MINT = 20
 private const val CHECKING_TIMEOUT_SEC = 120
+private const val SUCCESS_REUSE_MS = 60_000L
 
 @Singleton
 class ConnectionCheckerInteractorImpl @Inject constructor(
@@ -82,6 +84,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
 
     private var task: Job? = null
     private var resultVia = Via.DIRECT
+    private var lastSuccessfulCheckElapsedMs = -1L
 
     private var directCheckRound = 0
     private val networkChanges = Channel<Unit>(Channel.CONFLATED)
@@ -116,6 +119,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     @Synchronized
     override fun setInternetConnectionResult(internetIsAvailable: Boolean) {
         this.internetAvailable = internetIsAvailable
+        lastSuccessfulCheckElapsedMs = -1L
         if (internetIsAvailable) {
             resultVia = if (isTorAvailable()) Via.TOR else Via.DIRECT
         }
@@ -142,6 +146,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         torConfirmation = null
         recoveryPending = true
         internetAvailable = false
+        lastSuccessfulCheckElapsedMs = -1L
         networkChanges.trySend(Unit)
     }
 
@@ -233,6 +238,21 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     }
 
     @Synchronized
+    override fun checkInternetConnectionIfStale() {
+        if (task?.isActive == true) {
+            checkInternetConnection()
+            return
+        }
+        if (!modulesStatus.isDeviceInteractive && internetAvailable && !recoveryPending
+            && (resultVia == Via.TOR) == isTorAvailable()
+            && lastSuccessfulCheckElapsedMs >= 0) {
+            val ageMs = SystemClock.elapsedRealtime() - lastSuccessfulCheckElapsedMs
+            if (ageMs in 0 until SUCCESS_REUSE_MS) return
+        }
+        checkInternetConnection(true)
+    }
+
+    @Synchronized
     private fun needsCheck() = !internetAvailable || recoveryPending
 
     @Synchronized
@@ -243,6 +263,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         }
         recoveryPending = false
         resultVia = via
+        lastSuccessfulCheckElapsedMs = if (available) SystemClock.elapsedRealtime() else -1L
         internetAvailable = available
         torConfirmation?.failureConfirmed?.complete(via == Via.TOR && !available)
         return true

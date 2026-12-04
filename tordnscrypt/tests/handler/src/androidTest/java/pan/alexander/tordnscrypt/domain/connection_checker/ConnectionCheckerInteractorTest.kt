@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.net.ConnectivityManager
 import android.net.Network
 import android.os.Parcel
+import android.os.SystemClock
 import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -950,6 +951,172 @@ class ConnectionCheckerInteractorTest {
             assertEquals(10_000L, clock.nextDelay())
             clock.advanceBy(10_000)
             assertEquals(10_000L, clock.nextDelay())
+        }
+    }
+
+    @Test fun automaticChecksReuseRecentConfirmedSuccessWhileScreenOff() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                repeat(3) {
+                    f.checker.checkInternetConnectionIfStale()
+                    clock.runCurrent()
+                }
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.assertDnsCalls(if (tor) 1 else 0)
+                assertEquals(if (tor) 0 else 1, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun automaticChecksRefreshRecentSuccessWhileInteractive() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.screen(true)
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                repeat(3) {
+                    f.checker.checkInternetConnectionIfStale()
+                    assertFalse(f.checker.getInternetConnectionResult())
+                    clock.runCurrent()
+                }
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.assertDnsCalls(if (tor) 4 else 0)
+                assertEquals(if (tor) 0 else 4, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun interactiveAutomaticCheckDuringCancellationStartsReplacementProbe() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.screen(true)
+                f.repository.probe = { true }
+                var notifications = 0
+                val listener = object : OnInternetConnectionCheckedListener {
+                    override fun isActive() = true
+                    override fun onConnectionChecked(available: Boolean) {
+                        notifications++
+                        f.checker.removeListener(this)
+                        f.checker.checkInternetConnectionIfStale()
+                    }
+                }
+                f.checker.addListener(listener)
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                assertEquals(1, notifications)
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.assertDnsCalls(if (tor) 2 else 0)
+                assertEquals(if (tor) 0 else 2, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun automaticChecksRefreshExpiredSuccess() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                ConnectionCheckerInteractorImpl::class.java.getDeclaredField(
+                    "lastSuccessfulCheckElapsedMs"
+                ).apply { isAccessible = true }.setLong(f.checker, SystemClock.elapsedRealtime() - 60_000)
+                f.checker.checkInternetConnectionIfStale()
+                assertFalse(f.checker.getInternetConnectionResult())
+                clock.runCurrent()
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.assertDnsCalls(if (tor) 2 else 0)
+                assertEquals(if (tor) 0 else 2, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun automaticChecksDoNotReuseSuccessAcrossNetworkOrRouteChanges() {
+        for (initialTor in listOf(false, true)) {
+            for (networkChange in listOf(false, true)) {
+                val clock = Clock()
+                Fixture(dispatcher = clock).use { f ->
+                    if (initialTor) f.torRunning()
+                    f.repository.probe = { true }
+                    f.checker.checkInternetConnection()
+                    clock.runCurrent()
+                    if (networkChange) f.checker.onNetworkChanged()
+                    else ModulesStatus.getInstance().setTorState(
+                        if (initialTor) ModuleState.STOPPED else ModuleState.RUNNING
+                    )
+                    f.checker.checkInternetConnectionIfStale()
+                    assertFalse(f.checker.getInternetConnectionResult())
+                    clock.runCurrent()
+                    assertTrue(f.checker.getInternetConnectionResult())
+                    f.assertDnsCalls(if (networkChange) { if (initialTor) 2 else 0 } else 1)
+                    assertEquals(if (networkChange) { if (initialTor) 0 else 2 } else 1,
+                        f.repository.attempts.size)
+                }
+            }
+        }
+    }
+
+    @Test fun explicitChecksBypassRecentSuccess() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                f.checker.checkInternetConnection(true)
+                assertFalse(f.checker.getInternetConnectionResult())
+                clock.runCurrent()
+                f.assertDnsCalls(if (tor) 2 else 0)
+                assertEquals(if (tor) 0 else 2, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun automaticChecksDoNotReuseOptimisticSuccess() {
+        val clock = Clock()
+        Fixture(dispatcher = clock).use { f ->
+            f.repository.probe = { true }
+            f.checker.setInternetConnectionResult(true)
+            f.checker.checkInternetConnectionIfStale()
+            assertFalse(f.checker.getInternetConnectionResult())
+            clock.runCurrent()
+            assertEquals(1, f.repository.attempts.size)
+            assertTrue(f.checker.getInternetConnectionResult())
+        }
+    }
+
+    @Test fun automaticChecksJoinFailureLoopWithoutResettingBackoff() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture("192.0.2.1", clock).use { f ->
+                if (tor) f.torRunning()
+                f.dnsResult = emptySet()
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                clock.advanceBy(20_000)
+                repeat(3) {
+                    f.checker.checkInternetConnectionIfStale()
+                    clock.runCurrent()
+                }
+                assertEquals(20_000L, clock.nextDelay())
+                f.assertDnsCalls(if (tor) 3 else 0)
+                assertEquals(if (tor) 0 else 3, f.repository.attempts.size)
+                clock.advanceBy(20_000)
+                f.assertDnsCalls(if (tor) 4 else 0)
+                assertEquals(if (tor) 0 else 4, f.repository.attempts.size)
+            }
         }
     }
 

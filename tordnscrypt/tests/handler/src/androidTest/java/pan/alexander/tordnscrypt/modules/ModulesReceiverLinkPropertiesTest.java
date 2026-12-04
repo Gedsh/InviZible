@@ -49,6 +49,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 
 import kotlin.Unit;
@@ -86,20 +87,28 @@ public final class ModulesReceiverLinkPropertiesTest {
         final ModulesStatus status = ModulesStatus.getInstance();
         final OperationMode savedMode = status.getMode();
         final ModuleState savedDnsState = status.getDnsCryptState();
+        final ModuleState savedTorState = status.getTorState();
         final Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         final SharedPreferences preferences = target.getSharedPreferences("link-reload-regression", 0);
         final List<Runnable> scheduledWork = new ArrayList<>();
+        boolean acceptScheduledWork = true;
         final Handler handler = new Handler(Looper.getMainLooper()) {
             @Override public boolean sendMessageAtTime(Message message, long uptimeMillis) {
+                if (!acceptScheduledWork) return false;
                 if (message.getCallback() != null) scheduledWork.add(message.getCallback());
                 return super.sendMessageAtTime(message, uptimeMillis);
             }
         };
         final List<Intent> commands = new ArrayList<>();
         int networkChanges;
+        int automaticChecks;
+        int ordinaryChecks;
+        boolean internetAvailable;
+        boolean reportedNetworkAvailable;
         boolean networkAvailable;
         final Network network = network(60000);
         final ConnectivityManager.NetworkCallback callback;
+        final ModulesReceiver receiver;
         final ExecutorService worker = Executors.newSingleThreadExecutor();
         final ExecutorCoroutineDispatcher dispatcher = ExecutorsKt.from(worker);
         final AtomicReference<Throwable> workerFailure = new AtomicReference<>();
@@ -122,6 +131,11 @@ public final class ModulesReceiverLinkPropertiesTest {
                     ConnectionCheckerInteractor.class.getClassLoader(),
                     new Class<?>[]{ConnectionCheckerInteractor.class},
                     (proxy, method, args) -> {
+                        if (method.getName().equals("checkInternetConnectionIfStale")) automaticChecks++;
+                        if (method.getName().equals("checkInternetConnection")) ordinaryChecks++;
+                        if (method.getName().equals("setInternetConnectionResult")) internetAvailable = (boolean) args[0];
+                        if (method.getName().equals("getInternetConnectionResult")) return internetAvailable;
+                        if (method.getName().equals("getNetworkConnectionResult")) return reportedNetworkAvailable;
                         if (method.getName().equals("onNetworkChanged")) networkChanges++;
                         if (method.getName().equals("setNetworkConnectionResult")) {
                             boolean available = (boolean) args[0];
@@ -145,7 +159,7 @@ public final class ModulesReceiverLinkPropertiesTest {
                         workerFailure.set(error);
                         return Unit.INSTANCE;
                     }));
-            ModulesReceiver receiver = new ModulesReceiver(null, () -> preferences, () -> checker,
+            receiver = new ModulesReceiver(null, () -> preferences, () -> checker,
                     null, executor, () -> handler, null, null, () -> paths);
             Field contextField = ModulesReceiver.class.getDeclaredField("context");
             contextField.setAccessible(true);
@@ -223,6 +237,7 @@ public final class ModulesReceiverLinkPropertiesTest {
         @Override public void close() {
             run(() -> handler.removeCallbacksAndMessages(null));
             dispatcher.close();
+            status.setTorState(savedTorState);
             try {
                 assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
             } catch (InterruptedException error) {
@@ -410,6 +425,60 @@ public final class ModulesReceiverLinkPropertiesTest {
         setDnsServers(properties, Collections.singletonList(InetAddress.getByName("192.0.2.53")));
         setMtu(properties, 1500);
         return properties;
+    }
+
+    @Test public void screenOnRequestsAutomaticChecksWithoutClaimingDelayedCheckSlot() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.status.setTorState(RUNNING);
+            fixture.internetAvailable = true;
+            fixture.reportedNetworkAvailable = true;
+            Method screen = ModulesReceiver.class.getDeclaredMethod("interactiveStateChanged", Intent.class);
+            screen.setAccessible(true);
+            screen.invoke(fixture.receiver, new Intent(Intent.ACTION_SCREEN_ON));
+            screen.invoke(fixture.receiver, new Intent(Intent.ACTION_SCREEN_ON));
+            assertEquals(2, fixture.automaticChecks);
+            assertEquals(0, fixture.ordinaryChecks);
+            assertTrue(fixture.internetAvailable);
+            assertFalse(((AtomicBoolean) field(fixture.receiver, "isCheckingInternetConnection")).get());
+        }
+    }
+
+    @Test public void duplicateCapabilitiesCheckFreshnessOnlyWhenTimerRuns() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.status.setTorState(ModuleState.STOPPED);
+            NetworkCapabilities capabilities = capabilities(NetworkCapabilities.TRANSPORT_WIFI);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            fixture.status.setTorState(RUNNING);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            assertEquals(1, fixture.scheduledWork.size());
+            assertEquals(0, fixture.automaticChecks);
+            fixture.internetAvailable = true;
+            int ordinaryChecks = fixture.ordinaryChecks;
+            fixture.executePending();
+            assertEquals(1, fixture.automaticChecks);
+            assertEquals(ordinaryChecks, fixture.ordinaryChecks);
+            assertTrue(fixture.internetAvailable);
+            assertFalse(((AtomicBoolean) field(fixture.receiver, "isCheckingInternetConnection")).get());
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            assertEquals(1, fixture.scheduledWork.size());
+        }
+    }
+
+    @Test public void rejectedAutomaticCheckTimerReleasesSchedulingSlot() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.status.setTorState(ModuleState.STOPPED);
+            NetworkCapabilities capabilities = capabilities(NetworkCapabilities.TRANSPORT_WIFI);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            fixture.status.setTorState(RUNNING);
+            fixture.acceptScheduledWork = false;
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            assertTrue(fixture.scheduledWork.isEmpty());
+            assertFalse(((AtomicBoolean) field(fixture.receiver, "isCheckingInternetConnection")).get());
+            fixture.acceptScheduledWork = true;
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, capabilities));
+            assertEquals(1, fixture.scheduledWork.size());
+        }
     }
 
     @Test public void recoveryAndLossReloadsHaveExpectedReasons() throws Exception {

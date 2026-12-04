@@ -19,6 +19,18 @@ when there are no records to convert. Tests also cover live listener delivery,
 inactive listeners and preserving a replacement registered during cleanup.
 
 Internet recovery probes retry every ten seconds while the screen is interactive.
+While the screen is off, signal/capability timers reuse a confirmed success for
+less than sixty seconds on the unchanged network and DIRECT/Tor route. While
+interactive, automatic requests refresh even a recent success. The age uses
+elapsed realtime, including sleep. Delayed callbacks recheck freshness
+when they execute; optimistic availability assignments are not confirmed successes.
+Automatic requests join an active check without resetting its backoff; requests
+needing a fresh result during cancellation wait for cleanup and run a replacement.
+Network and route changes, explicit retries, Tor readiness and suspected failures still request
+fresh results; idle-exit handling is unchanged. Screen-on does not claim the shared
+delayed-check slot, and executed or rejected timers release that slot.
+Instrumentation covers screen-off reuse/expiry, interactive refresh, invalidation,
+explicit bypass, failed-loop backoff, duplicate capability timers and screen-on scheduling.
 While non-interactive, retries back off for 10, 10, 20, 40, 80 and then at most 120
 seconds within the twenty-minute loop, including when no network is available.
 The existing screen receiver wakes a pending backoff on screen-on without

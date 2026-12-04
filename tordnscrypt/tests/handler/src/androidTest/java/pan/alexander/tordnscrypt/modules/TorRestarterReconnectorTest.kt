@@ -36,6 +36,7 @@ class TorRestarterReconnectorTest {
         override fun <T : OnInternetConnectionCheckedListener> removeListener(listener: T) = Unit
         override fun checkInternetConnection() = Unit
         override fun checkInternetConnection(retryImmediately: Boolean) = Unit
+        override fun checkInternetConnectionIfStale() = Unit
         override fun getInternetConnectionResult() = false
         override fun setInternetConnectionResult(internetIsAvailable: Boolean) = Unit
         override fun checkNetworkConnection() = Unit

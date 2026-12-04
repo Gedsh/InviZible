@@ -1192,9 +1192,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 interactor.checkInternetConnection();
             } else if (interactor.getNetworkConnectionResult()
                     && modulesStatus.getTorState() == RUNNING
-                    && (isVpnMode() || isRootMode())
-                    && isCheckingInternetConnection.compareAndSet(false, true)) {
-                checkInternetConnection();
+                    && (isVpnMode() || isRootMode())) {
+                interactor.checkInternetConnectionIfStale();
             }
         }
     }
@@ -1433,10 +1432,15 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     private void checkInternetConnectionWithDelay() {
-        handler.get().postDelayed(() -> {
-            checkInternetConnection();
+        if (!handler.get().postDelayed(() -> {
+            try {
+                connectionCheckerInteractor.get().checkInternetConnectionIfStale();
+            } finally {
+                isCheckingInternetConnection.set(false);
+            }
+        }, CHECK_INTERNET_CONNECTION_DELAY_SEC * 1000)) {
             isCheckingInternetConnection.set(false);
-        }, CHECK_INTERNET_CONNECTION_DELAY_SEC * 1000);
+        }
 
     }
 

@@ -23,6 +23,7 @@ interface ConnectionCheckerInteractor {
     fun <T : OnInternetConnectionCheckedListener> addListener(listener: T)
     fun checkInternetConnection()
     fun checkInternetConnection(retryImmediately: Boolean)
+    fun checkInternetConnectionIfStale()
     suspend fun confirmTorConnectionFailure(): Boolean
     fun <T : OnInternetConnectionCheckedListener> removeListener(listener: T)
     fun getInternetConnectionResult(): Boolean
