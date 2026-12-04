@@ -52,6 +52,14 @@ committing a result. A route change immediately retries using the current route,
 even without an explicit retry request; unchanged availability preserves the result.
 Regressions cover both directions, stale success and failure, and state changes
 that leave the selected route unchanged.
+Network changes invalidate completed successes immediately, including availability
+callbacks received after the checker stopped. A normal check request also invalidates
+a cached success from the other DIRECT/Tor route before starting its replacement.
+Tests verify invalidation before and during replacement probes in both directions;
+repeated requests on an unchanged route preserve cached success without another probe.
+Starting a pending recovery also clears an optimistic availability assignment,
+including when a probe is already running. Regressions exercise the real network
+availability callback and verify invalidation without another recovery signal.
 The Tor presenter ignores connection callbacks while Tor is stopping, stopped,
 faulted or undefined, before logging Tor readiness or considering update checks.
 Presenter regressions also preserve success/failure handling in active Tor states.

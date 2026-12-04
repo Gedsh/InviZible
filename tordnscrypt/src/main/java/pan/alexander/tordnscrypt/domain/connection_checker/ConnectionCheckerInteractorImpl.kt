@@ -81,6 +81,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     private var networkAvailableViaNetworkCallback = false
 
     private var task: Job? = null
+    private var resultVia = Via.DIRECT
 
     private var directCheckRound = 0
     private val networkChanges = Channel<Unit>(Channel.CONFLATED)
@@ -115,6 +116,9 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
     @Synchronized
     override fun setInternetConnectionResult(internetIsAvailable: Boolean) {
         this.internetAvailable = internetIsAvailable
+        if (internetIsAvailable) {
+            resultVia = if (isTorAvailable()) Via.TOR else Via.DIRECT
+        }
     }
 
     override fun checkNetworkConnection() {
@@ -137,7 +141,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         torConfirmation?.failureConfirmed?.complete(false)
         torConfirmation = null
         recoveryPending = true
-        if (task?.isCompleted == false) internetAvailable = false
+        internetAvailable = false
         networkChanges.trySend(Unit)
     }
 
@@ -197,10 +201,10 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
 
     @Synchronized
     override fun checkInternetConnection(retryImmediately: Boolean) {
-        if (retryImmediately) {
-            internetAvailable = false
+        if (retryImmediately || internetAvailable && ((resultVia == Via.TOR) != isTorAvailable())) {
             onNetworkChanged()
         }
+        if (recoveryPending) internetAvailable = false
         val running = task
         if (running?.isCompleted == false) {
             if (running.isCancelled) restartAfterCancellation = true
@@ -238,6 +242,7 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
             return false
         }
         recoveryPending = false
+        resultVia = via
         internetAvailable = available
         torConfirmation?.failureConfirmed?.complete(via == Via.TOR && !available)
         return true

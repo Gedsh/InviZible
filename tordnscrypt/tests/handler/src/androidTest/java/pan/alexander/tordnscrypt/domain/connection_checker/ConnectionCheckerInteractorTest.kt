@@ -2,6 +2,9 @@ package pan.alexander.tordnscrypt.domain.connection_checker
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.net.ConnectivityManager
+import android.net.Network
+import android.os.Parcel
 import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,6 +26,7 @@ import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsRepository
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.modules.ModulesService
+import pan.alexander.tordnscrypt.modules.ModulesReceiver
 import pan.alexander.tordnscrypt.modules.ModulesStateLoop
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.settings.PathVars
@@ -139,6 +143,26 @@ class ConnectionCheckerInteractorTest {
 
         fun rootMode() { status.mode = OperationMode.ROOT_MODE }
         fun torRunning() { status.setTorState(ModuleState.RUNNING) }
+        fun availableNetwork() {
+            val receiver = ModulesReceiver(null, dagger.Lazy { preferences },
+                dagger.Lazy { checker }, null, null, null, null, null, null)
+            ModulesReceiver::class.java.getDeclaredField("context").apply {
+                isAccessible = true
+            }.set(receiver, context)
+            val callback = ModulesReceiver::class.java.getDeclaredMethod(
+                "createNetworkCallback", ConnectivityManager::class.java, Boolean::class.javaPrimitiveType
+            ).apply { isAccessible = true }.invoke(receiver, null, false) as ConnectivityManager.NetworkCallback
+            val parcel = Parcel.obtain()
+            val network = try {
+                parcel.writeInt(60000)
+                parcel.writeInt(0)
+                parcel.setDataPosition(0)
+                Network.CREATOR.createFromParcel(parcel)
+            } finally {
+                parcel.recycle()
+            }
+            InstrumentationRegistry.getInstrumentation().runOnMainSync { callback.onAvailable(network) }
+        }
         fun screen(on: Boolean) {
             status.isDeviceInteractive = on
             checker.onInteractiveStateChanged()
@@ -926,6 +950,128 @@ class ConnectionCheckerInteractorTest {
             assertEquals(10_000L, clock.nextDelay())
             clock.advanceBy(10_000)
             assertEquals(10_000L, clock.nextDelay())
+        }
+    }
+
+    @Test fun availabilityCallbackInvalidatesOptimisticSuccessBeforeRecoveryProbe() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.repository.probe = {
+                    assertFalse(f.checker.getInternetConnectionResult())
+                    true
+                }
+                f.dnsProbe = { assertFalse(f.checker.getInternetConnectionResult()) }
+                f.availableNetwork()
+                assertFalse(f.checker.getInternetConnectionResult())
+                clock.runCurrent()
+                assertTrue(f.checker.getInternetConnectionResult())
+                f.assertDnsCalls(if (tor) 2 else 0)
+                assertEquals(if (tor) 0 else 2, f.repository.attempts.size)
+            }
+        }
+    }
+
+    @Test fun pendingRecoveryInvalidatesOptimisticSuccessWhileProbeIsRunning() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                val probeResults = mutableListOf<Boolean>()
+                val onProbe: () -> Unit = {
+                    if (probeResults.isEmpty()) {
+                        f.checker.onNetworkChanged()
+                        f.checker.setInternetConnectionResult(true)
+                        f.checker.checkInternetConnection()
+                    }
+                    probeResults.add(f.checker.getInternetConnectionResult())
+                }
+                f.repository.probe = { onProbe(); true }
+                f.dnsProbe = onProbe
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                assertEquals(listOf(false, false), probeResults)
+                assertTrue(f.checker.getInternetConnectionResult())
+            }
+        }
+    }
+
+    @Test fun networkChangeInvalidatesCompletedSuccessBeforeReplacementProbe() {
+        for (tor in listOf(false, true)) {
+            for (availabilityEvent in listOf(false, true)) {
+                val clock = Clock()
+                Fixture(dispatcher = clock).use { f ->
+                    if (tor) f.torRunning()
+                    f.repository.probe = { true }
+                    f.checker.checkInternetConnection()
+                    clock.runCurrent()
+                    assertTrue(f.checker.getInternetConnectionResult())
+
+                    if (availabilityEvent) f.checker.setNetworkConnectionResult(true)
+                    else f.checker.onNetworkChanged()
+                    assertFalse(f.checker.getInternetConnectionResult())
+                    f.repository.probe = {
+                        assertFalse(f.checker.getInternetConnectionResult())
+                        true
+                    }
+                    f.dnsProbe = { assertFalse(f.checker.getInternetConnectionResult()) }
+                    f.checker.checkInternetConnection()
+                    clock.runCurrent()
+                    assertTrue(f.checker.getInternetConnectionResult())
+                    f.assertDnsCalls(if (tor) 2 else 0)
+                    assertEquals(if (tor) 0 else 2, f.repository.attempts.size)
+                }
+            }
+        }
+    }
+
+    @Test fun routeChangeInvalidatesCompletedSuccessBeforeReplacementProbe() {
+        for (initialTor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (initialTor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                assertTrue(f.checker.getInternetConnectionResult())
+
+                ModulesStatus.getInstance().setTorState(
+                    if (initialTor) ModuleState.STOPPED else ModuleState.RUNNING
+                )
+                f.repository.probe = {
+                    assertFalse(f.checker.getInternetConnectionResult())
+                    true
+                }
+                f.dnsProbe = { assertFalse(f.checker.getInternetConnectionResult()) }
+                f.checker.checkInternetConnection()
+                assertFalse(f.checker.getInternetConnectionResult())
+                clock.runCurrent()
+                f.assertDnsCalls(1)
+                assertEquals(1, f.repository.attempts.size)
+                assertTrue(f.checker.getInternetConnectionResult())
+            }
+        }
+    }
+
+    @Test fun unchangedRoutePreservesCompletedSuccessWithoutAnotherProbe() {
+        for (tor in listOf(false, true)) {
+            val clock = Clock()
+            Fixture(dispatcher = clock).use { f ->
+                if (tor) f.torRunning()
+                f.repository.probe = { true }
+                f.checker.checkInternetConnection()
+                clock.runCurrent()
+                f.checker.checkInternetConnection()
+                assertTrue(f.checker.getInternetConnectionResult())
+                clock.runCurrent()
+                f.assertDnsCalls(if (tor) 1 else 0)
+                assertEquals(if (tor) 0 else 1, f.repository.attempts.size)
+            }
         }
     }
 
