@@ -32,6 +32,12 @@ batch-level WorkManager retry scheduling remains unchanged. If a lookup throws,
 the affected device or tethering list keeps its saved addresses and the worker
 requests a retry; an independently successful list can still update. Coverage
 includes both routing choices, partial failures, explicit IPs and complete updates.
+Cancellation is checked before and after each domain lookup, while preparing IPs,
+before saving, and between device and tethering batches. Interrupted refreshes
+preserve the interrupt flag and do not request a DNS retry. Cancellation tests
+verify no further lookups or partial writes, while a completed device update still
+requests rule reconciliation if cancellation prevents the tethering batch.
+An in-flight blocking lookup may still need its existing socket timeout to finish.
 
 IP-refresh work is cancelled even when the saved interval is zero. Interval edits
 persist and reconcile the schedule under the same lock as lifecycle starts/stops,

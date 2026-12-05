@@ -7,6 +7,7 @@ import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
 import androidx.work.testing.TestWorkerBuilder
 import dagger.Lazy
 import org.junit.Assert.assertEquals
@@ -22,6 +23,7 @@ import pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
 import pan.alexander.tordnscrypt.utils.workers.UpdateIPsWorker
 import java.util.concurrent.Executor
+import java.util.concurrent.CancellationException
 import java.lang.reflect.Proxy
 import java.net.SocketTimeoutException
 
@@ -44,6 +46,9 @@ class TorRefreshIPsWorkTest {
         val attempts = mutableListOf<String>()
         val answers = mutableMapOf<String, Set<String>>()
         val failures = mutableSetOf<String>()
+        var onLookup: () -> Unit = {}
+        var onWrite: () -> Unit = {}
+        var resolutionFailure: Throwable? = null
         private val repository = Proxy.newProxyInstance(
             PreferenceRepository::class.java.classLoader, arrayOf(PreferenceRepository::class.java)
         ) { _, method, args ->
@@ -53,6 +58,7 @@ class TorRefreshIPsWorkTest {
                 "setStringSetPreference" -> {
                     stored[key] = HashSet((args[1] as Set<*>).map { it as String })
                     writes.add(key)
+                    onWrite()
                     null
                 }
                 else -> error("Unexpected preference method: ${method.name}")
@@ -64,7 +70,8 @@ class TorRefreshIPsWorkTest {
             check(method.name == "resolveDomainWithResult" && args?.size == 2)
             val host = args[0] as String
             attempts.add(host)
-            val failure = if (host in failures) {
+            onLookup()
+            val failure = resolutionFailure?.let { DnsFailure("Simulated failure", it) } ?: if (host in failures) {
                 DnsFailure("Simulated DNS timeout", SocketTimeoutException("Simulated DNS timeout"))
             } else null
             DnsResolutionResult(answers[host] ?: emptySet(), failure)
@@ -79,6 +86,11 @@ class TorRefreshIPsWorkTest {
             defaultPreferences = Lazy { preferences }
             preferenceRepository = Lazy { repository }
             dnsInteractor = Lazy { dns }
+        }
+
+        fun stop() {
+            ListenableWorker::class.java.getMethod("stop", Int::class.javaPrimitiveType)
+                .invoke(worker, WorkInfo.STOP_REASON_CANCELLED_BY_APP)
         }
 
         init {
@@ -181,6 +193,75 @@ class TorRefreshIPsWorkTest {
         f.stored["unlockHosts"] = hashSetOf("https://empty.example")
         assertEquals(ListenableWorker.Result.retry(), f.work.refreshIPs())
         assertEquals(listOf("https://empty.example"), f.attempts)
+        assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun stoppedWorkerDoesNotStartAnyLookup(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = hashSetOf("https://device.example")
+        f.stored["unlockHostsTether"] = hashSetOf("https://tether.example")
+        f.stop()
+        assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+        assertTrue(f.attempts.isEmpty())
+        assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun stoppingDuringLookupDiscardsPartialResultsAndSkipsRemainingWork(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = linkedSetOf("https://first.example", "https://second.example")
+        f.stored["unlockHostsTether"] = hashSetOf("https://tether.example")
+        f.stored[IPS_TO_UNLOCK] = hashSetOf("192.0.2.10")
+        f.answers["https://first.example"] = setOf("192.0.2.1")
+        f.onLookup = { f.stop() }
+        assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+        assertEquals(listOf("https://first.example"), f.attempts)
+        assertEquals(setOf("192.0.2.10"), f.stored[IPS_TO_UNLOCK])
+        assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun cancellationBetweenBatchesKeepsCompletedDeviceUpdate(): Unit = Fixture().use { f ->
+        f.stored["unlockIPs"] = hashSetOf("192.0.2.1")
+        f.stored["unlockHostsTether"] = hashSetOf("https://tether.example")
+        f.onWrite = { f.stop() }
+        assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+        assertEquals(setOf("192.0.2.1"), f.stored[IPS_TO_UNLOCK])
+        assertEquals(listOf(IPS_TO_UNLOCK), f.writes)
+        assertTrue(f.attempts.isEmpty())
+        assertTrue(ModulesStatus::class.java.getDeclaredMethod("isIptablesRulesUpdateRequested")
+            .apply { isAccessible = true }.invoke(ModulesStatus.getInstance()) as Boolean)
+    }
+
+    @Test fun resolverCancellationDoesNotBecomeDnsRetry(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = hashSetOf("https://cancelled.example")
+        f.stored["unlockHostsTether"] = hashSetOf("https://tether.example")
+        f.onLookup = { throw CancellationException("Simulated cancellation") }
+        assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+        assertEquals(listOf("https://cancelled.example"), f.attempts)
+        assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun interruptedThreadDoesNotStartDnsAndKeepsInterruptFlag(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = hashSetOf("https://device.example")
+        try {
+            Thread.currentThread().interrupt()
+            assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertTrue(f.attempts.isEmpty())
+        assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun interruptedResolutionRestoresInterruptAndSkipsTethering(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = hashSetOf("https://device.example")
+        f.stored["unlockHostsTether"] = hashSetOf("https://tether.example")
+        f.resolutionFailure = InterruptedException("Simulated interrupted lookup")
+        try {
+            assertEquals(ListenableWorker.Result.failure(), f.work.refreshIPs())
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(listOf("https://device.example"), f.attempts)
         assertTrue(f.writes.isEmpty())
     }
 }

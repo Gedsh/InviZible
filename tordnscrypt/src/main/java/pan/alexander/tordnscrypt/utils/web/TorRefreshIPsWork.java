@@ -26,6 +26,7 @@ import android.os.Handler;
 
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CancellationException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -98,6 +99,8 @@ public class TorRefreshIPsWork {
             } else {
                 return ListenableWorker.Result.success();
             }
+        } catch (CancellationException e) {
+            return ListenableWorker.Result.failure();
         } catch (Exception e) {
             loge("TorRefreshIPsWork performBackgroundWork", e, true);
         }
@@ -106,6 +109,7 @@ public class TorRefreshIPsWork {
     }
 
     private void updateData() {
+        checkCancellation();
 
         if (context == null) {
             return;
@@ -116,14 +120,18 @@ public class TorRefreshIPsWork {
         boolean routeAllThroughTorDevice = shPref.getBoolean(ALL_THROUGH_TOR, true);
         boolean routeAllThroughTorTether = shPref.getBoolean("pref_common_tor_route_all", false);
 
-        boolean settingsChanged = updateDeviceData(routeAllThroughTorDevice);
+        boolean settingsChanged = false;
+        try {
+            settingsChanged = updateDeviceData(routeAllThroughTorDevice);
+            checkCancellation();
 
-        if (torTethering && updateTetheringData(routeAllThroughTorTether)) {
-            settingsChanged = true;
-        }
-
-        if (settingsChanged) {
-            ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
+            if (torTethering && updateTetheringData(routeAllThroughTorTether)) {
+                settingsChanged = true;
+            }
+        } finally {
+            if (settingsChanged) {
+                ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
+            }
         }
 
     }
@@ -213,27 +221,29 @@ public class TorRefreshIPsWork {
 
         if (hosts != null && !hosts.isEmpty()) {
             for (String host : hosts) {
+                checkCancellation();
                 if (!host.startsWith("#")) {
                     try {
                         DnsResolutionResult resolution = dnsInteractor.get().resolveDomainWithResult(host, includeIPv6);
+                        checkCancellation();
                         if (resolution.getFailure() != null) {
+                            rethrowCancellation(resolution.getFailure().getCause());
                             loge("TorRefreshIPsWork get " + host, resolution.getFailure().getCause());
                             updateFault = true;
                             return ipsReady;
                         }
                         unlockIPsPrepared.addAll(resolution.getAddresses());
                     } catch (Exception e) {
+                        rethrowCancellation(e);
                         loge("TorRefreshIPsWork get " + host, e);
                         updateFault = true;
                         return ipsReady;
                     }
                 }
-                if (worker.isStopped()) {
-                    break;
-                }
             }
 
             for (String unlockIPPrepared : unlockIPsPrepared) {
+                checkCancellation();
                 Matcher matcher;
                 if (includeIPv6 && isIPv6Address(unlockIPPrepared)) {
                     matcher = ipv6Pattern.matcher(unlockIPPrepared);
@@ -244,10 +254,6 @@ public class TorRefreshIPsWork {
                 if (matcher.find()) {
                     ipsReady.add(unlockIPPrepared);
                 }
-
-                if (worker.isStopped()) {
-                    break;
-                }
             }
 
             if (ipsReady.isEmpty()) {
@@ -257,6 +263,7 @@ public class TorRefreshIPsWork {
 
         if (ips != null && !ips.isEmpty()) {
             for (String unlockIP : ips) {
+                checkCancellation();
                 Matcher matcher;
                 if (includeIPv6 && isIPv6Address(unlockIP)) {
                     matcher = ipv6Pattern.matcher(unlockIP);
@@ -266,10 +273,6 @@ public class TorRefreshIPsWork {
 
                 if (matcher.find()) {
                     ipsReady.add(unlockIP);
-                }
-
-                if (worker.isStopped()) {
-                    break;
                 }
             }
         }
@@ -281,7 +284,23 @@ public class TorRefreshIPsWork {
         return ip.contains(":");
     }
 
+    private void checkCancellation() {
+        if (worker.isStopped() || Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("IP refresh cancelled");
+        }
+    }
+
+    private void rethrowCancellation(Throwable failure) {
+        if (failure instanceof InterruptedException) {
+            Thread.currentThread().interrupt();
+        } else if (failure instanceof CancellationException) {
+            throw (CancellationException) failure;
+        }
+        checkCancellation();
+    }
+
     private boolean saveSettings(Set<String> ipsToUnlock, String settingsKey) {
+        checkCancellation();
         Set<String> ips = preferenceRepository.get().getStringSetPreference(settingsKey);
         if (ips.size() == ipsToUnlock.size() && ips.containsAll(ipsToUnlock) || worker.isStopped()) {
             return false;
