@@ -378,12 +378,16 @@ class ConnectionCheckerInteractorImpl @Inject constructor(
         when (via) {
             Via.TOR -> {
                 logi("Checking connection via Tor")
-                dnsRepository.resolveDomainUDP(
+                val result = dnsRepository.resolveDomainUDP(
                     domain = TOR_SITE_ADDRESS,
                     includeIPv6 = false,
                     port = pathVars.torDNSPort.toInt(),
                     timeout = CHECK_SOCKET_TIMEOUT_SEC
-                ).isNotEmpty()
+                )
+                if (result.addresses.isEmpty()) {
+                    result.failure?.let { throw IOException(it.message, it.cause) }
+                }
+                result.addresses.isNotEmpty()
             }
 
             Via.DIRECT -> {

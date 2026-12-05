@@ -14,13 +14,16 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.data.dns_resolver
 
 import pan.alexander.tordnscrypt.utils.dns.Record
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsRepository
+import pan.alexander.tordnscrypt.domain.dns_resolver.DnsFailure
+import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult
+import java.io.IOException
 import javax.inject.Inject
 
 class DnsRepositoryImpl @Inject constructor(
@@ -32,43 +35,52 @@ class DnsRepositoryImpl @Inject constructor(
         includeIPv6: Boolean,
         port: Int,
         timeout: Int
-    ): Set<String> {
-        return dnsDataSource.resolveDomainUDP(domain, includeIPv6, port, timeout)
-            ?.filter { isRecordValid(it) }
-            ?.flatMap {
-                when {
-                    it.isA || it.isAAAA -> listOf(it.value.trim())
-                    it.isCname -> resolveDomainUDP(
-                        "https://${it.value}",
-                        includeIPv6,
-                        port,
-                        timeout
-                    )
-                    else -> emptyList()
-                }
-            }
-            ?.toHashSet() ?: emptySet()
+    ): DnsResolutionResult {
+        return resolveDomain(domain, includeIPv6) { name, type ->
+            dnsDataSource.resolveDomainUDP(name, type, port, timeout)
+        }
     }
 
     override fun resolveDomainDOH(
         domain: String,
         includeIPv6: Boolean,
         timeout: Int
-    ): Set<String> {
-        return dnsDataSource.resolveDomainDOH(domain, includeIPv6, timeout)
-            ?.filter { isRecordValid(it) }
-            ?.flatMap {
+    ): DnsResolutionResult {
+        return resolveDomain(domain, includeIPv6) { name, type ->
+            dnsDataSource.resolveDomainDOH(name, type, timeout)
+        }
+    }
+
+    private fun resolveDomain(
+        domain: String,
+        includeIPv6: Boolean,
+        query: (String, Int) -> Array<Record>?
+    ): DnsResolutionResult {
+        val addresses = HashSet<String>()
+        var failure: DnsFailure? = null
+        fun lookup(type: Int): Array<Record> = try {
+            query(domain, type) ?: emptyArray()
+        } catch (e: IOException) {
+            if (Thread.currentThread().isInterrupted) throw e
+            if (failure == null) failure = DnsFailure(e.message ?: "DNS lookup failed", e)
+            emptyArray()
+        }
+
+        val records = if (includeIPv6) lookup(Record.TYPE_A) + lookup(Record.TYPE_AAAA)
+                      else lookup(Record.TYPE_A)
+        records.forEach {
+            if (isRecordValid(it)) {
                 when {
-                    it.isA || it.isAAAA -> listOf(it.value.trim())
-                    it.isCname -> resolveDomainDOH(
-                        "https://${it.value}",
-                        includeIPv6,
-                        timeout
-                    )
-                    else -> emptyList()
+                    it.isA || it.isAAAA -> addresses.add(it.value.trim())
+                    it.isCname -> {
+                        val alias = resolveDomain("https://${it.value}", includeIPv6, query)
+                        addresses.addAll(alias.addresses)
+                        if (failure == null) failure = alias.failure
+                    }
                 }
             }
-            ?.toHashSet() ?: emptySet()
+        }
+        return DnsResolutionResult(addresses, failure)
     }
 
     override fun reverseResolveDomainUDP(ip: String, port: Int, timeout: Int): String {

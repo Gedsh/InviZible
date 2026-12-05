@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.data.dns_resolver
@@ -33,80 +33,30 @@ class DnsDataSourceImpl @Inject constructor(
 
     override fun resolveDomainUDP(
         domain: String,
-        includeIPv6: Boolean,
+        recordType: Int,
         port: Int,
         timeout: Int
     ): Array<Record>? {
         val domainVerified = Domain(URL(domain).host ?: "")
-        return if (includeIPv6) {
-            (resolveDomainUDPIPv4(domainVerified, port, timeout) ?: emptyArray()) +
-                    (resolveDomainUDPIPv6(domainVerified, port, timeout) ?: emptyArray())
-        } else {
-            resolveDomainUDPIPv4(domainVerified, port, timeout)
-        }
-    }
-
-
-    private fun resolveDomainUDPIPv4(
-        domain: Domain,
-        port: Int,
-        timeout: Int
-    ): Array<Record>? {
         return udpResolverFactory.createUdpResolver(
             LOOPBACK_ADDRESS,
             port,
-            Record.TYPE_A,
+            recordType,
             timeout
-        ).resolve(domain)
-    }
-
-    private fun resolveDomainUDPIPv6(
-        domain: Domain,
-        port: Int,
-        timeout: Int
-    ): Array<Record>? {
-        return udpResolverFactory.createUdpResolver(
-            LOOPBACK_ADDRESS,
-            port,
-            Record.TYPE_AAAA,
-            timeout
-        ).resolve(domain)
+        ).resolve(domainVerified)
     }
 
     override fun resolveDomainDOH(
         domain: String,
-        includeIPv6: Boolean,
+        recordType: Int,
         timeout: Int
     ): Array<Record>? {
         val domainVerified = Domain(URL(domain).host ?: "")
-        return if (includeIPv6) {
-            (resolveDomainDOHIPv4(domainVerified, timeout) ?: emptyArray()) +
-                    (resolveDomainDOHIPv6(domainVerified, timeout) ?: emptyArray())
-        } else {
-            resolveDomainDOHIPv4(domainVerified, timeout)
-        }
-    }
-
-    private fun resolveDomainDOHIPv4(
-        domain: Domain,
-        timeout: Int
-    ): Array<Record>? {
         return dohResolverFactory.createDohResolver(
             QUAD_DOH_SERVER,
-            Record.TYPE_A,
+            recordType,
             timeout
-        ).resolve(domain)
-    }
-
-    private fun resolveDomainDOHIPv6(
-        domain: Domain,
-        timeout: Int
-    ): Array<Record>? {
-        return dohResolverFactory.createDohResolver(
-            QUAD_DOH_SERVER,
-            Record.TYPE_AAAA,
-            timeout
-        ).resolve(domain)
+        ).resolve(domainVerified)
     }
 
     override fun reverseResolveUDP(

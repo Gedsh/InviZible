@@ -1,3 +1,29 @@
+`DnsResolutionTest` checks mixed A/AAAA outcomes for UDP and DoH. Data sources make
+one record-type query; the repository combines families and CNAME results into
+`DnsResolutionResult`, retaining addresses and failure information without caller policy
+flags. Ordinary lookups use available addresses and throw only when a failed lookup
+provides none. Background refresh rejects any incomplete result and retains its
+saved list. Both families are attempted even after a failure; no immediate retries
+or timers are added. Coverage includes all four result states, alias failures,
+cancellation/interruption and the DNSCrypt, Tor DNS and DoH interactor paths.
+Routing-editor batch refresh rejects partial results, retries once and retains
+the previous entry if resolution still fails. Tests cover either address family
+failing and a successful retry replacing the saved dual-stack addresses.
+
+`DnsResolverTest` checks parsed DNS response codes for forward and reverse lookups
+through the resolver shared by UDP and DoH. Server errors throw instead of becoming
+empty results, allowing IP refresh to retain saved addresses and retry. NOERROR
+without answers and NXDOMAIN remain empty results, including NXDOMAIN with CNAMEs.
+Successful IPv4, IPv6 and PTR answers are retained; tests make no network requests.
+
+IP refresh makes one resolution attempt per domain without an immediate retry or
+sleep on failure. `TorRefreshIPsWorkTest` covers successful, empty and timed-out
+lookups with a controlled resolver; no external DNS requests are made. Existing
+batch-level WorkManager retry scheduling remains unchanged. If a lookup throws,
+the affected device or tethering list keeps its saved addresses and the worker
+requests a retry; an independently successful list can still update. Coverage
+includes both routing choices, partial failures, explicit IPs and complete updates.
+
 IP-refresh work is cancelled even when the saved interval is zero. Interval edits
 persist and reconcile the schedule under the same lock as lifecycle starts/stops,
 so an older start cannot recreate disabled work or overwrite a new interval.

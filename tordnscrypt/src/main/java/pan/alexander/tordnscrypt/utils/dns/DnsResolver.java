@@ -32,6 +32,9 @@ import java.util.List;
 
 public abstract class DnsResolver implements Resolver {
 
+    private static final int RCODE_NOERROR = 0;
+    private static final int RCODE_NXDOMAIN = 3;
+
     private final static String PTR_SUFFIX_IPV4 = ".in-addr.arpa";
     private final static String PTR_SUFFIX_IPV6 = ".ip6.arpa";
 
@@ -49,8 +52,8 @@ public abstract class DnsResolver implements Resolver {
     @Override
     public Record[] resolve(Domain domain) throws IOException {
         DnsResponse response = lookupHost(domain.domain);
-        if (response == null) {
-            throw new IOException("response is null");
+        if (response.getRCode() == RCODE_NXDOMAIN) {
+            return null;
         }
 
         List<Record> answers = response.getAnswerArray();
@@ -77,8 +80,8 @@ public abstract class DnsResolver implements Resolver {
         String ptrRequest = ipToPointerRequest(ip);
 
         DnsResponse response = lookupHost(ptrRequest);
-        if (response == null) {
-            throw new IOException("response is null");
+        if (response.getRCode() == RCODE_NXDOMAIN) {
+            return null;
         }
 
         List<Record> answers = response.getAnswerArray();
@@ -169,7 +172,16 @@ public abstract class DnsResolver implements Resolver {
     }
 
     private DnsResponse lookupHost(String host) throws IOException {
-        return request(host, recordType);
+        DnsResponse response = request(host, recordType);
+        if (response == null) {
+            throw new IOException("response is null");
+        }
+        int responseCode = response.getRCode();
+        if (responseCode != RCODE_NOERROR && responseCode != RCODE_NXDOMAIN) {
+            throw new IOException("DNS response error " + responseCode
+                    + " for " + host + " from " + server);
+        }
+        return response;
     }
 
     private DnsResponse request(final String host, final int recordType) throws IOException {

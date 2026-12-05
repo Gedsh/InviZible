@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.dns_resolver
@@ -50,8 +50,23 @@ class DnsInteractorImpl @Inject constructor(
     override fun resolveDomain(domain: String, includeIPv6: Boolean): Set<String> =
         resolveDomain(domain, includeIPv6, Resolver.DNS_DEFAULT_TIMEOUT_SEC)
 
-    override fun resolveDomain(domain: String, includeIPv6: Boolean, timeout: Int): Set<String> =
-        when {
+    override fun resolveDomain(domain: String, includeIPv6: Boolean, timeout: Int): Set<String> {
+        val result = resolveDomainWithResult(domain, includeIPv6, timeout)
+        if (result.addresses.isEmpty()) {
+            result.failure?.let { throw IOException(it.message, it.cause) }
+        }
+        return result.addresses
+    }
+
+    override fun resolveDomainWithResult(domain: String, includeIPv6: Boolean): DnsResolutionResult =
+        resolveDomainWithResult(domain, includeIPv6, Resolver.DNS_DEFAULT_TIMEOUT_SEC)
+
+    private fun resolveDomainWithResult(
+        domain: String,
+        includeIPv6: Boolean,
+        timeout: Int
+    ): DnsResolutionResult {
+        val result = when {
             modulesStatus.dnsCryptState == ModuleState.RUNNING && modulesStatus.isDnsCryptReady -> {
                 dnsRepository.resolveDomainUDP(
                     domain,
@@ -71,9 +86,12 @@ class DnsInteractorImpl @Inject constructor(
             else -> {
                 dnsRepository.resolveDomainDOH(domain, includeIPv6, timeout)
             }
-        }.filter {
+        }
+        val addresses = result.addresses.filter {
             it.matches(ipv4Regex) || it.matches(ipv6Regex)
         }.toHashSet()
+        return DnsResolutionResult(addresses, result.failure)
+    }
 
     override fun reverseResolve(ip: String): String =
         when {
@@ -173,9 +191,11 @@ class DnsInteractorImpl @Inject constructor(
     ): DomainIpEntity =
         when (domainIp) {
             is DomainEntity -> {
+                val result = resolveDomainWithResult(domainIp.domain, includeIPv6, timeout)
+                result.failure?.let { throw IOException(it.message, it.cause) }
                 DomainEntity(
                     domainIp.domain,
-                    resolveDomain(domainIp.domain, includeIPv6, timeout),
+                    result.addresses,
                     domainIp.isActive
                 )
             }

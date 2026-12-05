@@ -40,6 +40,8 @@ import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_BOOTSTRAP_RESOLVERS
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.USE_PROXY_NON_TOR
 import java.io.IOException
+import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult
+import pan.alexander.tordnscrypt.domain.dns_resolver.DnsFailure
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Proxy
 import java.net.ConnectException
@@ -114,6 +116,7 @@ class ConnectionCheckerInteractorTest {
         val repository = Repository()
         val dnsQueries = mutableListOf<Boolean>()
         var dnsResult = setOf("192.0.2.99")
+        var dnsFailure: DnsFailure? = null
         var dnsProbe: (() -> Unit)? = null
         private val dns = Proxy.newProxyInstance(DnsRepository::class.java.classLoader,
             arrayOf(DnsRepository::class.java)) { _, method, args ->
@@ -123,7 +126,7 @@ class ConnectionCheckerInteractorTest {
             dnsProbe?.invoke()
             // Model a valid A response followed by a failed AAAA lookup in the repository.
             if (includeIPv6) throw SocketTimeoutException("AAAA timed out after A succeeded")
-            dnsResult
+            DnsResolutionResult(dnsResult, dnsFailure)
         } as DnsRepository
         val checker: ConnectionCheckerInteractorImpl
 
@@ -396,6 +399,25 @@ class ConnectionCheckerInteractorTest {
             assertEquals(listOf(false), fixture.dnsQueries)
             assertTrue(fixture.repository.attempts.isEmpty())
             assertEquals(0, fixture.repository.httpCalls)
+        }
+    }
+
+    @Test fun failedTorResolutionIsUnavailable() {
+        Fixture().use { fixture ->
+            fixture.torRunning()
+            fixture.dnsResult = emptySet()
+            fixture.dnsFailure = DnsFailure("DNS server failure", IOException("SERVFAIL"))
+            fixture.assertNotification(false)
+            assertEquals(listOf(false), fixture.dnsQueries)
+        }
+    }
+
+    @Test fun partialTorResolutionWithAddressesRemainsAvailable() {
+        Fixture().use { fixture ->
+            fixture.torRunning()
+            fixture.dnsFailure = DnsFailure("CNAME lookup failed", IOException("SERVFAIL"))
+            fixture.assertNotification()
+            assertEquals(listOf(false), fixture.dnsQueries)
         }
     }
 

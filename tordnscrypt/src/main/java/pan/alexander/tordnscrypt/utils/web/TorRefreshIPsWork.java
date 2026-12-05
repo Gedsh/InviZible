@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.web;
@@ -24,16 +24,15 @@ import android.content.SharedPreferences;
 
 import android.os.Handler;
 
-import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import dagger.Lazy;
 import pan.alexander.tordnscrypt.App;
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor;
+import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
@@ -60,8 +59,6 @@ import javax.inject.Inject;
 import javax.inject.Named;
 
 public class TorRefreshIPsWork {
-
-    private final static long DELAY_ERROR_RETRY_MSEC = 500;
 
     @Inject
     public Lazy<PreferenceRepository> preferenceRepository;
@@ -217,8 +214,19 @@ public class TorRefreshIPsWork {
         if (hosts != null && !hosts.isEmpty()) {
             for (String host : hosts) {
                 if (!host.startsWith("#")) {
-                    ArrayList<String> preparedIPs = handleActionGetIP(host, includeIPv6);
-                    unlockIPsPrepared.addAll(preparedIPs);
+                    try {
+                        DnsResolutionResult resolution = dnsInteractor.get().resolveDomainWithResult(host, includeIPv6);
+                        if (resolution.getFailure() != null) {
+                            loge("TorRefreshIPsWork get " + host, resolution.getFailure().getCause());
+                            updateFault = true;
+                            return ipsReady;
+                        }
+                        unlockIPsPrepared.addAll(resolution.getAddresses());
+                    } catch (Exception e) {
+                        loge("TorRefreshIPsWork get " + host, e);
+                        updateFault = true;
+                        return ipsReady;
+                    }
                 }
                 if (worker.isStopped()) {
                     break;
@@ -271,21 +279,6 @@ public class TorRefreshIPsWork {
 
     private boolean isIPv6Address(String ip) {
         return ip.contains(":");
-    }
-
-    private ArrayList<String> handleActionGetIP(String host, boolean includeIPv6) {
-        ArrayList<String> preparedIPs = new ArrayList<>();
-        try {
-            preparedIPs.addAll(dnsInteractor.get().resolveDomain(host, includeIPv6));
-        } catch (Exception ignored) {
-            try {
-                TimeUnit.MILLISECONDS.sleep(DELAY_ERROR_RETRY_MSEC);
-                preparedIPs.addAll(dnsInteractor.get().resolveDomain(host, includeIPv6));
-            } catch (Exception e) {
-                loge("TorRefreshIPsWork get " + host, e);
-            }
-        }
-        return preparedIPs;
     }
 
     private boolean saveSettings(Set<String> ipsToUnlock, String settingsKey) {
