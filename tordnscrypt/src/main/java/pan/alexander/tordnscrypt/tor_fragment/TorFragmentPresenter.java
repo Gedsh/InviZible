@@ -163,10 +163,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
                 //modulesStatus.setTorState(STOPPED);
             }
 
-            if (currentModuleState != STOPPED
-                    && currentModuleState != FAULT) {
-                displayLog();
-            }
+            displayLog();
         } else {
             setTorInstalled(false);
         }
@@ -272,7 +269,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
 
         ModuleState currentModuleState = modulesStatus.getTorState();
 
-        if ((currentModuleState.equals(fixedModuleState)) && currentModuleState != STOPPED) {
+        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -300,8 +297,15 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
         } else if (currentModuleState == STOPPING) {
             setTorStopping();
             setTorProgressBarIndeterminate(true);
+        } else if (currentModuleState == FAULT) {
+            savedLogData = null;
+            savedLinesLength = 0;
+            setTorSomethingWrong();
+            setTorProgressBarIndeterminate(false);
+            setFixedReadyState(false);
         } else if (currentModuleState == STOPPED) {
-            stopDisplayLog();
+            savedLogData = null;
+            savedLinesLength = 0;
 
             if (ModulesAux.isTorSavedStateRunning()) {
                 setTorStoppedBySystem();
@@ -369,13 +373,20 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
     public void onTorLogUpdated(@NonNull LogDataModel torLogData) {
         final String lastLines = torLogData.getLines();
 
-        int linesLength = lastLines.length();
-
-        if (torLogData.equals(savedLogData) && savedLinesLength == linesLength) {
+        if (lastLines.isEmpty()) {
+            if (isActive()) {
+                view.getFragmentActivity().runOnUiThread(() -> {
+                    if (isActive()) {
+                        refreshTorState();
+                    }
+                });
+            }
             return;
         }
 
-        if (lastLines.isEmpty()) {
+        int linesLength = lastLines.length();
+
+        if (torLogData.equals(savedLogData) && savedLinesLength == linesLength) {
             return;
         }
 

@@ -14,10 +14,12 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.log_reader
+
+internal val EMPTY_LOG_DATA = LogDataModel()
 
 data class LogDataModel(
     val startedSuccessfully: Boolean = false,

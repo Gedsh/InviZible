@@ -1,3 +1,12 @@
+Module presenters retain their log listeners while the interface is open,
+including stopped/faulted states, and remove them when the interface closes.
+Stopped, faulted and uninitialized modules deliver empty state updates without
+reading log files, allocating parsers or requesting I2P's HTTP status page.
+The existing parser loop resumes reads when a module starts; no startup broadcasts
+or additional timer is needed. `LogListenerCleanupTest` covers idle reads,
+recovery and inactive-listener cleanup; `PresenterLogRecoveryTest` covers presenter
+subscriptions through stop/recovery and interface closure.
+
 `DnsResolutionTest` checks mixed A/AAAA outcomes for UDP and DoH. Data sources make
 one record-type query; the repository combines families and CNAME results into
 `DnsResolutionResult`, retaining addresses and failure information without caller policy

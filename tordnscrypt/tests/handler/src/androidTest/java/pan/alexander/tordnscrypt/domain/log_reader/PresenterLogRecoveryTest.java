@@ -1,0 +1,252 @@
+package pan.alexander.tordnscrypt.domain.log_reader;
+
+import static org.junit.Assert.*;
+import static pan.alexander.tordnscrypt.utils.enums.ModuleState.*;
+import static pan.alexander.tordnscrypt.utils.enums.OperationMode.PROXY_MODE;
+import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS;
+
+import android.app.Activity;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import java.lang.reflect.Proxy;
+import java.util.HashSet;
+import java.util.Set;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter;
+import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentView;
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface;
+import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentPresenter;
+import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentView;
+import pan.alexander.tordnscrypt.modules.ModulesAux;
+import pan.alexander.tordnscrypt.modules.ModulesStatus;
+import pan.alexander.tordnscrypt.tor_fragment.TorFragmentPresenter;
+import pan.alexander.tordnscrypt.tor_fragment.TorFragmentView;
+import pan.alexander.tordnscrypt.utils.enums.ModuleState;
+import pan.alexander.tordnscrypt.utils.enums.OperationMode;
+
+/** Exercises actual presenters without launching modules, activities or VPN services. */
+@RunWith(AndroidJUnit4.class)
+public final class PresenterLogRecoveryTest {
+    private static final LogDataModel EMPTY = new LogDataModel(false, false, -1, "", 0);
+
+    private static final class TestActivity extends Activity {
+        TestActivity(Context context) { attachBaseContext(context); }
+        @Override public Object getSystemService(String name) { return getBaseContext().getSystemService(name); }
+        @Override public ComponentName startService(Intent intent) { return null; }
+        @Override public ComponentName startForegroundService(Intent intent) { return null; }
+    }
+
+    private static final class Fixture implements AutoCloseable {
+        final ModulesStatus status = ModulesStatus.getInstance();
+        final ModuleState dns = status.getDnsCryptState(), tor = status.getTorState(), itpd = status.getItpdState();
+        final OperationMode mode = status.getMode();
+        final boolean dnsReady = status.isDnsCryptReady(), torReady = status.isTorReady(), itpdReady = status.isItpdReady();
+        final boolean savedDns = ModulesAux.isDnsCryptSavedStateRunning();
+        final boolean savedTor = ModulesAux.isTorSavedStateRunning();
+        final boolean savedItpd = ModulesAux.isITPDSavedStateRunning();
+        final Set<String> subscriptions = new HashSet<>();
+        final int kind;
+        final Object presenter;
+        final Class<?> presenterClass;
+        final SharedPreferences preferences;
+        int stoppedUpdates;
+        int renderedLogs;
+
+        Fixture(int kind) {
+            this.kind = kind;
+            Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+            preferences = context.getSharedPreferences("presenter-recovery-test", Context.MODE_PRIVATE);
+            assertTrue(preferences.edit().clear().putBoolean(CONNECTION_LOGS, false).commit());
+            status.setMode(PROXY_MODE);
+            status.setDnsCryptState(STOPPED); status.setTorState(STOPPED); status.setItpdState(STOPPED);
+            status.setDnsCryptReady(false); status.setTorReady(false); status.setItpdReady(false);
+            ModulesAux.saveDNSCryptStateRunning(false); ModulesAux.saveTorStateRunning(false);
+            ModulesAux.saveITPDStateRunning(false);
+            Activity[] activity = new Activity[1];
+            onMain(() -> activity[0] = new TestActivity(context));
+            if (kind == 0) {
+                DNSCryptFragmentPresenter p = new DNSCryptFragmentPresenter(view(DNSCryptFragmentView.class, activity[0])) {
+                    @Override public boolean isDNSCryptInstalled() { return true; }
+                    @Override public void setDnsCryptStopped() { stoppedUpdates++; }
+                };
+                p.dnsCryptInteractor = () -> interactor(DNSCryptInteractorInterface.class);
+                p.connectionRecordsInteractor = () -> interactor(ConnectionRecordsInteractorInterface.class);
+                p.defaultPreferences = () -> preferences;
+                presenter = p; presenterClass = DNSCryptFragmentPresenter.class;
+            } else if (kind == 1) {
+                TorFragmentPresenter p = new TorFragmentPresenter(view(TorFragmentView.class, activity[0])) {
+                    @Override public boolean isTorInstalled() { return true; }
+                    @Override public void setTorStopped() { stoppedUpdates++; }
+                };
+                p.torInteractor = () -> interactor(TorInteractorInterface.class);
+                presenter = p; presenterClass = TorFragmentPresenter.class;
+            } else {
+                ITPDFragmentPresenter p = new ITPDFragmentPresenter(view(ITPDFragmentView.class, activity[0])) {
+                    @Override public boolean isITPDInstalled() { return true; }
+                    @Override public void setITPDStopped() { stoppedUpdates++; }
+                };
+                p.itpdInteractor = () -> interactor(ITPDInteractorInterface.class);
+                presenter = p; presenterClass = ITPDFragmentPresenter.class;
+            }
+        }
+
+        static void onMain(Runnable action) {
+            InstrumentationRegistry.getInstrumentation().runOnMainSync(action);
+        }
+
+        <T> T view(Class<T> type, Activity activity) {
+            return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class[]{type},
+                    (proxy, method, args) -> {
+                        if (method.getName().equals("getFragmentActivity")) return activity;
+                        if ((method.getName().equals("setDNSCryptLogViewText")
+                                || method.getName().equals("setTorLogViewText")
+                                || method.getName().equals("setITPDInfoLogText"))
+                                && args != null && args.length == 1) renderedLogs++;
+                        return null;
+                    }));
+        }
+
+        <T> T interactor(Class<T> type) {
+            return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class[]{type},
+                    (proxy, method, args) -> {
+                        String name = method.getName();
+                        if (name.startsWith("add")) subscriptions.add(name.substring(3));
+                        else if (name.startsWith("remove")) subscriptions.remove(name.substring(6));
+                        else throw new AssertionError("Unexpected method " + name);
+                        return null;
+                    }));
+        }
+
+        void invoke(String name) {
+            onMain(() -> {
+                try { presenterClass.getMethod(name).invoke(presenter); }
+                catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+            });
+        }
+
+        void state(ModuleState state) {
+            if (kind == 0) status.setDnsCryptState(state);
+            else if (kind == 1) status.setTorState(state);
+            else status.setItpdState(state);
+        }
+
+        void emptyUpdate() {
+            logUpdate(EMPTY);
+        }
+
+        void logUpdate(LogDataModel data) {
+            onMain(() -> {
+                if (kind == 0) ((DNSCryptFragmentPresenter) presenter).onDNSCryptLogUpdated(data);
+                else if (kind == 1) ((TorFragmentPresenter) presenter).onTorLogUpdated(data);
+                else ((ITPDFragmentPresenter) presenter).onITPDLogUpdated(data);
+            });
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+        }
+
+        void assertSubscribed() { assertEquals(kind == 2 ? 2 : 1, subscriptions.size()); }
+
+        @Override public void close() {
+            invoke("onStop");
+            assertTrue(subscriptions.isEmpty());
+            status.setDnsCryptState(dns); status.setTorState(tor); status.setItpdState(itpd);
+            status.setDnsCryptReady(dnsReady); status.setTorReady(torReady); status.setItpdReady(itpdReady);
+            status.setMode(mode);
+            ModulesAux.saveDNSCryptStateRunning(savedDns); ModulesAux.saveTorStateRunning(savedTor);
+            ModulesAux.saveITPDStateRunning(savedItpd);
+            assertTrue(preferences.edit().clear().commit());
+        }
+    }
+
+    @Test public void openingStoppedOrFaultedModulesSubscribesUntilInterfaceCloses() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState state : new ModuleState[]{STOPPED, FAULT, UNDEFINED}) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.state(state);
+                    f.invoke("onStart");
+                    f.assertSubscribed();
+                    f.emptyUpdate();
+                    f.assertSubscribed();
+                }
+            }
+        }
+    }
+
+    @Test public void emptyUpdatesObserveStopAndRecoveryWithoutDetaching() {
+        for (int kind = 0; kind < 3; kind++) {
+            try (Fixture f = new Fixture(kind)) {
+                f.invoke("onStart");
+                f.assertSubscribed();
+                f.state(STARTING);
+                f.emptyUpdate();
+                f.state(RUNNING);
+                f.emptyUpdate();
+                f.assertSubscribed();
+                f.state(STOPPED);
+                f.emptyUpdate();
+                assertEquals(2, f.stoppedUpdates);
+                f.emptyUpdate();
+                assertEquals("Stable stop must be handled once", 2, f.stoppedUpdates);
+                f.assertSubscribed();
+                f.state(STARTING);
+                f.emptyUpdate();
+                f.state(RUNNING);
+                f.emptyUpdate();
+                f.assertSubscribed();
+            }
+        }
+    }
+
+    @Test public void uninitializedUpdatesPreserveSavedRecoveryState() {
+        for (int kind = 0; kind < 3; kind++) {
+            try (Fixture f = new Fixture(kind)) {
+                ModulesAux.saveDNSCryptStateRunning(true); ModulesAux.saveTorStateRunning(true);
+                ModulesAux.saveITPDStateRunning(true);
+                f.state(UNDEFINED);
+                f.invoke("onStart");
+                f.emptyUpdate();
+                f.state(STOPPED);
+                f.emptyUpdate();
+                assertTrue(ModulesAux.isDnsCryptSavedStateRunning());
+                assertTrue(ModulesAux.isTorSavedStateRunning());
+                assertTrue(ModulesAux.isITPDSavedStateRunning());
+                f.assertSubscribed();
+            }
+        }
+    }
+
+    @Test public void identicalLogContentIsRenderedAgainAfterStopOrFault() {
+        LogDataModel data = new LogDataModel(false, false, -1, "same log content", 1);
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState terminal : new ModuleState[]{STOPPED, FAULT}) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.invoke("onStart");
+                    f.state(RUNNING);
+                    f.logUpdate(data);
+                    assertEquals(1, f.renderedLogs);
+                    f.state(terminal);
+                    f.emptyUpdate();
+                    f.state(RUNNING);
+                    f.logUpdate(data);
+                    assertEquals("Presenter " + kind + " did not redraw after " + terminal, 2, f.renderedLogs);
+                    f.assertSubscribed();
+                }
+            }
+        }
+    }
+
+    @Test public void dnsSubscriptionDoesNotEnableDisabledConnectionRecords() {
+        for (boolean enabled : new boolean[]{false, true}) {
+            try (Fixture f = new Fixture(0)) {
+                f.status.setMode(OperationMode.VPN_MODE);
+                assertTrue(f.preferences.edit().putBoolean(CONNECTION_LOGS, enabled).commit());
+                f.invoke("onStart");
+                assertEquals(enabled ? 2 : 1, f.subscriptions.size());
+            }
+        }
+    }
+}

@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.dnscrypt_fragment;
@@ -150,9 +150,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
                 //modulesStatus.setDnsCryptState(STOPPED);
             }
 
-            if (currentModuleState != STOPPED && currentModuleState != FAULT || !isRealTimeLogsDisabled()) {
-                displayLog();
-            }
+            displayLog();
 
         } else {
             setDNSCryptInstalled(false);
@@ -193,9 +191,9 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         dnsCryptInteractor.get().addOnDNSCryptLogUpdatedListener(this);
 
-        if (modulesStatus.getMode() == VPN_MODE
+        if (!isRealTimeLogsDisabled() && (modulesStatus.getMode() == VPN_MODE
                 || modulesStatus.getMode() == ROOT_MODE
-                || isFixTTL()) {
+                || isFixTTL())) {
             connectionRecordsInteractor.get().addOnConnectionRecordsUpdatedListener(this);
         }
 
@@ -311,13 +309,20 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         String lastLines = dnsCryptLogData.getLines();
 
-        int linesLength = lastLines.length();
-
-        if (dnsCryptLogData.equals(savedLogData) && savedLinesLength == linesLength) {
+        if (lastLines.isEmpty()) {
+            if (isActive()) {
+                view.getFragmentActivity().runOnUiThread(() -> {
+                    if (isActive()) {
+                        refreshDNSCryptState();
+                    }
+                });
+            }
             return;
         }
 
-        if (lastLines.isEmpty()) {
+        int linesLength = lastLines.length();
+
+        if (dnsCryptLogData.equals(savedLogData) && savedLinesLength == linesLength) {
             return;
         }
 
@@ -541,7 +546,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         ModuleState currentModuleState = modulesStatus.getDnsCryptState();
 
-        if (currentModuleState.equals(fixedModuleState) && currentModuleState != STOPPED) {
+        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -569,11 +574,16 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         } else if (currentModuleState == STOPPING) {
             setDnsCryptStopping();
             setDNSCryptProgressBarIndeterminate(true);
+        } else if (currentModuleState == FAULT) {
+            savedLogData = null;
+            savedLinesLength = 0;
+            setDnsCryptSomethingWrong();
+            setDNSCryptProgressBarIndeterminate(false);
+            setFixedReadyState(false);
         } else if (currentModuleState == STOPPED) {
 
-            if (isRealTimeLogsDisabled()) {
-                stopDisplayLog();
-            }
+            savedLogData = null;
+            savedLinesLength = 0;
 
             if (ModulesAux.isDnsCryptSavedStateRunning()) {
                 setDNSCryptStoppedBySystem();

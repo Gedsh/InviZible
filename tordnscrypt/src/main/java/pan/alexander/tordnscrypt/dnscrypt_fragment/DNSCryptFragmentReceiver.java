@@ -163,9 +163,6 @@ public class DNSCryptFragmentReceiver extends BroadcastReceiver {
                     if (modulesStatus.getDnsCryptState() == STOPPED) {
                         ModulesAux.saveDNSCryptStateRunning(false);
                     }
-                    if (isRealTimeLogsDisabled()) {
-                        presenter.stopDisplayLog();
-                    }
                     presenter.setDnsCryptStopped();
                     modulesStatus.setDnsCryptState(STOPPED);
                     presenter.refreshDNSCryptState();

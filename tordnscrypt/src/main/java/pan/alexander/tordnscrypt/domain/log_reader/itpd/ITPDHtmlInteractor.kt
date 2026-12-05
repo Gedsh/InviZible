@@ -20,6 +20,7 @@
 package pan.alexander.tordnscrypt.domain.log_reader.itpd
 
 import pan.alexander.tordnscrypt.domain.log_reader.ModulesLogRepository
+import pan.alexander.tordnscrypt.domain.log_reader.EMPTY_LOG_DATA
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -74,9 +75,13 @@ class ITPDHtmlInteractor(private val modulesLogRepository: ModulesLogRepository)
 
         resetParserState()
 
-        parser = parser ?: ITPDHtmlParser(modulesLogRepository)
-
-        val itpdHtmlData = parser?.parseHtmlLines()
+        val itpdHtmlData = when (modulesStatus.itpdState) {
+            ModuleState.STOPPED, ModuleState.FAULT, ModuleState.UNDEFINED -> EMPTY_LOG_DATA
+            else -> {
+                parser = parser ?: ITPDHtmlParser(modulesLogRepository)
+                parser?.parseHtmlLines()
+            }
+        }
 
         listeners.forEach { listener ->
             val target = listener.value.get()

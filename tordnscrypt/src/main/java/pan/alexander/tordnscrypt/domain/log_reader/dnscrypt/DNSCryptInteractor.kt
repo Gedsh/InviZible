@@ -20,6 +20,7 @@
 package pan.alexander.tordnscrypt.domain.log_reader.dnscrypt
 
 import pan.alexander.tordnscrypt.domain.log_reader.ModulesLogRepository
+import pan.alexander.tordnscrypt.domain.log_reader.EMPTY_LOG_DATA
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -75,9 +76,13 @@ class DNSCryptInteractor(private val modulesLogRepository: ModulesLogRepository)
 
         resetParserState()
 
-        parser = parser ?: DNSCryptLogParser(modulesLogRepository)
-
-        val dnsCryptLogData = parser?.parseLog()
+        val dnsCryptLogData = when (modulesStatus.dnsCryptState) {
+            ModuleState.STOPPED, ModuleState.FAULT, ModuleState.UNDEFINED -> EMPTY_LOG_DATA
+            else -> {
+                parser = parser ?: DNSCryptLogParser(modulesLogRepository)
+                parser?.parseLog()
+            }
+        }
 
         listeners.forEach { listener ->
             val target = listener.value.get()

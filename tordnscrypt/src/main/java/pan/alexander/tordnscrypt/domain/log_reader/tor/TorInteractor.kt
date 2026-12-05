@@ -20,6 +20,7 @@
 package pan.alexander.tordnscrypt.domain.log_reader.tor
 
 import pan.alexander.tordnscrypt.domain.log_reader.ModulesLogRepository
+import pan.alexander.tordnscrypt.domain.log_reader.EMPTY_LOG_DATA
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -75,9 +76,13 @@ class TorInteractor(private val modulesLogRepository: ModulesLogRepository) {
 
         resetParserState()
 
-        parser = parser ?: TorLogParser(modulesLogRepository)
-
-        val torLogData = parser?.parseLog()
+        val torLogData = when (modulesStatus.torState) {
+            ModuleState.STOPPED, ModuleState.FAULT, ModuleState.UNDEFINED -> EMPTY_LOG_DATA
+            else -> {
+                parser = parser ?: TorLogParser(modulesLogRepository)
+                parser?.parseLog()
+            }
+        }
 
         listeners.forEach { listener ->
             val target = listener.value.get()

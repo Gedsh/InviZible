@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.itpd_fragment;
@@ -151,10 +151,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
                 //modulesStatus.setItpdState(STOPPED);
             }
 
-            if (currentModuleState != STOPPED
-                    && currentModuleState != FAULT) {
-                displayLog();
-            }
+            displayLog();
 
         } else {
             setITPDInstalled(false);
@@ -279,7 +276,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
 
         ModuleState currentModuleState = modulesStatus.getItpdState();
 
-        if (currentModuleState.equals(fixedModuleState) && currentModuleState != STOPPED) {
+        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -305,8 +302,13 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
         } else if (currentModuleState == STOPPING) {
             setITPDStopping();
             setITPDProgressBarIndeterminate(true);
+        } else if (currentModuleState == FAULT) {
+            previousLastLinesLength = 0;
+            setITPDSomethingWrong();
+            setITPDProgressBarIndeterminate(false);
+            setFixedReadyState(false);
         } else if (currentModuleState == STOPPED) {
-            stopDisplayLog();
+            previousLastLinesLength = 0;
 
             if (ModulesAux.isITPDSavedStateRunning()) {
                 setITPDStoppedBySystem();
@@ -490,6 +492,13 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
         final String lastLines = itpdLogData.getLines();
 
         if (lastLines.isEmpty()) {
+            if (isActive()) {
+                view.getFragmentActivity().runOnUiThread(() -> {
+                    if (isActive()) {
+                        refreshITPDState();
+                    }
+                });
+            }
             return;
         }
 
@@ -510,11 +519,18 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
                 view.scrollITPDLogViewToBottom();
                 previousLastLinesLength = lastLines.length();
             }
+
+            refreshITPDState();
         });
     }
 
     @Override
     public void onITPDHtmlUpdated(@NonNull LogDataModel itpdHtmlData) {
+        ModuleState state = modulesStatus.getItpdState();
+        if (state == STOPPED || state == FAULT || state == UNDEFINED) {
+            return;
+        }
+
         String htmlData = itpdHtmlData.getLines();
 
         if (htmlData.isEmpty()) {

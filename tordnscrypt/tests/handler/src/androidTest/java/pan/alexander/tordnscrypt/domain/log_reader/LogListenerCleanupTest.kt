@@ -5,6 +5,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Before
+import org.junit.After
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractor
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsParser
@@ -22,9 +24,30 @@ import pan.alexander.tordnscrypt.domain.log_reader.tor.TorInteractor
 import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
+import pan.alexander.tordnscrypt.modules.ModulesStatus
+import pan.alexander.tordnscrypt.utils.enums.ModuleState
 
 @RunWith(AndroidJUnit4::class)
 class LogListenerCleanupTest {
+    private val status = ModulesStatus.getInstance()
+    private val savedDns = status.dnsCryptState
+    private val savedTor = status.torState
+    private val savedItpd = status.itpdState
+
+    private fun setStates(state: ModuleState) {
+        status.setDnsCryptState(state)
+        status.setTorState(state)
+        status.setItpdState(state)
+    }
+
+    @Before fun runningModules() = setStates(ModuleState.RUNNING)
+
+    @After fun restoreStates() {
+        status.setDnsCryptState(savedDns)
+        status.setTorState(savedTor)
+        status.setItpdState(savedItpd)
+    }
+
     private class Repository : ModulesLogRepository, ConnectionRecordsRepository {
         var reads = 0
         private fun lines(): List<String> { reads++; return emptyList() }
@@ -151,6 +174,44 @@ class LogListenerCleanupTest {
             assertSame(replacement, f.listeners.getValue(replacement.javaClass).get())
             f.parse()
             assertEquals(1, updates)
+        }
+    }
+
+    @Test fun stoppedModulesKeepListenersWithoutReadingFilesOrHttp() {
+        for (kind in 0..3) {
+            val f = Fixture(kind)
+            var updates = 0
+            val listener = f.listener(updated = { updates++ })
+            f.add(listener)
+            for (state in listOf(ModuleState.STOPPED, ModuleState.FAULT, ModuleState.UNDEFINED)) {
+                setStates(state)
+                repeat(3) { f.parse() }
+                assertEquals(0, f.repository.reads)
+                assertNull(f.interactor.javaClass.getDeclaredField("parser").apply {
+                    isAccessible = true
+                }.get(f.interactor))
+                assertTrue(f.available())
+            }
+            assertEquals(9, updates)
+            setStates(ModuleState.RUNNING)
+            f.parse()
+            assertEquals(1, f.repository.reads)
+            assertEquals(10, updates)
+            setStates(ModuleState.STOPPED)
+            f.parse()
+            assertEquals(1, f.repository.reads)
+            assertTrue(f.available())
+        }
+    }
+
+    @Test fun inactiveListenersArePrunedEvenWhileModulesAreStopped() {
+        setStates(ModuleState.STOPPED)
+        for (kind in 0..3) {
+            val f = Fixture(kind)
+            f.add(f.listener(active = { false }, updated = { fail("Inactive listener notified") }))
+            f.parse()
+            assertFalse(f.available())
+            assertEquals(0, f.repository.reads)
         }
     }
 }
