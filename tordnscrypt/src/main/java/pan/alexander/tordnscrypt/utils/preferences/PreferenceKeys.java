@@ -118,7 +118,6 @@ public interface PreferenceKeys {
     String COMPATIBILITY_MODE = "swCompatibilityMode";
     String DNS_REBIND_PROTECTION = "pref_common_dns_rebind_protection";
     String USE_SOCKS5_PROXY = "swUseSocks5Proxy";
-    String USE_PROXY_NON_TOR = "swUseProxy";
     String PROXY_ADDRESS = "ProxyServer";
     String PROXY_PORT = "ProxyPort";
     String PROXY_USER = "ProxyUserName";
@@ -184,7 +183,7 @@ public interface PreferenceKeys {
     String SAVE_ROOT_LOGS = "swRootCommandsLog";
 
     //Proxifier
-    String PROXIFY_NON_TOR = "ProxifyNonTor";
+    String USE_PROXY_NON_TOR = "swUseProxy";
     String PROXIFY_DNSCRYPT = "ProxifyDNSCrypt";
     String PROXIFY_TOR = "ProxifyTor";
     String PROXIFY_I2PD = "ProxifyITPD";
