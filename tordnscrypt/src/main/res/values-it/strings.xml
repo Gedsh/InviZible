@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"I tuoi nuovi bridges da bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Salva"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Chiudi"</string>
-    <string name="pref_fast_unlock_host_wrong">"Nome host errato!"</string>
+    <string name="pref_fast_unlock_host_wrong">Nome host errato!</string>
     <string name="pref_fast_theme">Seleziona tema</string>
     <string name="pref_fast_language">Seleziona lingua</string>
     <string name="pref_fast_block_http">"Blocca http"</string>
