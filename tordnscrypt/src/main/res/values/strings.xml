@@ -138,7 +138,8 @@
     <string name="pref_fast_use_tor_bridges_add_dialog">Save</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">Close</string>
     <string name="pref_fast_fake_sni">Spoof SNI</string>
-    <string name="pref_fast_unlock_host_wrong">Wrong host name!</string>
+    <string name="pref_fast_unlock_host_wrong">Invalid address</string>
+    <string name="pref_fast_no_addresses_found">No addresses found</string>
     <string name="pref_fast_theme">Select theme</string>
     <string name="pref_fast_theme_titles_day_mode">Day Mode</string>
     <string name="pref_fast_theme_titles_night_mode">Night Mode</string>

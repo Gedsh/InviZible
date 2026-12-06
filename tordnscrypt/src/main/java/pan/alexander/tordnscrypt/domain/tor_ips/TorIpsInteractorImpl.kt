@@ -14,36 +14,92 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.tor_ips
 
-import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.settings.tor_ips.DomainEntity
 import pan.alexander.tordnscrypt.settings.tor_ips.DomainIpEntity
 import pan.alexander.tordnscrypt.settings.tor_ips.IpEntity
 import javax.inject.Inject
+import javax.inject.Singleton
+import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
 
+@Singleton
 class TorIpsInteractorImpl @Inject constructor(
-    private val preferenceRepository: dagger.Lazy<PreferenceRepository>
+    private val addressesRepository: SiteAddressesRepository
 ): TorIpsInteractor {
+    private fun routingKey(hostsKey: String): String = when (hostsKey) {
+        "unlockHosts" -> IPS_TO_UNLOCK
+        "clearnetHosts" -> IPS_FOR_CLEARNET
+        "unlockHostsTether" -> IPS_TO_UNLOCK_TETHER
+        "clearnetHostsTether" -> IPS_FOR_CLEARNET_TETHER
+        else -> error("Unknown site list: $hostsKey")
+    }
+
+    private fun loadAddresses(hostsKey: String): SiteAddresses {
+        addressesRepository.loadSiteAddresses(hostsKey)?.let { return it }
+        val preferences = addressesRepository
+        return SiteAddresses(
+            legacyHosts = preferences.getSavedAddresses(hostsKey)
+                .filter { !it.startsWith('#') && SiteInput.isHostname(it) }.toMutableSet(),
+            legacyAddresses = preferences.getSavedAddresses(routingKey(hostsKey))
+                .filter { SiteInput.isIp(it) }.toMutableSet()
+        ).also { addressesRepository.saveSiteAddresses(hostsKey, it) }
+    }
+
+    @Synchronized
+    override fun saveResolvedAddresses(hostsKey: String, domain: String, addresses: Set<String>): Set<String> {
+        val valid = addresses.filter { SiteInput.isIp(it) }.toSet()
+        if (!SiteInput.isHostname(domain)) return emptySet()
+        val configured = addressesRepository.getSavedAddresses(hostsKey)
+        if (domain !in configured && "#$domain" !in configured) return emptySet()
+        val saved = loadAddresses(hostsKey)
+        if (valid.isEmpty()) return saved.hosts[domain].orEmpty()
+        saved.hosts[domain] = valid
+        saved.legacyHosts.remove(domain)
+        addressesRepository.saveSiteAddresses(hostsKey, saved)
+        return valid
+    }
+
+    @Synchronized
+    override fun saveRoutingAddresses(hostsKey: String, ipsKey: String, includeIPv6: Boolean): Boolean {
+        val preferences = addressesRepository
+        val activeHosts = preferences.getSavedAddresses(hostsKey)
+            .filter { !it.startsWith('#') && SiteInput.isHostname(it) }.toSet()
+        val saved = loadAddresses(hostsKey)
+        val configured = preferences.getSavedAddresses(hostsKey).map { it.removePrefix("#") }.toSet()
+        saved.hosts.keys.retainAll(configured)
+        saved.legacyHosts.retainAll(activeHosts)
+        if (saved.legacyHosts.isEmpty()) saved.legacyAddresses.clear()
+        addressesRepository.saveSiteAddresses(hostsKey, saved)
+        val addresses = activeHosts.flatMap { saved.hosts[it].orEmpty() }.toMutableSet()
+        addresses.addAll(saved.legacyAddresses)
+        addresses.addAll(preferences.getSavedAddresses(ipsKey).filter { SiteInput.isIp(it) })
+        return saveDomainIpsToPreferences(addresses.filter {
+            SiteInput.isIp(it) && (includeIPv6 || !it.contains(':'))
+        }.toSet(), routingKey(hostsKey))
+    }
+
+    @Synchronized
     override fun getDomainIpsFromPreferences(
         unlockHostsStr: String,
         unlockIPsStr: String,
         pleaseWaitMessage: String
     ): Set<DomainIpEntity> {
-        val domainIps = hashSetOf<DomainIpEntity>()
+        val domainIps = linkedSetOf<DomainIpEntity>()
+        val saved = loadAddresses(unlockHostsStr)
 
-        val hosts = preferenceRepository.get().getStringSetPreference(unlockHostsStr)
-        val ips: Set<String> = preferenceRepository.get().getStringSetPreference(unlockIPsStr)
+        val hosts = addressesRepository.getSavedAddresses(unlockHostsStr)
+        val ips: Set<String> = addressesRepository.getSavedAddresses(unlockIPsStr)
 
         for (host in hosts) {
             val domainClear = host.replace("#", "")
             domainIps.add(
                 DomainEntity(
                     domainClear,
-                    setOf(pleaseWaitMessage),
+                    saved.hosts[domainClear].orEmpty(),
                     !host.trim { it <= ' ' }.startsWith("#")
                 )
             )
@@ -63,44 +119,51 @@ class TorIpsInteractorImpl @Inject constructor(
         return domainIps
     }
 
+    @Synchronized
     override fun saveDomainIpsToPreferences(
         ipsToUnlock: Set<String>,
         settingsKey: String
     ): Boolean {
-        val ips = preferenceRepository.get().getStringSetPreference(settingsKey)
+        val ips = addressesRepository.getSavedAddresses(settingsKey)
         return if (ips.size == ipsToUnlock.size && ips.containsAll(ipsToUnlock)) {
             false
         } else {
-            preferenceRepository.get().setStringSetPreference(settingsKey, ipsToUnlock)
+            addressesRepository.saveAddresses(settingsKey, ipsToUnlock)
             true
         }
     }
 
+    @Synchronized
     override fun deleteDomainIpFromPreferences(
         domainIp: DomainIpEntity,
         unlockHostsStr: String,
         unlockIPsStr: String
     ) {
-        val preferences = preferenceRepository.get()
+        val preferences = addressesRepository
         if (domainIp is IpEntity) {
-            val ipSet = preferences.getStringSetPreference(unlockIPsStr)
+            val ipSet = preferences.getSavedAddresses(unlockIPsStr)
             ipSet.remove(domainIp.ip)
             ipSet.remove("#${domainIp.ip}")
-            preferences.setStringSetPreference(unlockIPsStr, ipSet)
+            preferences.saveAddresses(unlockIPsStr, ipSet)
         } else if (domainIp is DomainEntity) {
-            val hostSet = preferences.getStringSetPreference(unlockHostsStr)
+            val saved = loadAddresses(unlockHostsStr)
+            saved.hosts.remove(domainIp.domain)
+            saved.legacyHosts.remove(domainIp.domain)
+            addressesRepository.saveSiteAddresses(unlockHostsStr, saved)
+            val hostSet = preferences.getSavedAddresses(unlockHostsStr)
             hostSet.remove(domainIp.domain)
             hostSet.remove("#${domainIp.domain}")
-            preferences.setStringSetPreference(unlockHostsStr, hostSet)
+            preferences.saveAddresses(unlockHostsStr, hostSet)
         }
     }
 
+    @Synchronized
     override fun saveDomainActiveInPreferences(
         oldDomain: String,
         active: Boolean,
         unlockHostsStr: String
     ) {
-        val hostsSet = preferenceRepository.get().getStringSetPreference(unlockHostsStr)
+        val hostsSet = addressesRepository.getSavedAddresses(unlockHostsStr)
         hostsSet.remove(oldDomain)
         hostsSet.remove("#$oldDomain")
         if (active) {
@@ -108,11 +171,12 @@ class TorIpsInteractorImpl @Inject constructor(
         } else {
             hostsSet.add("#${oldDomain.replace("#", "")}")
         }
-        preferenceRepository.get().setStringSetPreference(unlockHostsStr, hostsSet)
+        addressesRepository.saveAddresses(unlockHostsStr, hostsSet)
     }
 
+    @Synchronized
     override fun saveIpActiveInPreferences(oldIp: String, active: Boolean, unlockIPsStr: String) {
-        val ipsSet = preferenceRepository.get().getStringSetPreference(unlockIPsStr)
+        val ipsSet = addressesRepository.getSavedAddresses(unlockIPsStr)
         ipsSet.remove(oldIp)
         ipsSet.remove("#$oldIp")
         if (active) {
@@ -120,36 +184,41 @@ class TorIpsInteractorImpl @Inject constructor(
         } else {
             ipsSet.add("#${oldIp.replace("#", "")}")
         }
-        preferenceRepository.get().setStringSetPreference(unlockIPsStr, ipsSet)
+        addressesRepository.saveAddresses(unlockIPsStr, ipsSet)
     }
 
+    @Synchronized
     override fun addDomainToPreferences(domain: String, unlockHostsStr: String) {
-        val hostsSet = preferenceRepository.get().getStringSetPreference(unlockHostsStr)
+        loadAddresses(unlockHostsStr)
+        val hostsSet = addressesRepository.getSavedAddresses(unlockHostsStr)
         hostsSet.add(domain)
-        preferenceRepository.get().setStringSetPreference(unlockHostsStr, hostsSet)
+        addressesRepository.saveAddresses(unlockHostsStr, hostsSet)
     }
 
+    @Synchronized
     override fun addIpToPreferences(ip: String, unlockIPsStr: String) {
-        val ipsSet = preferenceRepository.get().getStringSetPreference(unlockIPsStr)
+        val ipsSet = addressesRepository.getSavedAddresses(unlockIPsStr)
         ipsSet.add(ip)
-        preferenceRepository.get().setStringSetPreference(unlockIPsStr, ipsSet)
+        addressesRepository.saveAddresses(unlockIPsStr, ipsSet)
     }
 
+    @Synchronized
     override fun replaceDomainInPreferences(
         domain: String,
         oldDomain: String,
         unlockHostsStr: String
     ) {
-        val hostsSet = preferenceRepository.get().getStringSetPreference(unlockHostsStr)
+        val hostsSet = addressesRepository.getSavedAddresses(unlockHostsStr)
         hostsSet.remove(oldDomain)
         hostsSet.add(domain)
-        preferenceRepository.get().setStringSetPreference(unlockHostsStr, hostsSet)
+        addressesRepository.saveAddresses(unlockHostsStr, hostsSet)
     }
 
+    @Synchronized
     override fun replaceIpInPreferences(ip: String, oldIp: String, unlockIPsStr: String) {
-        val ipsSet = preferenceRepository.get().getStringSetPreference(unlockIPsStr)
+        val ipsSet = addressesRepository.getSavedAddresses(unlockIPsStr)
         ipsSet.remove(oldIp)
         ipsSet.add(ip)
-        preferenceRepository.get().setStringSetPreference(unlockIPsStr, ipsSet)
+        addressesRepository.saveAddresses(unlockIPsStr, ipsSet)
     }
 }

@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.tor_ips
@@ -22,6 +22,18 @@ package pan.alexander.tordnscrypt.domain.tor_ips
 import pan.alexander.tordnscrypt.settings.tor_ips.DomainIpEntity
 
 interface TorIpsInteractor {
+    fun saveResolvedAddresses(
+        hostsKey: String,
+        domain: String,
+        addresses: Set<String>
+    ): Set<String>
+
+    fun saveRoutingAddresses(
+        hostsKey: String,
+        ipsKey: String,
+        includeIPv6: Boolean
+    ): Boolean
+
     fun getDomainIpsFromPreferences(
         unlockHostsStr: String,
         unlockIPsStr: String,

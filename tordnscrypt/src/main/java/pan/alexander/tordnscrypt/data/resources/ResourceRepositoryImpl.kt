@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.data.resources
@@ -29,4 +29,6 @@ class ResourceRepositoryImpl @Inject constructor(
     override fun getPleaseWaitString(): String = resourceManager.getPleaseWaitString()
 
     override fun getWrongIpString(): String = resourceManager.getWrongIpString()
+
+    override fun getNoAddressesString(): String = resourceManager.getNoAddressesString()
 }

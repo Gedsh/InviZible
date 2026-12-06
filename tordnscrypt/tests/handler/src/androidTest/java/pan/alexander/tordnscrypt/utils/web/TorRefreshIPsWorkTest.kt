@@ -17,7 +17,9 @@ import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsFailure
-import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
+import pan.alexander.tordnscrypt.domain.tor_ips.TorIpsInteractorImpl
+import pan.alexander.tordnscrypt.domain.tor_ips.SiteAddressesRepository
+import pan.alexander.tordnscrypt.settings.tor_ips.SiteTestPreferences
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
@@ -41,7 +43,8 @@ class TorRefreshIPsWorkTest {
             override fun startService(service: Intent) = null
             override fun startForegroundService(service: Intent) = null
         }
-        val stored = mutableMapOf<String, HashSet<String>>()
+        private val sitePreferences = SiteTestPreferences()
+        val stored = sitePreferences.sets
         val writes = mutableListOf<String>()
         val attempts = mutableListOf<String>()
         val answers = mutableMapOf<String, Set<String>>()
@@ -49,21 +52,15 @@ class TorRefreshIPsWorkTest {
         var onLookup: () -> Unit = {}
         var onWrite: () -> Unit = {}
         var resolutionFailure: Throwable? = null
-        private val repository = Proxy.newProxyInstance(
-            PreferenceRepository::class.java.classLoader, arrayOf(PreferenceRepository::class.java)
-        ) { _, method, args ->
-            val key = args!![0] as String
-            when (method.name) {
-                "getStringSetPreference" -> LinkedHashSet(stored[key] ?: emptySet())
-                "setStringSetPreference" -> {
-                    stored[key] = HashSet((args[1] as Set<*>).map { it as String })
+        private val repository = object : SiteAddressesRepository by sitePreferences.repository {
+            override fun saveAddresses(key: String, entries: Set<String>) {
+                sitePreferences.repository.saveAddresses(key, entries)
+                if (key in setOf(IPS_TO_UNLOCK, IPS_FOR_CLEARNET, IPS_TO_UNLOCK_TETHER, IPS_FOR_CLEARNET_TETHER)) {
                     writes.add(key)
                     onWrite()
-                    null
                 }
-                else -> error("Unexpected preference method: ${method.name}")
             }
-        } as PreferenceRepository
+        }
         private val dns = Proxy.newProxyInstance(
             DnsInteractor::class.java.classLoader, arrayOf(DnsInteractor::class.java)
         ) { _, method, args ->
@@ -84,8 +81,10 @@ class TorRefreshIPsWorkTest {
         val work = TorRefreshIPsWork(worker).apply {
             context = this@Fixture.context
             defaultPreferences = Lazy { preferences }
-            preferenceRepository = Lazy { repository }
             dnsInteractor = Lazy { dns }
+            torIpsInteractor = Lazy {
+                TorIpsInteractorImpl(repository)
+            }
         }
 
         fun stop() {
@@ -140,9 +139,9 @@ class TorRefreshIPsWorkTest {
         f.answers["https://timeout.example"] = setOf("192.0.2.222")
 
         assertEquals(ListenableWorker.Result.retry(), f.work.refreshIPs())
-        assertEquals(oldAddresses, f.stored[failedKey])
+        assertEquals(oldAddresses + setOf("192.0.2.1", "192.0.2.99"), f.stored[failedKey])
         assertEquals(setOf("192.0.2.2"), f.stored[successfulKey])
-        assertEquals(listOf(successfulKey), f.writes)
+        assertEquals(setOf(failedKey, successfulKey), f.writes.toSet())
         assertEquals(1, f.attempts.count { it == "https://good.example" })
         assertEquals(1, f.attempts.count { it == "https://timeout.example" })
 
@@ -168,8 +167,8 @@ class TorRefreshIPsWorkTest {
         f.stored[IPS_TO_UNLOCK] = hashSetOf("192.0.2.10")
         f.failures.add("https://timeout.example")
         assertEquals(ListenableWorker.Result.retry(), f.work.refreshIPs())
-        assertEquals(setOf("192.0.2.10"), f.stored[IPS_TO_UNLOCK])
-        assertEquals(emptyList<String>(), f.writes)
+        assertEquals(setOf("192.0.2.10", "192.0.2.99"), f.stored[IPS_TO_UNLOCK])
+        assertEquals(listOf(IPS_TO_UNLOCK), f.writes)
     }
 
     @Test fun completeListReplacesSavedAddresses(): Unit = Fixture().use { f ->
@@ -194,6 +193,24 @@ class TorRefreshIPsWorkTest {
         assertEquals(ListenableWorker.Result.retry(), f.work.refreshIPs())
         assertEquals(listOf("https://empty.example"), f.attempts)
         assertTrue(f.writes.isEmpty())
+    }
+
+    @Test fun emptyHostnameRetainsItsOwnAddressesWhileOtherHostUpdates(): Unit = Fixture().use { f ->
+        val sites = f.work.torIpsInteractor.get()
+        sites.addDomainToPreferences("https://old.example", "unlockHosts")
+        sites.saveResolvedAddresses("unlockHosts", "https://old.example", setOf("192.0.2.10"))
+        sites.addDomainToPreferences("https://good.example", "unlockHosts")
+        f.answers["https://good.example"] = setOf("192.0.2.1")
+        assertEquals(ListenableWorker.Result.retry(), f.work.refreshIPs())
+        assertEquals(setOf("192.0.2.10", "192.0.2.1"), f.stored[IPS_TO_UNLOCK])
+    }
+
+    @Test fun malformedSavedEntriesAreNotResolvedOrUsedForRouting(): Unit = Fixture().use { f ->
+        f.stored["unlockHosts"] = hashSetOf("https://bad name")
+        f.stored["unlockIPs"] = hashSetOf("999.1.1.1", "#192.0.2.2", "192.0.2.1")
+        assertEquals(ListenableWorker.Result.success(), f.work.refreshIPs())
+        assertTrue(f.attempts.isEmpty())
+        assertEquals(setOf("192.0.2.1"), f.stored[IPS_TO_UNLOCK])
     }
 
     @Test fun stoppedWorkerDoesNotStartAnyLookup(): Unit = Fixture().use { f ->

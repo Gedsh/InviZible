@@ -114,7 +114,7 @@ public class UnlockTorIpsFragment extends Fragment {
             return;
         }
 
-        if (savedInstanceState == null) {
+        if (viewModel.getDeviceOrTether().isEmpty()) {
             viewModel.defineAppropriatePreferenceKeys(
                     deviceOrTether,
                     routeAllThroughTorDevice,
@@ -221,8 +221,8 @@ public class UnlockTorIpsFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        if (savedInstanceState == null) {
-
+        if (!viewModel.getDeviceOrTether().isEmpty()
+                && viewModel.getDomainIpLiveData().getValue() == null) {
             viewModel.getDomainIps(isIncludeIPv6Addresses());
         }
 
@@ -247,9 +247,6 @@ public class UnlockTorIpsFragment extends Fragment {
         }
 
         if (viewModel.saveDomainIps()) {
-            ModulesStatus modulesStatus = ModulesStatus.getInstance();
-            modulesStatus.setIptablesRulesUpdateRequested(activity, true);
-
             Toast.makeText(activity, getText(R.string.toastSettings_saved), Toast.LENGTH_SHORT).show();
         }
     }

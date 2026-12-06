@@ -97,7 +97,8 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">Ваші нові мости з сайту bridges.torproject.org:</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">Зберегти</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">Закрити</string>
-    <string name="pref_fast_unlock_host_wrong">Ім\'я сайту неправильне!</string>
+    <string name="pref_fast_unlock_host_wrong">Неправильна адреса</string>
+    <string name="pref_fast_no_addresses_found">Адреса не знайдена</string>
     <string name="pref_fast_theme">Виберіть тему</string>
     <string name="pref_fast_tor_bypass_lan">Виключити LAN адреси</string>
     <string name="pref_fast_tor_bypass_lan_summ">Не використовувати Tor для LAN адресів та зарезервованих блоків IP IANA</string>

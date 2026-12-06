@@ -21,66 +21,40 @@ package pan.alexander.tordnscrypt.utils.web;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-
 import android.os.Handler;
-
-import java.util.HashSet;
+import androidx.work.ListenableWorker;
+import androidx.work.Worker;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-
 import dagger.Lazy;
+import javax.inject.Inject;
+import javax.inject.Named;
 import pan.alexander.tordnscrypt.App;
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor;
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
+import pan.alexander.tordnscrypt.domain.tor_ips.SiteInput;
+import pan.alexander.tordnscrypt.domain.tor_ips.TorIpsInteractor;
+import pan.alexander.tordnscrypt.settings.tor_ips.DomainEntity;
+import pan.alexander.tordnscrypt.settings.tor_ips.DomainIpEntity;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
-
 import static pan.alexander.tordnscrypt.di.SharedPreferencesModule.DEFAULT_PREFERENCES_NAME;
-import static pan.alexander.tordnscrypt.utils.Constants.IPv4_REGEX;
-import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX;
 import static pan.alexander.tordnscrypt.utils.enums.OperationMode.ROOT_MODE;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.logi;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.ALL_THROUGH_TOR;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_BLOCK_IPv6;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_FOR_CLEARNET;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_FOR_CLEARNET_TETHER;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_TO_UNLOCK;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_TO_UNLOCK_TETHER;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.TOR_TETHERING;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.TOR_USE_IPV6;
-
-import androidx.work.ListenableWorker;
-import androidx.work.Worker;
-
-import javax.inject.Inject;
-import javax.inject.Named;
+import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*;
 
 public class TorRefreshIPsWork {
-
-    @Inject
-    public Lazy<PreferenceRepository> preferenceRepository;
-    @Inject
-    @Named(DEFAULT_PREFERENCES_NAME)
-    Lazy<SharedPreferences> defaultPreferences;
-    @Inject
-    public Lazy<DnsInteractor> dnsInteractor;
-    @Inject
-    public Lazy<Handler> handler;
-    @Inject
-    public CoroutineExecutor executor;
-    @Inject
-    public Context context;
-
-    private final Pattern ipv4Pattern = Pattern.compile(IPv4_REGEX);
-    private final Pattern ipv6Pattern = Pattern.compile(IPv6_REGEX);
-
+    @Inject public Lazy<PreferenceRepository> preferenceRepository;
+    @Inject @Named(DEFAULT_PREFERENCES_NAME) Lazy<SharedPreferences> defaultPreferences;
+    @Inject public Lazy<DnsInteractor> dnsInteractor;
+    @Inject public Lazy<TorIpsInteractor> torIpsInteractor;
+    @Inject public Lazy<Handler> handler;
+    @Inject public CoroutineExecutor executor;
+    @Inject public Context context;
     private final Worker worker;
-
-    private boolean updateFault = false;
+    private boolean updateFault;
 
     public TorRefreshIPsWork(Worker worker) {
         App.getInstance().getDaggerComponent().inject(this);
@@ -89,199 +63,69 @@ public class TorRefreshIPsWork {
 
     public ListenableWorker.Result refreshIPs() {
         logi("TorRefreshIPsWork refreshIPs");
-
+        updateFault = false;
         try {
             updateData();
-
-            if (updateFault) {
-                updateFault = false;
-                return ListenableWorker.Result.retry();
-            } else {
-                return ListenableWorker.Result.success();
-            }
+            return updateFault ? ListenableWorker.Result.retry() : ListenableWorker.Result.success();
         } catch (CancellationException e) {
             return ListenableWorker.Result.failure();
         } catch (Exception e) {
             loge("TorRefreshIPsWork performBackgroundWork", e, true);
+            return ListenableWorker.Result.failure();
         }
-
-        return ListenableWorker.Result.failure();
     }
 
     private void updateData() {
         checkCancellation();
-
-        if (context == null) {
-            return;
-        }
-
-        SharedPreferences shPref = defaultPreferences.get();
-        boolean torTethering = shPref.getBoolean(TOR_TETHERING, false);
-        boolean routeAllThroughTorDevice = shPref.getBoolean(ALL_THROUGH_TOR, true);
-        boolean routeAllThroughTorTether = shPref.getBoolean("pref_common_tor_route_all", false);
-
-        boolean settingsChanged = false;
+        if (context == null) return;
+        SharedPreferences prefs = defaultPreferences.get();
+        boolean includeIPv6 = ModulesStatus.getInstance().getMode() != ROOT_MODE
+                && (!prefs.getBoolean(DNSCRYPT_BLOCK_IPv6, false) || prefs.getBoolean(TOR_USE_IPV6, true));
+        boolean changed = false;
         try {
-            settingsChanged = updateDeviceData(routeAllThroughTorDevice);
+            changed = updateList(prefs.getBoolean(ALL_THROUGH_TOR, true), false, includeIPv6);
             checkCancellation();
-
-            if (torTethering && updateTetheringData(routeAllThroughTorTether)) {
-                settingsChanged = true;
+            if (prefs.getBoolean(TOR_TETHERING, false)) {
+                changed |= updateList(prefs.getBoolean("pref_common_tor_route_all", false), true, false);
             }
         } finally {
-            if (settingsChanged) {
-                ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
-            }
+            if (changed) ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
         }
-
     }
 
-
-    private boolean updateDeviceData(boolean routeAllThroughTorDevice) {
-        PreferenceRepository preferences = preferenceRepository.get();
-        Set<String> setUnlockHostsDevice;
-        Set<String> setUnlockIPsDevice;
-        if (!routeAllThroughTorDevice) {
-            setUnlockHostsDevice = preferences.getStringSetPreference("unlockHosts");
-            setUnlockIPsDevice = preferences.getStringSetPreference("unlockIPs");
-        } else {
-            setUnlockHostsDevice = preferences.getStringSetPreference("clearnetHosts");
-            setUnlockIPsDevice = preferences.getStringSetPreference("clearnetIPs");
-        }
-
-        if (setUnlockHostsDevice.isEmpty() && setUnlockIPsDevice.isEmpty()) {
-            return false;
-        }
-
-        SharedPreferences prefs = defaultPreferences.get();
-        boolean blockIPv6DnsCrypt = prefs.getBoolean(DNSCRYPT_BLOCK_IPv6, false);
-        boolean useIPv6Tor = prefs.getBoolean(TOR_USE_IPV6, true);
-        boolean includeIPv6 = ModulesStatus.getInstance().getMode() != ROOT_MODE
-                && (!blockIPv6DnsCrypt || useIPv6Tor);
-
-        boolean settingsChanged;
-
-        Set<String> unlockIPsReadyDevice = universalGetIPs(
-                setUnlockHostsDevice,
-                setUnlockIPsDevice,
-                includeIPv6
-        );
-
-        if (unlockIPsReadyDevice.isEmpty()) {
-            return false;
-        }
-
-        if (!routeAllThroughTorDevice) {
-            settingsChanged = saveSettings(unlockIPsReadyDevice, IPS_TO_UNLOCK);
-        } else {
-            settingsChanged = saveSettings(unlockIPsReadyDevice, IPS_FOR_CLEARNET);
-        }
-
-        return settingsChanged;
-    }
-
-    private boolean updateTetheringData(boolean routeAllThroughTorTether) {
-        PreferenceRepository preferences = preferenceRepository.get();
-        Set<String> setUnlockHostsTether;
-        Set<String> setUnlockIPsTether;
-        if (!routeAllThroughTorTether) {
-            setUnlockHostsTether = preferences.getStringSetPreference("unlockHostsTether");
-            setUnlockIPsTether = preferences.getStringSetPreference("unlockIPsTether");
-        } else {
-            setUnlockHostsTether = preferences.getStringSetPreference("clearnetHostsTether");
-            setUnlockIPsTether = preferences.getStringSetPreference("clearnetIPsTether");
-        }
-
-        if (setUnlockHostsTether.isEmpty() && setUnlockIPsTether.isEmpty()) {
-            return false;
-        }
-
-        boolean settingsChanged;
-
-        Set<String> unlockIPsReadyTether = universalGetIPs(setUnlockHostsTether, setUnlockIPsTether, false);
-
-        if (unlockIPsReadyTether.isEmpty()) {
-            return false;
-        }
-
-        if (!routeAllThroughTorTether) {
-            settingsChanged = saveSettings(unlockIPsReadyTether, IPS_TO_UNLOCK_TETHER);
-        } else {
-            settingsChanged = saveSettings(unlockIPsReadyTether, IPS_FOR_CLEARNET_TETHER);
-        }
-
-        return settingsChanged;
-    }
-
-    private Set<String> universalGetIPs(Set<String> hosts, Set<String> ips, boolean includeIPv6) {
-
-
-        Set<String> unlockIPsPrepared = new HashSet<>();
-        Set<String> ipsReady = new HashSet<>();
-
-        if (hosts != null && !hosts.isEmpty()) {
-            for (String host : hosts) {
+    private boolean updateList(boolean bypass, boolean tether, boolean includeIPv6) {
+        String prefix = bypass ? "clearnet" : "unlock";
+        String suffix = tether ? "Tether" : "";
+        String hostsKey = prefix + "Hosts" + suffix;
+        String ipsKey = prefix + "IPs" + suffix;
+        TorIpsInteractor sites = torIpsInteractor.get();
+        Set<DomainIpEntity> entries = sites.getDomainIpsFromPreferences(hostsKey, ipsKey, "");
+        for (DomainIpEntity entry : entries) {
+            checkCancellation();
+            if (!(entry instanceof DomainEntity) || !entry.isActive()) continue;
+            String host = ((DomainEntity) entry).getDomain();
+            String hostname = SiteInput.normalize(host);
+            if (hostname == null || SiteInput.isIp(hostname)) continue;
+            try {
+                DnsResolutionResult result = dnsInteractor.get().resolveDomainWithResult(hostname, includeIPv6);
                 checkCancellation();
-                if (!host.startsWith("#")) {
-                    try {
-                        DnsResolutionResult resolution = dnsInteractor.get().resolveDomainWithResult(host, includeIPv6);
-                        checkCancellation();
-                        if (resolution.getFailure() != null) {
-                            rethrowCancellation(resolution.getFailure().getCause());
-                            loge("TorRefreshIPsWork get " + host, resolution.getFailure().getCause());
-                            updateFault = true;
-                            return ipsReady;
-                        }
-                        unlockIPsPrepared.addAll(resolution.getAddresses());
-                    } catch (Exception e) {
-                        rethrowCancellation(e);
-                        loge("TorRefreshIPsWork get " + host, e);
-                        updateFault = true;
-                        return ipsReady;
-                    }
-                }
-            }
-
-            for (String unlockIPPrepared : unlockIPsPrepared) {
-                checkCancellation();
-                Matcher matcher;
-                if (includeIPv6 && isIPv6Address(unlockIPPrepared)) {
-                    matcher = ipv6Pattern.matcher(unlockIPPrepared);
+                if (result.getFailure() != null) {
+                    rethrowCancellation(result.getFailure().getCause());
+                    loge("TorRefreshIPsWork get " + host, result.getFailure().getCause());
+                    updateFault = true;
+                } else if (result.getAddresses().isEmpty()) {
+                    updateFault = true;
                 } else {
-                    matcher = ipv4Pattern.matcher(unlockIPPrepared);
+                    sites.saveResolvedAddresses(hostsKey, host, result.getAddresses());
                 }
-
-                if (matcher.find()) {
-                    ipsReady.add(unlockIPPrepared);
-                }
-            }
-
-            if (ipsReady.isEmpty()) {
+            } catch (Exception e) {
+                rethrowCancellation(e);
+                loge("TorRefreshIPsWork get " + host, e);
                 updateFault = true;
             }
         }
-
-        if (ips != null && !ips.isEmpty()) {
-            for (String unlockIP : ips) {
-                checkCancellation();
-                Matcher matcher;
-                if (includeIPv6 && isIPv6Address(unlockIP)) {
-                    matcher = ipv6Pattern.matcher(unlockIP);
-                } else {
-                    matcher = ipv4Pattern.matcher(unlockIP);
-                }
-
-                if (matcher.find()) {
-                    ipsReady.add(unlockIP);
-                }
-            }
-        }
-
-        return ipsReady;
-    }
-
-    private boolean isIPv6Address(String ip) {
-        return ip.contains(":");
+        checkCancellation();
+        return sites.saveRoutingAddresses(hostsKey, ipsKey, includeIPv6);
     }
 
     private void checkCancellation() {
@@ -291,22 +135,8 @@ public class TorRefreshIPsWork {
     }
 
     private void rethrowCancellation(Throwable failure) {
-        if (failure instanceof InterruptedException) {
-            Thread.currentThread().interrupt();
-        } else if (failure instanceof CancellationException) {
-            throw (CancellationException) failure;
-        }
+        if (failure instanceof InterruptedException) Thread.currentThread().interrupt();
+        else if (failure instanceof CancellationException) throw (CancellationException) failure;
         checkCancellation();
-    }
-
-    private boolean saveSettings(Set<String> ipsToUnlock, String settingsKey) {
-        checkCancellation();
-        Set<String> ips = preferenceRepository.get().getStringSetPreference(settingsKey);
-        if (ips.size() == ipsToUnlock.size() && ips.containsAll(ipsToUnlock) || worker.isStopped()) {
-            return false;
-        } else {
-            preferenceRepository.get().setStringSetPreference(settingsKey, ipsToUnlock);
-            return true;
-        }
     }
 }

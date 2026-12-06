@@ -89,7 +89,8 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">Ваши новые мосты с сайта bridges.torproject.org:</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">Сохранить</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">Закрыть</string>
-    <string name="pref_fast_unlock_host_wrong">Неверное имя сайта!</string>
+    <string name="pref_fast_unlock_host_wrong">Неправильный адрес</string>
+    <string name="pref_fast_no_addresses_found">Адрес не найден</string>
     <string name="pref_fast_theme">Выбрать тему</string>
     <string name="pref_fast_theme_titles_day_mode">Дневной режим</string>
     <string name="pref_fast_theme_titles_night_mode">Ночной режим</string>

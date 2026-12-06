@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.di
@@ -31,6 +31,7 @@ import pan.alexander.tordnscrypt.data.dnscrypt_relays.RelaysPingRepositoryImpl
 import pan.alexander.tordnscrypt.data.dnscrypt_servers.ServersPingRepositoryImpl
 import pan.alexander.tordnscrypt.data.preferences.PreferenceRepositoryImpl
 import pan.alexander.tordnscrypt.data.resources.ResourceRepositoryImpl
+import pan.alexander.tordnscrypt.data.tor_ips.SiteAddressesRepositoryImpl
 import pan.alexander.tordnscrypt.domain.bridges.BridgesCountriesRepository
 import pan.alexander.tordnscrypt.domain.bridges.DefaultVanillaBridgeRepository
 import pan.alexander.tordnscrypt.domain.bridges.RequestBridgesRepository
@@ -41,6 +42,7 @@ import pan.alexander.tordnscrypt.domain.dnscrypt_relays.RelaysPingRepository
 import pan.alexander.tordnscrypt.domain.dnscrypt_servers.ServersPingRepository
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.domain.resources.ResourceRepository
+import pan.alexander.tordnscrypt.domain.tor_ips.SiteAddressesRepository
 
 @Module
 abstract class RepositoryModule {
@@ -90,4 +92,9 @@ abstract class RepositoryModule {
     abstract fun provideDnsCryptRelaysPingRepository(
         dnsCryptRelaysPingRepository: RelaysPingRepositoryImpl
     ): RelaysPingRepository
+
+    @Binds
+    abstract fun provideSiteAddressesRepository(
+        repository: SiteAddressesRepositoryImpl
+    ): SiteAddressesRepository
 }

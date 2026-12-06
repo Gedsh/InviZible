@@ -14,324 +14,190 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.tor_ips
 
+import android.content.Context
 import androidx.lifecycle.LiveData
 import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.*
-import pan.alexander.tordnscrypt.di.CoroutinesModule.Companion.DISPATCHER_COMPUTATION
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import pan.alexander.tordnscrypt.di.CoroutinesModule.Companion.DISPATCHER_IO
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor
 import pan.alexander.tordnscrypt.domain.resources.ResourceRepository
+import pan.alexander.tordnscrypt.domain.tor_ips.SiteInput
 import pan.alexander.tordnscrypt.domain.tor_ips.TorIpsInteractor
+import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.tor_ips.UnlockTorIpsFragment.DEVICE_VALUE
-import pan.alexander.tordnscrypt.settings.tor_ips.UnlockTorIpsFragment.TETHER_VALUE
-import pan.alexander.tordnscrypt.utils.Constants.IPv4_REGEX
-import pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX
-import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys
-import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_FOR_CLEARNET
-import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.IPS_TO_UNLOCK
-import java.util.*
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Named
 
-@ObsoleteCoroutinesApi
 class UnlockTorIpsViewModel @Inject constructor(
     private val torIpsInteractor: TorIpsInteractor,
     private val dnsInteractor: dagger.Lazy<DnsInteractor>,
-    @Named(DISPATCHER_COMPUTATION)
-    private val dispatcherIo: CoroutineDispatcher,
+    @param:Named(DISPATCHER_IO) private val dispatcherIo: CoroutineDispatcher,
     private val exceptionHandler: CoroutineExceptionHandler,
-    private val resourceRepository: dagger.Lazy<ResourceRepository>
+    private val resourceRepository: dagger.Lazy<ResourceRepository>,
+    context: Context
 ) : ViewModel() {
-
-    var deviceOrTether: String = ""
-    private var unlockHostsStr: String = ""
-    private var unlockIPsStr: String = ""
-    var routeAllThroughTorDevice: Boolean = false
-    var routeAllThroughTorTether: Boolean = false
-
+    private val applicationContext = context.applicationContext
+    var deviceOrTether = ""
+    var routeAllThroughTorDevice = false
+    var routeAllThroughTorTether = false
+    private var unlockHostsStr = ""
+    private var unlockIPsStr = ""
+    private var includeIPv6 = false
+    private val domainIps = linkedSetOf<DomainIpEntity>()
+    private val resolutionJobs = mutableMapOf<DomainIpEntity, Job>()
+    private val resolutionSlots = Semaphore(4)
     private val mutableDomainIpLiveData = MutableLiveData<Set<DomainIpEntity>>()
     val domainIpLiveData: LiveData<Set<DomainIpEntity>> get() = mutableDomainIpLiveData
 
-    private val domainIps: MutableSet<DomainIpEntity> by lazy {
-        Collections.newSetFromMap(ConcurrentHashMap())
-    }
-
-    private val coroutineContext by lazy {
-        dispatcherIo + CoroutineName("getDomainIps") + exceptionHandler
-    }
-
-    @Volatile
-    private var getDomainIpsJob: Job? = null
-
-    private val ipv4Regex by lazy { Regex(IPv4_REGEX) }
-    private val ipv6Regex by lazy { Regex(IPv6_REGEX) }
-
-    fun defineAppropriatePreferenceKeys(
-        deviceOrTether: String,
-        routeAllThroughTorDevice: Boolean,
-        routeAllThroughTorTether: Boolean
-    ) {
+    fun defineAppropriatePreferenceKeys(deviceOrTether: String, routeAllThroughTorDevice: Boolean,
+                                        routeAllThroughTorTether: Boolean) {
         this.deviceOrTether = deviceOrTether
         this.routeAllThroughTorDevice = routeAllThroughTorDevice
         this.routeAllThroughTorTether = routeAllThroughTorTether
-
-        if (deviceOrTether == DEVICE_VALUE) {
-            if (!routeAllThroughTorDevice) {
-                unlockHostsStr = "unlockHosts"
-                unlockIPsStr = "unlockIPs"
-            } else {
-                unlockHostsStr = "clearnetHosts"
-                unlockIPsStr = "clearnetIPs"
-            }
-        } else if (deviceOrTether == TETHER_VALUE) {
-            if (!routeAllThroughTorTether) {
-                unlockHostsStr = "unlockHostsTether"
-                unlockIPsStr = "unlockIPsTether"
-            } else {
-                unlockHostsStr = "clearnetHostsTether"
-                unlockIPsStr = "clearnetIPsTether"
-            }
-        }
+        val bypass = if (deviceOrTether == DEVICE_VALUE) routeAllThroughTorDevice else routeAllThroughTorTether
+        val prefix = if (bypass) "clearnet" else "unlock"
+        val suffix = if (deviceOrTether == DEVICE_VALUE) "" else "Tether"
+        unlockHostsStr = "${prefix}Hosts$suffix"
+        unlockIPsStr = "${prefix}IPs$suffix"
     }
 
-    private fun updateDomainIps(domainIps: Set<DomainIpEntity>) {
-        this.domainIps.removeAll(domainIps)
-        this.domainIps.addAll(domainIps)
-        mutableDomainIpLiveData.postValue(this.domainIps)
+    fun getDomainIps(includeIPv6: Boolean) {
+        this.includeIPv6 = includeIPv6 && deviceOrTether == DEVICE_VALUE
+        resolutionJobs.values.forEach { it.cancel() }
+        resolutionJobs.clear()
+        domainIps.clear()
+        domainIps.addAll(torIpsInteractor.getDomainIpsFromPreferences(unlockHostsStr, unlockIPsStr, ""))
+        publish()
+        domainIps.toList().forEach { resolveEntry(it) }
+    }
+
+    fun submitEntry(input: String, oldEntry: DomainIpEntity?, includeIPv6: Boolean): Boolean {
+        val normalized = SiteInput.normalize(input) ?: return false
+        val entry = if (SiteInput.isIp(normalized)) IpEntity(normalized, "", oldEntry?.isActive ?: true)
+            else DomainEntity(normalized, emptySet(), oldEntry?.isActive ?: true)
+        if (oldEntry == entry) return true
+        if (oldEntry is DomainEntity && SiteInput.normalize(oldEntry.domain) == normalized) return true
+        if (oldEntry == null && domainIps.any { it == entry }) return true
+        // Capture legacy routing before changing its hostname configuration.
+        torIpsInteractor.getDomainIpsFromPreferences(unlockHostsStr, unlockIPsStr, "")
+        if (oldEntry != null) {
+            deleteDomainIpFromPreferences(oldEntry)
+            resolutionJobs.remove(oldEntry)?.cancel()
+            domainIps.remove(oldEntry)
+        }
+        when (entry) {
+            is DomainEntity -> {
+                torIpsInteractor.addDomainToPreferences(entry.domain, unlockHostsStr)
+                torIpsInteractor.saveDomainActiveInPreferences(entry.domain, entry.isActive, unlockHostsStr)
+            }
+            is IpEntity -> {
+                torIpsInteractor.addIpToPreferences(entry.ip, unlockIPsStr)
+                torIpsInteractor.saveIpActiveInPreferences(entry.ip, entry.isActive, unlockIPsStr)
+            }
+        }
+        addDomainIp(entry, includeIPv6)
+        return true
     }
 
     fun addDomainIp(domainIp: DomainIpEntity, includeIPv6: Boolean) {
-        this.domainIps.remove(domainIp)
-        this.domainIps.add(domainIp)
-        resolveDomainIps(includeIPv6)
-        mutableDomainIpLiveData.postValue(domainIps)
-    }
-
-    fun updateDomainIp(
-        domainIp: DomainIpEntity,
-        oldDomainIp: DomainIpEntity,
-        includeIPv6: Boolean
-    ) {
-        this.domainIps.remove(oldDomainIp)
-        this.domainIps.add(domainIp)
-        resolveDomainIps(includeIPv6)
-        mutableDomainIpLiveData.postValue(domainIps)
+        this.includeIPv6 = includeIPv6 && deviceOrTether == DEVICE_VALUE
+        resolutionJobs.remove(domainIp)?.cancel()
+        domainIps.remove(domainIp)
+        domainIps.add(domainIp)
+        publish()
+        saveDomainIps()
+        resolveEntry(domainIp)
     }
 
     fun removeDomainIp(domainIp: DomainIpEntity, includeIPv6: Boolean) {
-        this.domainIps.remove(domainIp)
-        resolveDomainIps(includeIPv6)
-        mutableDomainIpLiveData.postValue(domainIps)
+        this.includeIPv6 = includeIPv6 && deviceOrTether == DEVICE_VALUE
+        resolutionJobs.remove(domainIp)?.cancel()
+        domainIps.remove(domainIp)
+        publish()
+        saveDomainIps()
     }
 
-    fun resolveDomain(domain: String, includeIPv6: Boolean): Set<String> =
-        dnsInteractor.get().resolveDomain(domain, includeIPv6)
-
-    fun reverseResolve(ip: String): String =
-        dnsInteractor.get().reverseResolve(ip)
-
-    fun getDomainIps(includeIPv6: Boolean) {
-        viewModelScope.launch(coroutineContext) {
-            getDomainIpsFromPreferences()
-            resolveDomainIps(includeIPv6)
+    private fun resolveEntry(entry: DomainIpEntity) {
+        val valid = when (entry) {
+            is DomainEntity -> SiteInput.isHostname(entry.domain)
+            is IpEntity -> SiteInput.isIp(entry.ip)
         }
-    }
-
-    private suspend fun getDomainIpsFromPreferences() {
-        coroutineScope {
-            val result =
-                getDomainIpsFromPreferences(
-                    unlockHostsStr,
-                    unlockIPsStr,
-                    resourceRepository.get().getPleaseWaitString()
-                )
-
-            ensureActive()
-            updateDomainIps(result)
-        }
-    }
-
-    private fun resolveDomainIps(includeIPv6: Boolean) {
-
-        getDomainIpsJob?.cancel()
-
-        getDomainIpsJob = viewModelScope.launch(coroutineContext) {
-            val result = dnsInteractor.get().resolveDomainOrIp(domainIps, includeIPv6)
-                .map {
-                    replacePleaseWaitMessage(
-                        it,
-                        resourceRepository.get().getPleaseWaitString(),
-                        resourceRepository.get().getWrongIpString()
-                    )
-                }.toSet()
-
-            ensureActive()
-            updateDomainIps(result)
-        }
-    }
-
-    private fun replacePleaseWaitMessage(
-        domainIp: DomainIpEntity,
-        pleaseWaitMessage: String,
-        wrongDomainIpMessage: String
-    ): DomainIpEntity =
-        when (domainIp) {
-            is DomainEntity -> {
-                if (pleaseWaitMessage == (domainIp.ips.firstOrNull() ?: pleaseWaitMessage)) {
-                    DomainEntity(domainIp.domain, setOf(wrongDomainIpMessage), domainIp.isActive)
-                } else {
-                    domainIp
-                }
-            }
-            is IpEntity -> {
-                if (pleaseWaitMessage == domainIp.domain) {
-                    IpEntity(domainIp.ip, "", domainIp.isActive)
-                } else {
-                    domainIp
-                }
-            }
-        }
-
-    private fun getDomainIpsFromPreferences(
-        unlockHostsStr: String,
-        unlockIPsStr: String,
-        pleaseWaitMessage: String
-    ): Set<DomainIpEntity> = torIpsInteractor.getDomainIpsFromPreferences(
-        unlockHostsStr,
-        unlockIPsStr,
-        pleaseWaitMessage
-    )
-
-    fun saveDomainIps(): Boolean {
-        var unlockHostIPContainsActive = false
-
-        val ipsToUnlock = hashSetOf<String>()
-
-        for (domainIp in domainIps) {
-            if (domainIp.isActive) {
-                if (domainIp is DomainEntity) {
-                    for (ip in domainIp.ips) {
-                        if (ip.matches(ipv4Regex) || ip.matches(ipv6Regex)) {
-                            ipsToUnlock.add(ip)
+        if (!valid || !entry.isActive) return
+        val job = viewModelScope.launch(exceptionHandler, start = CoroutineStart.LAZY) {
+            val resolved = try {
+                resolutionSlots.withPermit {
+                    runInterruptible(dispatcherIo) {
+                        when (entry) {
+                            is DomainEntity -> {
+                                val result = dnsInteractor.get().resolveDomainWithResult(
+                                    requireNotNull(SiteInput.normalize(entry.domain)), includeIPv6)
+                                val ips = result.addresses.filter { SiteInput.isIp(it) }.toSet()
+                                if (result.failure == null && ips.isNotEmpty()) entry.copy(ips = ips) else entry
+                            }
+                            is IpEntity -> entry.copy(domain = dnsInteractor.get().reverseResolve(entry.ip))
                         }
                     }
-                } else if (domainIp is IpEntity) {
-                    val ip = domainIp.ip
-                    if (ip.matches(ipv4Regex) || ip.matches(ipv6Regex)) {
-                        ipsToUnlock.add(ip)
-                    }
                 }
-                unlockHostIPContainsActive = true
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                entry
             }
+            ensureActive()
+            // Equality identifies the key; identity rejects a replaced version of that key.
+            if (domainIps.none { it === entry }) return@launch
+            val updated = if (resolved is DomainEntity) {
+                val addresses = torIpsInteractor.saveResolvedAddresses(unlockHostsStr, resolved.domain,
+                    if (resolved !== entry) resolved.ips else emptySet())
+                resolved.copy(ips = addresses)
+            } else resolved
+            domainIps.remove(entry)
+            domainIps.add(updated)
+            resolutionJobs.remove(entry)
+            publish()
+            saveDomainIps()
         }
-
-        if (domainIps.size > 0 && ipsToUnlock.isEmpty() && unlockHostIPContainsActive) {
-            return false
-        }
-
-        var settingsChanged = false
-
-
-        //////////////////////////////////////////////////////////////////////////////////////
-        //////////////When open this fragment to add sites for internal applications/////////
-        /////////////////////////////////////////////////////////////////////////////////////
-        if (DEVICE_VALUE == deviceOrTether) {
-            settingsChanged = if (!routeAllThroughTorDevice) {
-                saveDomainIpsToPreferences(ipsToUnlock, IPS_TO_UNLOCK)
-            } else {
-                saveDomainIpsToPreferences(ipsToUnlock, IPS_FOR_CLEARNET)
-            }
-
-            //////////////////////////////////////////////////////////////////////////////////////
-            //////////////When open this fragment to add sites for external tether devices/////////
-            /////////////////////////////////////////////////////////////////////////////////////
-        } else if (TETHER_VALUE == deviceOrTether) {
-            settingsChanged = if (!routeAllThroughTorTether) {
-                saveDomainIpsToPreferences(
-                    ipsToUnlock.filter { it.matches(ipv4Regex) }.toSet(),
-                    PreferenceKeys.IPS_TO_UNLOCK_TETHER
-                )
-            } else {
-                saveDomainIpsToPreferences(
-                    ipsToUnlock.filter { it.matches(ipv4Regex) }.toSet(),
-                    PreferenceKeys.IPS_FOR_CLEARNET_TETHER
-                )
-            }
-        }
-
-        return settingsChanged
+        resolutionJobs[entry] = job
+        job.start()
     }
 
-    private fun saveDomainIpsToPreferences(
-        ipsToUnlock: Set<String>,
-        settingsKey: String
-    ): Boolean = torIpsInteractor.saveDomainIpsToPreferences(
-        ipsToUnlock,
-        settingsKey
-    )
+    private fun publish() {
+        mutableDomainIpLiveData.value = domainIps.map { entry ->
+            when (entry) {
+                is DomainEntity -> if (!SiteInput.isHostname(entry.domain)) {
+                    entry.copy(ips = setOf(resourceRepository.get().getWrongIpString()))
+                } else if (entry.ips.isEmpty()) {
+                    entry.copy(ips = setOf(resourceRepository.get().getNoAddressesString()))
+                } else entry.copy()
+                is IpEntity -> if (!SiteInput.isIp(entry.ip)) {
+                    entry.copy(domain = resourceRepository.get().getWrongIpString())
+                } else entry.copy()
+            }
+        }.toSet()
+    }
 
-    fun deleteDomainIpFromPreferences(
-        domainIp: DomainIpEntity
-    ) = torIpsInteractor.deleteDomainIpFromPreferences(
-        domainIp,
-        unlockHostsStr,
-        unlockIPsStr
-    )
+    fun saveDomainIps(): Boolean {
+        if (unlockHostsStr.isEmpty()) return false
+        val changed = torIpsInteractor.saveRoutingAddresses(unlockHostsStr, unlockIPsStr, includeIPv6)
+        if (changed) ModulesStatus.getInstance().setIptablesRulesUpdateRequested(applicationContext, true)
+        return changed
+    }
 
-    fun saveDomainActiveInPreferences(
-        oldDomain: String,
-        active: Boolean
-    ) = torIpsInteractor.saveDomainActiveInPreferences(
-        oldDomain,
-        active,
-        unlockHostsStr
-    )
+    fun deleteDomainIpFromPreferences(domainIp: DomainIpEntity) =
+        torIpsInteractor.deleteDomainIpFromPreferences(domainIp, unlockHostsStr, unlockIPsStr)
 
-    fun saveIpActiveInPreferences(
-        oldIp: String,
-        active: Boolean
-    ) = torIpsInteractor.saveIpActiveInPreferences(
-        oldIp,
-        active,
-        unlockIPsStr
-    )
+    fun saveDomainActiveInPreferences(oldDomain: String, active: Boolean) =
+        torIpsInteractor.saveDomainActiveInPreferences(oldDomain, active, unlockHostsStr)
 
-    fun addDomainToPreferences(
-        domain: String
-    ) = torIpsInteractor.addDomainToPreferences(
-        domain,
-        unlockHostsStr
-    )
-
-    fun addIpToPreferences(
-        ip: String
-    ) = torIpsInteractor.addIpToPreferences(
-        ip,
-        unlockIPsStr
-    )
-
-    fun replaceDomainInPreferences(
-        domain: String,
-        oldDomain: String
-    ) = torIpsInteractor.replaceDomainInPreferences(
-        domain,
-        oldDomain,
-        unlockHostsStr
-    )
-
-    fun replaceIpInPreferences(
-        ip: String,
-        oldIp: String
-    ) = torIpsInteractor.replaceIpInPreferences(
-        ip,
-        oldIp,
-        unlockIPsStr
-    )
+    fun saveIpActiveInPreferences(oldIp: String, active: Boolean) =
+        torIpsInteractor.saveIpActiveInPreferences(oldIp, active, unlockIPsStr)
 }

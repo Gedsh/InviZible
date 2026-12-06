@@ -11,13 +11,40 @@ subscriptions through stop/recovery and interface closure.
 one record-type query; the repository combines families and CNAME results into
 `DnsResolutionResult`, retaining addresses and failure information without caller policy
 flags. Ordinary lookups use available addresses and throw only when a failed lookup
-provides none. Background refresh rejects any incomplete result and retains its
-saved list. Both families are attempted even after a failure; no immediate retries
+provides none. Exclusion refresh rejects incomplete results and retains that
+hostname's saved addresses. Both families are attempted even after a failure; no immediate retries
 or timers are added. Coverage includes all four result states, alias failures,
 cancellation/interruption and the DNSCrypt, Tor DNS and DoH interactor paths.
-Routing-editor batch refresh rejects partial results, retries once and retains
-the previous entry if resolution still fails. Tests cover either address family
-failing and a successful retry replacing the saved dual-stack addresses.
+The older batch helper retains its regression coverage for either family failing
+and a successful retry replacing saved dual-stack addresses.
+
+Exclusion entries store successful addresses per hostname. Failed or empty
+refreshes keep those addresses, while new unresolved hostnames show "No addresses
+found" and do not block unrelated changes. Invalid input is rejected before any
+lookup. The ViewModel owns editor resolution, limits concurrency to four lookups,
+and saves routing changes as results arrive; dialogs launch no DNS work. Reopening
+the editor and existing periodic refresh retry valid hostnames. No timer is added.
+`UnlockTorIpsViewModelTest` and `TorIpsInteractorTest` cover validation, independent
+saves, empty/failed/partial responses, process recreation, shared IPs, deletion
+during resolution, edits between hostnames and IPs, all four lists and IPv6 filtering.
+Manual IPs remain usable without reverse DNS. Controlled results make no external
+DNS requests.
+
+Exclusion snapshots, configured entries and routing addresses use a dedicated
+repository over the existing app SharedPreferences. Writes update memory before
+returning and retain asynchronous disk persistence; the generic preference
+helper remains unchanged. The singleton interactor serializes exclusion updates.
+`SitePreferencesConsistencyTest` uses the production storage and a paused generic
+preference dispatcher to check rapid worker results, immediate routing reads and
+deletion before queued generic writes drain. `UnlockTorIpsRestorationTest` restores
+saved fragments with fresh ViewModels for device and tethering lists, checking
+list loading and subsequent edits without running DNS. Retained ViewModels keep
+their existing state during ordinary view recreation.
+
+Migration preserves the old combined routing addresses until the originally
+enabled hostnames resolve or are removed/disabled. While unresolved legacy hosts
+remain, the old combined addresses cannot be attributed individually and remain
+protected; new resolved entries and manual IPs can still be added independently.
 
 `DnsResolverTest` checks parsed DNS response codes for forward and reverse lookups
 through the resolver shared by UDP and DoH. Server errors throw instead of becoming
@@ -29,13 +56,14 @@ IP refresh makes one resolution attempt per domain without an immediate retry or
 sleep on failure. `TorRefreshIPsWorkTest` covers successful, empty and timed-out
 lookups with a controlled resolver; no external DNS requests are made. Existing
 batch-level WorkManager retry scheduling remains unchanged. If a lookup throws,
-the affected device or tethering list keeps its saved addresses and the worker
-requests a retry; an independently successful list can still update. Coverage
+the affected hostname keeps its saved addresses and the worker requests a retry;
+other hostnames in the same list can still update. Empty responses also preserve
+previous addresses. Coverage
 includes both routing choices, partial failures, explicit IPs and complete updates.
-Cancellation is checked before and after each domain lookup, while preparing IPs,
-before saving, and between device and tethering batches. Interrupted refreshes
+Cancellation is checked before and after each domain lookup, before saving,
+and between device and tethering batches. Interrupted refreshes
 preserve the interrupt flag and do not request a DNS retry. Cancellation tests
-verify no further lookups or partial writes, while a completed device update still
+verify no further lookups or partial routing writes, while a completed device update still
 requests rule reconciliation if cancellation prevents the tethering batch.
 An in-flight blocking lookup may still need its existing socket timeout to finish.
 
