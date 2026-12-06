@@ -3,7 +3,7 @@
 cd "$( dirname "${BASH_SOURCE[0]}" )"
 
 lyrebird_branch=prod
-lyrebird_commit=2641659ca3f123a7081e7f732fbdaa6a32bb522e
+lyrebird_commit=3704c5d0c1b344e117cd8fcd8141a235565a3189
 
 dnscryptproxy_branch=prod
 dnscryptproxy_commit=39579254bffea80730ee1ba296aca66c008f0546
