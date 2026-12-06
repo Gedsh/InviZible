@@ -9,7 +9,7 @@ dnscryptproxy_branch=prod
 dnscryptproxy_commit=39579254bffea80730ee1ba296aca66c008f0546
 
 snowflake_branch=feat/check-dns-ip
-snowflake_commit=2d9e12253201515d9240109c54e170405618f76c
+snowflake_commit=cc5f7c0ff00fc8d037a418c217922585941b9dd9
 
 libzmq_version=46493370217ac135246617fa2f6ac819d8b61bfc
 
