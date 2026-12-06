@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"Uudet siltasi bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Tallenna"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Sulje"</string>
-    <string name="pref_fast_unlock_host_wrong">"Väärä hostin nimi!"</string>
+    <string name="pref_fast_unlock_host_wrong">Väärä hostin nimi!</string>
     <string name="pref_fast_theme">Valitse teema</string>
     <string name="pref_fast_language">Valitse kieli</string>
     <string name="pref_fast_block_http">"Estä http"</string>
