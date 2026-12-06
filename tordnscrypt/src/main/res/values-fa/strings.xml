@@ -108,7 +108,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"پل جدید شما از bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"ذخیره"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"بستن"</string>
-    <string name="pref_fast_unlock_host_wrong">"نام HOST اشتباه است!"</string>
+    <string name="pref_fast_unlock_host_wrong">نام HOST اشتباه است!</string>
     <string name="pref_fast_theme">انتخاب قالب ( تم )</string>
     <string name="pref_fast_language">زبان را انتخاب کنید</string>
     <string name="pref_fast_block_http">"مسدودسازی HTTP"</string>
