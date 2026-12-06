@@ -54,7 +54,7 @@ class UnlockTorIpsViewModel @Inject constructor(
     private var includeIPv6 = false
     private val domainIps = linkedSetOf<DomainIpEntity>()
     private val resolutionJobs = mutableMapOf<DomainIpEntity, Job>()
-    private val resolutionSlots = Semaphore(4)
+    private val resolutionSlots = Semaphore(1)
     private val mutableDomainIpLiveData = MutableLiveData<Set<DomainIpEntity>>()
     val domainIpLiveData: LiveData<Set<DomainIpEntity>> get() = mutableDomainIpLiveData
 
