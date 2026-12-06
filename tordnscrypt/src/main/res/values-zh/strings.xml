@@ -99,7 +99,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"来自 bridges.torproject.org 的新网桥："</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"保存"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"关闭"</string>
-    <string name="pref_fast_unlock_host_wrong">"错误的主机名！"</string>
+    <string name="pref_fast_unlock_host_wrong">错误的主机名！</string>
     <string name="pref_fast_theme">选择主题</string>
     <string name="pref_fast_language">选择语言</string>
     <string name="pref_fast_block_http">"阻止 http"</string>
