@@ -100,7 +100,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"Bridge baru anda didapat dari bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Simpan"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Tutup"</string>
-    <string name="pref_fast_unlock_host_wrong">"Nama host salah!"</string>
+    <string name="pref_fast_unlock_host_wrong">Nama host salah!</string>
     <string name="pref_fast_theme">Pilih tema</string>
     <string name="pref_fast_language">Pilih bahasa</string>
     <string name="pref_fast_block_http">"Blokir http"</string>
