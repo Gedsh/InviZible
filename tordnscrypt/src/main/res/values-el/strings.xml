@@ -106,7 +106,7 @@ Should it be named instead "Βασικές Ρυθμίσεις" (originating from
     <string name="pref_fast_use_tor_bridges_show_dialog">"Οι νέες σας επικαλύψεις από το bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Αποθήκευση"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Κλείσιμο"</string>
-    <string name="pref_fast_unlock_host_wrong">"Λάθος όνομα διακομιστή!"</string>
+    <string name="pref_fast_unlock_host_wrong">Λάθος όνομα διακομιστή!</string>
     <string name="pref_fast_theme">Επιλογή θέματος</string>
     <string name="pref_fast_language">Επιλογή γλώσσας</string>
     <string name="pref_fast_block_http">"Μπλοκάρισμα http"</string>
