@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"I tuoi nuovi bridges da bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Salva"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Chiudi"</string>
-    <string name="pref_fast_unlock_host_wrong">Nome host errato!</string>
+    <string name="pref_fast_unlock_host_wrong">Indirizzo non valido</string>
     <string name="pref_fast_theme">Seleziona tema</string>
     <string name="pref_fast_language">Seleziona lingua</string>
     <string name="pref_fast_block_http">"Blocca http"</string>
@@ -562,4 +562,5 @@
     <string name="pref_common_fast_network_switching">Cambio rete rapido</string>
     <string name="pref_common_fast_network_switching_summ">Mantieni il Wi-Fi e la rete mobile arrivi per un cambio più rapidi tra le due reti</string>
     <string name="firewall_excluded">Completamente escluso</string>
+    <string name="pref_fast_no_addresses_found">Nessun indirizzo trovato</string>
 </resources>
