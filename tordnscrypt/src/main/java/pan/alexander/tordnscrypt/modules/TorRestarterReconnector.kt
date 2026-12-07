@@ -31,6 +31,7 @@ import pan.alexander.tordnscrypt.utils.logger.Logger.logi
 import javax.inject.Inject
 import javax.inject.Named
 import kotlin.math.pow
+import kotlin.time.Duration.Companion.minutes
 
 private const val DELAY_BEFORE_RESTART_TOR_SEC = 10
 private const val DELAY_BEFORE_FULL_RESTART_TOR_SEC = 60
@@ -87,7 +88,7 @@ class TorRestarterReconnector @Inject constructor(
                 stopRestarterCounters()
                 break
             }
-            delay(1000L * 60 * partialRestartCounter.toDouble().pow(2).toLong())// 1, 4, 9, 16, 25, 36 ... minutes
+            delay(((partialRestartCounter - 1).toDouble().pow(2).toLong()).minutes)
             if (modulesStatus.isTorReady && !isFullRestartCounterLocked()) {
                 resetCounters()
                 makeTorDelayedFullRestart()
