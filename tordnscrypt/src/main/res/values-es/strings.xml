@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">Tus puentes nuevos desde bridges.torproject.org:</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Guardar"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Cerrar"</string>
-    <string name="pref_fast_unlock_host_wrong">¡Nombre de sitio erroneo!</string>
+    <string name="pref_fast_unlock_host_wrong">Nombre de sitio no válido</string>
     <string name="pref_fast_theme">Tema</string>
     <string name="pref_fast_language">Idioma</string>
     <string name="pref_fast_block_http">"Bloquear HTTP"</string>
@@ -562,4 +562,6 @@
     <string name="pref_fast_block_lan_with_free_wifi_summ">Bloquea la conexión a LAN al detectar un Portal Cautivo</string>
     <string name="pref_common_fast_network_switching">Cambio rápido de red</string>
     <string name="pref_common_fast_network_switching_summ">Mantener WiFi y datos móviles activados para cambiar de red más rápido</string>
+    <string name="firewall_excluded">Excluido por completo</string>
+    <string name="pref_fast_no_addresses_found">No se ha encontrado niniguna dirección</string>
 </resources>
