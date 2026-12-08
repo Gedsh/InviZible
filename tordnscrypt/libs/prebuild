@@ -20,10 +20,10 @@ dnstt_branch=master
 dnstt_commit=f1b9b97a269f83bad41d2ceef291b4d2c161cd11
 
 tor_branch=prod-0.4.9
-tor_commit=6ec838200a794e811fbf566ddf168441756ea8dd
+tor_commit=512a8e2d27a55243a7dc21684a864f5a756f64eb
 tor_openssl_version=openssl-3.6.5
-libevent_version=release-2.1.12-stable
-zstd_version=v1.4.9
+libevent_version=release-2.1.13-stable
+zstd_version=v1.6.0
 xz_version=v5.2.4
 
 i2pd_version=3.0.0
