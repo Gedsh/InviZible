@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.data.log_reader
@@ -89,15 +89,11 @@ class ModulesLogRepositoryImpl @Inject constructor(
                 torLog
             } else {
                 filterBridgeGeneralSocksFailure(torLog)
-            }.let {
-                filterSocks5AndDnsWarning(it)
             }
             if (filtered.isNotEmpty() && filtered.size != torLog.size) {
                 reader.updateLines(filtered)
             }
-            if (filtered.isNotEmpty()) {
-                filtered
-            } else {
+            filtered.ifEmpty {
                 torLog
             }
         } ?: emptyList()
@@ -105,11 +101,6 @@ class ModulesLogRepositoryImpl @Inject constructor(
 
     private fun filterBridgeGeneralSocksFailure(lines: List<String>): List<String> {
         return lines.filter { !it.endsWith("(\"general SOCKS server failure\")") }
-    }
-
-    //We use Tor DNSPort to resolve domains.
-    private fun filterSocks5AndDnsWarning(lines: List<String>): List<String> {
-        return lines.filter { !it.contains("#WarningsAboutSOCKSandDNSInformationLeaks") }
     }
 
     override fun getITPDLog(): List<String> {
