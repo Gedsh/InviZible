@@ -66,7 +66,6 @@ android {
         }
 
         google_play {
-            minSdkVersion 22
             applicationId "pan.alexander.tordnscrypt.gp"
             versionName "7.6.0"
             dimension = 'version'
