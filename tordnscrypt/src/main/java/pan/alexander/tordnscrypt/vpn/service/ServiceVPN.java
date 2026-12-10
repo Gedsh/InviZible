@@ -43,6 +43,7 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
@@ -424,9 +425,9 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
 
         DnsRecord dnsRecord = new DnsRecord(
                 System.currentTimeMillis(),
-                rr.QName != null ? toUnicode(rr.QName.trim().toLowerCase(), ALLOW_UNASSIGNED) : "",
-                rr.AName != null ? toUnicode(rr.AName.trim().toLowerCase(), ALLOW_UNASSIGNED) : "",
-                rr.CName != null ? toUnicode(rr.CName.trim().toLowerCase(), ALLOW_UNASSIGNED) : "",
+                rr.QName != null ? toUnicode(rr.QName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
+                rr.AName != null ? toUnicode(rr.AName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
+                rr.CName != null ? toUnicode(rr.CName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
                 rr.HInfo != null ? rr.HInfo.trim() : "",
                 rr.Rcode,
                 rr.Resource != null ? rr.Resource.trim() : ""

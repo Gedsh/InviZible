@@ -1,3 +1,7 @@
+`DnsRecordLocaleTest` verifies locale-independent DNS connection-record names under
+a Turkish default locale, preserving trimming, punycode decoding and null handling.
+The test restores the default locale and does not start a VPN or send DNS requests.
+
 CAPTCHA decoding reads image bounds before allocating pixels and uses power-of-two
 sampling to keep both dimensions at or below 1024 pixels. Smaller CAPTCHAs retain
 their original resolution; decoded ARGB pixel storage is at most 4 MiB. Notification
