@@ -1,3 +1,19 @@
+CAPTCHA decoding reads image bounds before allocating pixels and uses power-of-two
+sampling to keep both dimensions at or below 1024 pixels. Smaller CAPTCHAs retain
+their original resolution; decoded ARGB pixel storage is at most 4 MiB. Notification
+warnings use their existing small vector icons without attempting bitmap decoding
+of vector XML resources. `TorProjectBridgesParserTest` covers unchanged small images,
+the size boundary, large landscape/portrait PNGs, odd JPEG dimensions, invalid image
+data and CAPTCHA responses returned while requesting bridges. Test bitmaps are
+recycled after each case; no external bridge requests are made.
+All six notification producers reference their packaged drawables directly;
+resource-name lookups, fallback helpers and the service icon's obsolete keep rule
+are removed. `NotificationIconsTest` posts each notification through production
+code and verifies the resource ID and drawable loading on the device. It cancels
+test notifications and removes channels created by the test. No VPN, root commands
+or network checks are started; notification permission must be enabled for the
+isolated test app.
+
 Module presenters retain their log listeners while the interface is open,
 including stopped/faulted states, and remove them when the interface closes.
 Stopped, faulted and uninitialized modules deliver empty state updates without

@@ -124,27 +124,6 @@ public class ModulesServiceNotificationManager extends BroadcastReceiver {
         return (NotificationManager) context.getSystemService(NOTIFICATION_SERVICE);
     }
 
-    private int getSmallIcon(Context context) {
-
-        int iconResource = android.R.drawable.ic_menu_view;
-
-        try {
-            iconResource = context.getResources().getIdentifier(
-                    "ic_service_notification",
-                    "drawable",
-                    context.getPackageName()
-            );
-            if (iconResource == 0) {
-                iconResource = android.R.drawable.ic_menu_view;
-            }
-        } catch (Exception e) {
-            loge("ModulesServiceNotificationManager getSmallIcon", e);
-        }
-
-        return iconResource;
-    }
-
-
     public synchronized void sendNotification(Service service, String title, String text, long startTime) {
 
         getNotificationManager(service).cancel(DEFAULT_NOTIFICATION_ID);
@@ -152,7 +131,7 @@ public class ModulesServiceNotificationManager extends BroadcastReceiver {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(service, ANDROID_CHANNEL_ID);
         builder.setContentIntent(getContentIntent(service))
                 .setOngoing(true)
-                .setSmallIcon(getSmallIcon(service))
+                .setSmallIcon(R.drawable.ic_service_notification)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setPriority(Notification.PRIORITY_LOW)
@@ -196,7 +175,7 @@ public class ModulesServiceNotificationManager extends BroadcastReceiver {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, ANDROID_CHANNEL_ID);
         builder.setContentIntent(getContentIntent(context))
                 .setOngoing(true)
-                .setSmallIcon(getSmallIcon(context))
+                .setSmallIcon(R.drawable.ic_service_notification)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setPriority(Notification.PRIORITY_LOW)

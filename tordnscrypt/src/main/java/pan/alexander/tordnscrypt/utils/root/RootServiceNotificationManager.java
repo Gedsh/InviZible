@@ -73,11 +73,8 @@ public class RootServiceNotificationManager {
 
         PendingIntent contentIntent = getContentIntent();
 
-        int iconResource = getIconResource();
-
         Notification notification = getNotification(
                 contentIntent,
-                iconResource,
                 title,
                 text,
                 savedProgress
@@ -100,11 +97,8 @@ public class RootServiceNotificationManager {
 
         PendingIntent contentIntent = getContentIntent();
 
-        int iconResource = getIconResource();
-
         Notification notification = getNotification(
                 contentIntent,
-                iconResource,
                 title,
                 text,
                 progress
@@ -148,21 +142,8 @@ public class RootServiceNotificationManager {
         return intent;
     }
 
-    private int getIconResource() {
-        int iconResource = service.getResources().getIdentifier(
-                "ic_service_notification",
-                "drawable",
-                service.getPackageName()
-        );
-        if (iconResource == 0) {
-            iconResource = android.R.drawable.ic_menu_view;
-        }
-        return iconResource;
-    }
-
     private Notification getNotification(
             PendingIntent contentIntent,
-            int iconResource,
             String title,
             String text,
             int progress
@@ -170,7 +151,7 @@ public class RootServiceNotificationManager {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(service, ROOT_CHANNEL_ID);
         builder.setContentIntent(contentIntent)
                 .setOngoing(false)
-                .setSmallIcon(iconResource)
+                .setSmallIcon(R.drawable.ic_service_notification)
                 .setContentTitle(title)
                 .setContentText(text)
                 .setPriority(Notification.PRIORITY_MIN)

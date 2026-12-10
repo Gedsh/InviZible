@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.iptables
@@ -24,15 +24,11 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import pan.alexander.tordnscrypt.AUX_CHANNEL_ID
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.utils.Utils.areNotificationsNotAllowed
-import pan.alexander.tordnscrypt.utils.logger.Logger.loge
-import java.lang.Exception
 import javax.inject.Inject
 
 private const val PENDING_INTENT_REQUEST_CODE = 111
@@ -53,31 +49,20 @@ class KillSwitchNotification @Inject constructor(
 
         val contentIntent = getContentIntent()
 
-        val iconResource = getIconResource()
-
         val builder = NotificationCompat.Builder(context, AUX_CHANNEL_ID)
         @Suppress("DEPRECATION")
         builder.setContentIntent(contentIntent)
             .setOngoing(true)
-            .setSmallIcon(iconResource)
+            .setSmallIcon(R.drawable.ic_arp_attack_notification)
             .setContentTitle(context.getString(R.string.pref_common_kill_switch))
             .setContentText(context.getString(R.string.notification_internet_blocked_message))
             .setStyle(NotificationCompat.BigTextStyle()
                 .bigText(context.getString(R.string.notification_internet_blocked_message)))
             .setPriority(Notification.PRIORITY_HIGH)
+            .setCategory(Notification.CATEGORY_ALARM)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setChannelId(AUX_CHANNEL_ID)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            builder.setCategory(Notification.CATEGORY_ALARM)
-                .setLargeIcon(
-                    BitmapFactory.decodeResource(
-                        context.resources,
-                        R.drawable.ic_arp_attack_notification
-                    )
-                )
-        }
 
         val notification = builder.build()
         notificationManager.notify(NOTIFICATION_ID, notification)
@@ -92,48 +77,12 @@ class KillSwitchNotification @Inject constructor(
         notificationIntent.action = Intent.ACTION_MAIN
         notificationIntent.addCategory(Intent.CATEGORY_LAUNCHER)
 
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getActivity(
-                context.applicationContext,
-                PENDING_INTENT_REQUEST_CODE,
-                notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getActivity(
-                context.applicationContext,
-                PENDING_INTENT_REQUEST_CODE,
-                notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
+        return PendingIntent.getActivity(
+            context.applicationContext,
+            PENDING_INTENT_REQUEST_CODE,
+            notificationIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
-    private fun getIconResource(): Int {
-        var iconResource: Int = try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                context.resources.getIdentifier(
-                    "ic_arp_attack_notification",
-                    "drawable",
-                    context.packageName
-                )
-            } else {
-                context.resources.getIdentifier(
-                    "ic_service_notification",
-                    "drawable",
-                    context.packageName
-                )
-            }
-        } catch (e: Exception) {
-            loge("KillSwitchNotification getIconResource", e)
-            android.R.drawable.ic_lock_power_off
-        }
-
-        if (iconResource == 0) {
-            iconResource = android.R.drawable.ic_lock_power_off
-        }
-
-        return iconResource
-    }
 }

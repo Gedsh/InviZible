@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.privatedns
@@ -25,7 +25,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -139,52 +138,28 @@ object PrivateDnsProxyManager {
             notificationIntent = Intent(context, MainActivity::class.java)
         }
 
-        val contentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getActivity(
+        val contentIntent = PendingIntent.getActivity(
                 context.applicationContext,
                 165,
                 notificationIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getActivity(
-                context.applicationContext,
-                165,
-                notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
 
-        var iconResource: Int =
-            context.resources.getIdentifier("ic_aux_notification", "drawable", context.packageName)
-        if (iconResource == 0) {
-            iconResource = android.R.drawable.ic_dialog_alert
-        }
         val builder = NotificationCompat.Builder(context, AUX_CHANNEL_ID)
         @Suppress("DEPRECATION")
         builder.setContentIntent(contentIntent)
             .setOngoing(false) //Can be swiped out
-            .setSmallIcon(iconResource)
-            .setLargeIcon(
-                BitmapFactory.decodeResource(
-                    context.resources,
-                    R.drawable.ic_aux_notification
-                )
-            )
+            .setSmallIcon(R.drawable.ic_aux_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(Notification.PRIORITY_HIGH)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setCategory(Notification.CATEGORY_ALARM)
             .setAutoCancel(true)
             .setLights(Color.YELLOW, 1000, 1000)
             .setChannelId(AUX_CHANNEL_ID)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            builder.setCategory(Notification.CATEGORY_ALARM)
-        }
 
         val notification = builder.build()
         notificationManager.notify(NOTIFICATION_ID, notification)

@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.arp
@@ -24,8 +24,6 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.graphics.BitmapFactory
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import pan.alexander.tordnscrypt.AUX_CHANNEL_ID
 import pan.alexander.tordnscrypt.MainActivity
@@ -52,41 +50,17 @@ object DNSRebindProtection {
         notificationIntent.action = Intent.ACTION_MAIN
         notificationIntent.addCategory(Intent.CATEGORY_LAUNCHER)
         notificationIntent.putExtra(dnsRebindingWarning, site)
-        val contentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getActivity(
+        val contentIntent = PendingIntent.getActivity(
                 context.applicationContext,
                 112,
                 notificationIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getActivity(
-                context.applicationContext,
-                112,
-                notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
-        var iconResource: Int = context.resources.getIdentifier(
-            "ic_arp_attack_notification",
-            "drawable",
-            context.packageName
-        )
-        if (iconResource == 0) {
-            iconResource = android.R.drawable.ic_lock_power_off
-        }
         val builder = NotificationCompat.Builder(context, AUX_CHANNEL_ID)
         @Suppress("DEPRECATION")
         builder.setContentIntent(contentIntent)
             .setOngoing(false) //Can be swiped out
-            .setSmallIcon(iconResource)
-            .setLargeIcon(
-                BitmapFactory.decodeResource(
-                    context.resources,
-                    R.drawable.ic_arp_attack_notification
-                )
-            )
+            .setSmallIcon(R.drawable.ic_arp_attack_notification)
             .setContentTitle(title)
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
@@ -94,12 +68,9 @@ object DNSRebindProtection {
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            .setCategory(Notification.CATEGORY_ALARM)
             .setVibrate(longArrayOf(1000))
             .setChannelId(AUX_CHANNEL_ID)
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            builder.setCategory(Notification.CATEGORY_ALARM)
-        }
 
         val notification = builder.build()
         notificationManager.notify(DNS_REBINDING_NOTIFICATION_ID, notification)
