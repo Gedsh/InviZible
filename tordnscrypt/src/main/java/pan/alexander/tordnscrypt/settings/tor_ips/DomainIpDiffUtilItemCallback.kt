@@ -14,11 +14,12 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.tor_ips
 
+import android.annotation.SuppressLint
 import androidx.recyclerview.widget.DiffUtil
 
 class DomainIpDiffUtilItemCallback: DiffUtil.ItemCallback<DomainIpEntity>() {
@@ -36,14 +37,16 @@ class DomainIpDiffUtilItemCallback: DiffUtil.ItemCallback<DomainIpEntity>() {
         return false
     }
 
+    @SuppressLint("DiffUtilEquals")
     override fun areContentsTheSame(oldItem: DomainIpEntity, newItem: DomainIpEntity): Boolean {
 
         if (oldItem is DomainEntity && newItem is DomainEntity) {
-            return oldItem.ips == newItem.ips
+            return oldItem.ips == newItem.ips && oldItem.isResolving == newItem.isResolving &&
+                oldItem.isActive == newItem.isActive
         }
 
         if (oldItem is IpEntity && newItem is IpEntity) {
-            return oldItem.domain == newItem.domain
+            return oldItem.domain == newItem.domain && oldItem.isActive == newItem.isActive
         }
 
         return false

@@ -238,8 +238,15 @@ public class UnlockTorIpsFragment extends Fragment {
     }
 
     @Override
+    public void onStart() {
+        super.onStart();
+        if (domainIpAdapter != null) domainIpAdapter.setAnimationsEnabled(true);
+    }
+
+    @Override
     public void onStop() {
         super.onStop();
+        if (domainIpAdapter != null) domainIpAdapter.setAnimationsEnabled(false);
 
         Activity activity = getActivity();
         if (activity == null || activity.isChangingConfigurations()) {
@@ -258,6 +265,8 @@ public class UnlockTorIpsFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        if (domainIpAdapter != null) domainIpAdapter.setAnimationsEnabled(false);
+        if (rvListHostIP != null) rvListHostIP.setAdapter(null);
         super.onDestroyView();
 
         destroyViews();

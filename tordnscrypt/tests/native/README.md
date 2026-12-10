@@ -38,14 +38,28 @@ and a successful retry replacing saved dual-stack addresses.
 Exclusion entries store successful addresses per hostname. Failed or empty
 refreshes keep those addresses, while new unresolved hostnames show "No addresses
 found" and do not block unrelated changes. Invalid input is rejected before any
-lookup. The ViewModel owns editor resolution, limits concurrency to four lookups,
+lookup. The ViewModel owns editor resolution, runs one lookup at a time,
 and saves routing changes as results arrive; dialogs launch no DNS work. Reopening
-the editor and existing periodic refresh retry valid hostnames. No timer is added.
+the editor and existing periodic refresh retry valid hostnames. No background
+retry timer is added.
 `UnlockTorIpsViewModelTest` and `TorIpsInteractorTest` cover validation, independent
 saves, empty/failed/partial responses, process recreation, shared IPs, deletion
 during resolution, edits between hostnames and IPs, all four lists and IPv6 filtering.
 Manual IPs remain usable without reverse DNS. Controlled results make no external
 DNS requests.
+
+Unresolved hostnames display 35 dots with one raised dot moving left to right
+and wrapping to the start while their lookups are queued or running; failures
+show "No addresses found" only after completion.
+Cached addresses stay visible during refreshes. The adapter updates the existing
+IP TextViews using precomputed text spans and a single 100 ms callback while
+resolving rows are visible. Scheduling stops when results arrive, rows are
+disabled/removed, or the editor stops or destroys its view. Resolution state is
+presentation-only and is never
+saved as an IP address. `DomainIpAnimationTest` checks the dot cycle, result
+replacement, disabled rows, removal, stopping/resuming and cached/manual IPs.
+ViewModel regressions check initial/queued loading, failure completion and retry
+without retaining placeholder text.
 
 Exclusion snapshots, configured entries and routing addresses use a dedicated
 repository over the existing app SharedPreferences. Writes update memory before

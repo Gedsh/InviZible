@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.tor_ips
@@ -33,10 +33,11 @@ sealed class DomainIpEntity(
     }
 }
 
-data class DomainEntity(
+data class DomainEntity @JvmOverloads constructor(
     val domain: String,
     val ips: Set<String>,
-    override var isActive: Boolean
+    override var isActive: Boolean,
+    val isResolving: Boolean = false
 ): DomainIpEntity(isActive) {
     override fun equals(other: Any?): Boolean {
         if (this === other) return true

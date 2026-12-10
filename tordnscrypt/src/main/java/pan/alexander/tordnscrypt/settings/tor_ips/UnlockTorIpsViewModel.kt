@@ -76,8 +76,9 @@ class UnlockTorIpsViewModel @Inject constructor(
         resolutionJobs.clear()
         domainIps.clear()
         domainIps.addAll(torIpsInteractor.getDomainIpsFromPreferences(unlockHostsStr, unlockIPsStr, ""))
+        val jobs = domainIps.mapNotNull { createResolutionJob(it) }
         publish()
-        domainIps.toList().forEach { resolveEntry(it) }
+        jobs.forEach { it.start() }
     }
 
     fun submitEntry(input: String, oldEntry: DomainIpEntity?, includeIPv6: Boolean): Boolean {
@@ -112,10 +113,14 @@ class UnlockTorIpsViewModel @Inject constructor(
         this.includeIPv6 = includeIPv6 && deviceOrTether == DEVICE_VALUE
         resolutionJobs.remove(domainIp)?.cancel()
         domainIps.remove(domainIp)
-        domainIps.add(domainIp)
+        val entry = if (domainIp is DomainEntity) domainIp.copy(
+            ips = domainIp.ips.filter { SiteInput.isIp(it) }.toSet(), isResolving = false
+        ) else domainIp
+        domainIps.add(entry)
+        val job = createResolutionJob(entry)
         publish()
         saveDomainIps()
-        resolveEntry(domainIp)
+        job?.start()
     }
 
     fun removeDomainIp(domainIp: DomainIpEntity, includeIPv6: Boolean) {
@@ -126,12 +131,12 @@ class UnlockTorIpsViewModel @Inject constructor(
         saveDomainIps()
     }
 
-    private fun resolveEntry(entry: DomainIpEntity) {
+    private fun createResolutionJob(entry: DomainIpEntity): Job? {
         val valid = when (entry) {
             is DomainEntity -> SiteInput.isHostname(entry.domain)
             is IpEntity -> SiteInput.isIp(entry.ip)
         }
-        if (!valid || !entry.isActive) return
+        if (!valid || !entry.isActive) return null
         val job = viewModelScope.launch(exceptionHandler, start = CoroutineStart.LAZY) {
             val resolved = try {
                 resolutionSlots.withPermit {
@@ -167,17 +172,17 @@ class UnlockTorIpsViewModel @Inject constructor(
             saveDomainIps()
         }
         resolutionJobs[entry] = job
-        job.start()
+        return job
     }
 
     private fun publish() {
         mutableDomainIpLiveData.value = domainIps.map { entry ->
             when (entry) {
                 is DomainEntity -> if (!SiteInput.isHostname(entry.domain)) {
-                    entry.copy(ips = setOf(resourceRepository.get().getWrongIpString()))
-                } else if (entry.ips.isEmpty()) {
-                    entry.copy(ips = setOf(resourceRepository.get().getNoAddressesString()))
-                } else entry.copy()
+                    entry.copy(ips = setOf(resourceRepository.get().getWrongIpString()), isResolving = false)
+                } else if (entry.ips.isEmpty() && entry !in resolutionJobs) {
+                    entry.copy(ips = setOf(resourceRepository.get().getNoAddressesString()), isResolving = false)
+                } else entry.copy(isResolving = entry in resolutionJobs)
                 is IpEntity -> if (!SiteInput.isIp(entry.ip)) {
                     entry.copy(domain = resourceRepository.get().getWrongIpString())
                 } else entry.copy()
