@@ -820,6 +820,7 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
 
     private void sendRevokeBroadcast(boolean revoked) {
         Intent intent = new Intent(VPN_REVOKE_ACTION);
+        intent.setPackage(getPackageName());
         intent.putExtra(VPN_REVOKED_EXTRA, revoked);
         sendBroadcast(intent);
     }
