@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.parsers
@@ -32,6 +32,8 @@ import java.io.IOException
 import java.io.InputStream
 import java.util.regex.Pattern
 import javax.inject.Inject
+
+private const val MAX_CAPTCHA_DIMENSION = 1024
 
 @Keep
 class TorProjectBridgesParser @Inject constructor() {
@@ -166,7 +168,18 @@ class TorProjectBridgesParser @Inject constructor() {
         val matcher = captchaPattern.matcher(line)
         return if (matcher.find()) {
             val data = Base64.decode(matcher.group(1), Base64.DEFAULT)
-            BitmapFactory.decodeByteArray(data, 0, data.size)
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
+            if (options.outWidth <= 0 || options.outHeight <= 0) return null
+
+            val largestDimension = maxOf(options.outWidth, options.outHeight)
+            var sampleSize = 1
+            while ((largestDimension - 1) / sampleSize + 1 > MAX_CAPTCHA_DIMENSION) {
+                sampleSize *= 2
+            }
+            options.inSampleSize = sampleSize
+            options.inJustDecodeBounds = false
+            BitmapFactory.decodeByteArray(data, 0, data.size, options)
         } else {
             null
         }
