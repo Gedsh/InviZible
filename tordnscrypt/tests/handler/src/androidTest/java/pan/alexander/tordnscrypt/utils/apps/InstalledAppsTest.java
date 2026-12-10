@@ -8,10 +8,12 @@ import android.content.ContextWrapper;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Parcel;
 import android.os.UserHandle;
 import android.test.mock.MockPackageManager;
 
+import androidx.annotation.RequiresApi;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -90,6 +92,7 @@ public final class InstalledAppsTest {
     }
 
     // Keep API 33 types out of the class loaded on older Android versions.
+    @RequiresApi(Build.VERSION_CODES.TIRAMISU)
     private static final class Packages33 extends Packages {
         @Override public List<ApplicationInfo> getInstalledApplications(PackageManager.ApplicationInfoFlags flags) {
             return getInstalledApplications((int) flags.getValue());
@@ -101,7 +104,7 @@ public final class InstalledAppsTest {
     }
 
     private static Packages packages() {
-        return android.os.Build.VERSION.SDK_INT >= 33 ? new Packages33() : new Packages();
+        return Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU ? new Packages33() : new Packages();
     }
 
     private static InstalledApplicationsManager manager() throws Exception {

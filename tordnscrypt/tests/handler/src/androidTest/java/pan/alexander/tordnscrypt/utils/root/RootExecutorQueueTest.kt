@@ -41,14 +41,14 @@ class RootExecutorQueueTest {
             }
         }
         try {
-            for (index in 0..10) executor.execute(listOf("echo $index"), 0, receiver(index))
+            for (index in 0..10) executor.execute(listOf("echo $index"), RootCommandsMark.NULL_MARK, receiver(index))
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             assertEquals(1, results[0])
             assertEquals(1, codes[0])
             for (index in 1..10) assertEquals(0, results[index])
             executor.stopExecutor()
             dispatcher.drain()
-            executor.execute(listOf("echo closed"), 0, receiver(11))
+            executor.execute(listOf("echo closed"), RootCommandsMark.NULL_MARK, receiver(11))
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             for (index in results.indices) {
                 assertEquals("Receiver $index must be released once", 1, results[index])

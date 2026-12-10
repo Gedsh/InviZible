@@ -9,7 +9,10 @@ import android.content.pm.PackageManager;
 import android.os.Process;
 import android.util.Log;
 
+import androidx.annotation.NonNull;
 import androidx.lifecycle.Observer;
+import androidx.lifecycle.ViewModel;
+import androidx.lifecycle.ViewModelProvider;
 import androidx.lifecycle.ViewModelStore;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.preference.PreferenceManager;
@@ -122,7 +125,11 @@ public final class CrossUserPermissionDeviceTest {
             FirewallAppModel edited = new FirewallAppModel(selected, true, true, true, true, true, false);
             broadcasts.registerReceiver(receiver, new IntentFilter(CrossUserPermission.APPS_CHANGED));
             InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
-                store.put("live-permission-grant", model);
+                new ViewModelProvider(store, new ViewModelProvider.Factory() {
+                    @NonNull @Override public <T extends ViewModel> T create(@NonNull Class<T> modelClass) {
+                        return modelClass.cast(model);
+                    }
+                }).get(FirewallViewModel.class);
                 model.getAppsCompleteSet().add(edited);
                 model.getFirewallStateLiveData().observeForever(observer);
                 preferences.setBoolPreference(ROOT_IS_AVAILABLE, true);

@@ -4,6 +4,8 @@ import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.Observer
 import androidx.lifecycle.MutableLiveData
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -26,6 +28,13 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 
 @RunWith(AndroidJUnit4::class)
 class FirewallPermissionRefreshTest {
+    private fun retainViewModel(store: ViewModelStore, model: FirewallViewModel) {
+        ViewModelProvider(store, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                requireNotNull(modelClass.cast(model))
+        })[FirewallViewModel::class.java]
+    }
+
     private class Preferences {
         val reads = AtomicInteger()
         val offMain = AtomicBoolean()
@@ -61,7 +70,7 @@ class FirewallPermissionRefreshTest {
             val observer = Observer<FirewallState> { if (it == FirewallState.Ready) ready.countDown() }
             try {
                 instrumentation.runOnMainSync {
-                    store.put("baseline-thread", model)
+                    retainViewModel(store, model)
                     model.appsAllowLan = MainThreadSet(offMain)
                     model.appsAllowWifi = MainThreadSet(offMain)
                     model.appsAllowGsm = MainThreadSet(offMain)
@@ -117,7 +126,7 @@ class FirewallPermissionRefreshTest {
                 .apply { isAccessible = true }.get(model) as MutableLiveData<FirewallState>
             try {
                 instrumentation.runOnMainSync {
-                    store.put("failed-refresh", model)
+                    retainViewModel(store, model)
                     model.appsCompleteSet.add(original)
                     model.appsAllowLan.add(12345)
                     state.value = FirewallState.Ready
@@ -173,7 +182,7 @@ class FirewallPermissionRefreshTest {
         )
         try {
             instrumentation.runOnMainSync {
-                store.put("permission-refresh", model)
+                retainViewModel(store, model)
                 model.appsCompleteSet.add(original)
                 model.firewallStateLiveData.observeForever(observer)
                 LocalBroadcastManager.getInstance(app).sendBroadcastSync(Intent(CrossUserPermission.APPS_CHANGED))

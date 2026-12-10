@@ -323,7 +323,10 @@ baseline comparisons require a baseline containing the corrections.
 The IP regression checks the constant MTU, IPv4/IPv6 MSS, enable/disable transitions,
 Tor-only configuration, JNI queries against differing native state, full-size
 tunnel reads and allocation cleanup. App `VpnMtuTest` checks the Java/JNI binding
-and interface-builder equality without establishing a VPN. Remote SOCKS5 UDP
+and interface-builder equality without establishing a VPN. Its offline fixture
+uses the public `NetworkInfo` constructor on API 30+ and the existing framework
+constructor through reflection on older devices, without requiring an active network.
+Remote SOCKS5 UDP
 framing can exceed the relay path MTU for large datagrams; packet-size error
 handling remains necessary, and IP/SOCKS fragmentation remains unsupported.
 
@@ -1463,6 +1466,7 @@ recovery, system/secondary-profile UIDs, overflow, null/empty owners and partial
 lookup failures. Framework mock stubs are compile-only test inputs from the SDK;
 the test APK requests the optional framework mock library. Newer-Android query
 behavior is modeled on older devices; modern-device validation remains necessary.
+The API 33 query mock is isolated in an API-annotated class selected only on API 33+.
 
 Discovery retains installed apps (including disabled and force-stopped apps) and,
 on API 35+, packages explicitly marked archived. Retained uninstall data is not
@@ -1536,7 +1540,10 @@ receiver parcel delivery without starting a service. `RootExecutorQueueTest`
 checks bounded queue overflow and shutdown release, including sends after closure,
 without opening a root shell. `FirewallPermissionRefreshTest` exercises a real
 inventory refresh and preservation of unsaved selections, followed by ViewModel
-cleanup. `AppsRefreshTest` checks that Tor/proxy list refresh preserves edits
+cleanup. Firewall refresh and cross-user grant fixtures retain their ViewModels
+through `ViewModelProvider`, so clearing the store exercises lifecycle cleanup
+without restricted `ViewModelStore.put` calls. Root queue fixtures use the named
+`NULL_MARK` command mark. `AppsRefreshTest` checks that Tor/proxy list refresh preserves edits
 held in a filtered list's backing collection. Refresh keeps the current list
 editable and saveable until a complete replacement is published on the main
 thread; failed, empty or incomplete refresh scans keep the previous snapshot.

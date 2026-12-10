@@ -3,6 +3,7 @@ package pan.alexander.tordnscrypt.vpn.service;
 import android.content.Context;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
+import android.os.Build;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.lang.reflect.Field;
@@ -17,6 +18,15 @@ public final class VpnMtuTest {
         TestService(Context context) { attachBaseContext(context); }
     }
 
+    private static NetworkInfo wifiInfo() throws ReflectiveOperationException {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            return new NetworkInfo(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
+        }
+        // The framework constructor predates its public SDK exposure in API 30.
+        return NetworkInfo.class.getConstructor(int.class, int.class, String.class, String.class)
+                .newInstance(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
+    }
+
     @Test public void mtuQueryReturns1500() {
         ServiceVPN service = new TestService(InstrumentationRegistry.getInstrumentation().getTargetContext());
         assertEquals(1500, service.jni_get_mtu());
@@ -28,7 +38,7 @@ public final class VpnMtuTest {
         // Keep connectivity deterministic, including on a device with no active network.
         Field network = BuilderVPN.class.getDeclaredField("networkInfo");
         network.setAccessible(true);
-        NetworkInfo info = new NetworkInfo(ConnectivityManager.TYPE_WIFI, 0, "WIFI", "");
+        NetworkInfo info = wifiInfo();
         network.set(previous, info); network.set(next, info);
         previous.setMtu(service.jni_get_mtu()); next.setMtu(service.jni_get_mtu());
         assertEquals(previous, next);
