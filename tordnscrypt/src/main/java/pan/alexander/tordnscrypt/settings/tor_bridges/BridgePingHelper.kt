@@ -307,14 +307,8 @@ class BridgePingHelper @Inject constructor(
                         continue
                     }
 
-                    var ip = ""
                     val port = 443
-                    for (domain in domains.shuffled()) {
-                        ip = getWorkingIp(domain, port)
-                        if (ip.isNotEmpty()) {
-                            break
-                        }
-                    }
+                    val ip = getWorkingIpFromDomains(domains, port)
 
                     ensureActive()
                     if (ip.isEmpty()) {

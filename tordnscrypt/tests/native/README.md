@@ -13,15 +13,16 @@ rejecting empty front names. URLs must explicitly use HTTPS. Parameter order is
 unrestricted. Latency checking collects all targets' fronts (or URL hostnames
 when no front is supplied), removes duplicates and tries them in shuffled order
 until a reachable address is found. A resolved fallback address is used only
-after all candidate domains fail reachability checks. Snowflake uses the same
-multi-domain selection, including deduplication and cancellation between fronts.
+after all candidate domains fail reachability checks. Snowflake and Conjure use
+the same multi-domain selection, including deduplication and cancellation between fronts.
 Other bridge transports retain their existing address-selection behavior.
 `BridgeCheckerTest` covers both input formats, the bundled meek-lite bridges,
 HTTPS enforcement, parameter ordering, fingerprints and malformed front lists.
 `BridgePingHelperTest` checks multi-domain reachability, deduplication, final
 fallback, address/hash mapping, private-address filtering, cancellation, Snowflake
-multi-front recovery and the unchanged WebTunnel fallback. Numeric IPs and
-controlled reachability results avoid external DNS requests and network connections.
+and Conjure multi-front recovery, single-front fallback and the unchanged WebTunnel
+fallback. Numeric IPs and controlled reachability results avoid external DNS
+requests and network connections.
 
 `DnsResolutionTest` checks mixed A/AAAA outcomes for UDP and DoH. Data sources make
 one record-type query; the repository combines families and CNAME results into

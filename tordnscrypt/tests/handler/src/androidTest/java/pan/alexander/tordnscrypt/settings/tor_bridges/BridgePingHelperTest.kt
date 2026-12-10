@@ -178,4 +178,57 @@ class BridgePingHelperTest {
             assertEquals(listOf("8.8.8.8" to 443), f.probes)
         }
     }
+
+    @Test fun conjureFailedFirstFrontDoesNotHideAnotherReachableFront(): Unit = runBlocking {
+        Fixture().use { f ->
+            f.reachable = { f.probes.size > 1 }
+            val line = "conjure 192.0.2.20:80 url=https://example.com fronts=8.8.8.8,1.1.1.1"
+            val measured = f.helper.getRealIPFromConjureBridges(
+                listOf(ObfsBridge(line, BridgeType.conjure, false)), f.matches).single()
+            assertEquals(2, f.probes.size)
+            assertEquals(setOf("8.8.8.8", "1.1.1.1"), f.probes.map { it.first }.toSet())
+            assertEquals(line.replace("192.0.2.20:80", "${f.probes.last().first}:443"), measured)
+            assertEquals(line.hashCode(), f.matches[measured.hashCode()])
+        }
+    }
+
+    @Test fun conjureChecksDistinctFrontsBeforeUsingFallback(): Unit = runBlocking {
+        Fixture().use { f ->
+            f.reachable = { false }
+            val line = "conjure 192.0.2.20:80 url=https://example.com fronts=8.8.8.8,1.1.1.1,8.8.8.8,9.9.9.9"
+            val measured = f.helper.getRealIPFromConjureBridges(
+                listOf(ObfsBridge(line, BridgeType.conjure, false)), f.matches).single()
+            assertEquals(3, f.probes.size)
+            assertEquals(setOf("8.8.8.8", "1.1.1.1", "9.9.9.9"), f.probes.map { it.first }.toSet())
+            assertTrue(f.probes.all { it.second == 443 })
+            assertEquals(line.replace("192.0.2.20:80", "${f.probes.first().first}:443"), measured)
+        }
+    }
+
+    @Test fun conjureCancellationPreventsCheckingMoreFronts(): Unit = runBlocking {
+        Fixture().use { f ->
+            lateinit var job: Job
+            f.reachable = { job.cancel(); false }
+            job = launch(start = CoroutineStart.LAZY) {
+                f.helper.getRealIPFromConjureBridges(listOf(ObfsBridge(
+                    "conjure 192.0.2.20:80 url=https://example.com fronts=8.8.8.8,1.1.1.1", BridgeType.conjure, false)), f.matches)
+            }
+            job.start()
+            job.join()
+            assertTrue(job.isCancelled)
+            assertEquals(1, f.probes.size)
+            assertTrue(f.matches.isEmpty())
+        }
+    }
+
+    @Test fun conjureSingleFrontKeepsResolvedFallbackBehavior(): Unit = runBlocking {
+        Fixture().use { f ->
+            f.reachable = { false }
+            val line = "conjure 192.0.2.20:80 url=https://example.com front=8.8.8.8"
+            val measured = f.helper.getRealIPFromConjureBridges(
+                listOf(ObfsBridge(line, BridgeType.conjure, false)), f.matches).single()
+            assertEquals(line.replace("192.0.2.20:80", "8.8.8.8:443"), measured)
+            assertEquals(listOf("8.8.8.8" to 443), f.probes)
+        }
+    }
 }
