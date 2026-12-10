@@ -823,7 +823,7 @@ public class PreferencesTorBridges extends Fragment implements View.OnClickListe
                         .replaceAll(" +", " ")
                         .split("\n");
             } else {
-                bridgesArrNew = inputLinesStr.replaceAll("[^\\w\\[\\]:+=/. ,-]", " ")
+                bridgesArrNew = inputLinesStr.replaceAll("[^\\w\\[\\]:+=/. ,|-]", " ")
                         .replaceAll(" +", " ")
                         .replaceAll("Bridge ", "")
                         .split(inputBridgesType + " ");

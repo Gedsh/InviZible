@@ -61,8 +61,21 @@ class BridgeChecker @Inject constructor() {
 
     fun getMeekLiteBridgeChecker(input: String): PreferencesTorBridges.Checkable {
         val bridgeBase = input.getBridgeBase()
-        val pattern =
-            Pattern.compile("^meek_lite +$bridgeBase +url=https://[\\w.+/-]+ +front=[\\w./-]+( +utls=\\w+)?")
+        val label = "[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?"
+        val hostname = "$label(?:\\.$label)+\\.?"
+        val httpsUrl = "(?=https://)$URL_REGEX"
+        val urlParam = "url=$httpsUrl"
+        val frontParam = "front=$hostname"
+        val targetItem = "$httpsUrl(?:\\|$hostname(?:\\+$hostname)*)?"
+        val targetParam = "targets=$targetItem(?:,$targetItem)*"
+        val utlsParam = "utls=\\w+"
+
+        val pattern = Pattern.compile(
+            "^meek_lite +$bridgeBase" +
+                    "(?:(?=.* +url=)(?=.* +front=)|(?=.* +targets=))" +
+                    "(?: +(?:$urlParam|$frontParam|$targetParam|$utlsParam))+$"
+        )
+
         return PreferencesTorBridges.Checkable { bridge -> pattern.matcher(bridge).matches() }
     }
 

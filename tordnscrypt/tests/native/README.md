@@ -7,6 +7,21 @@ or additional timer is needed. `LogListenerCleanupTest` covers idle reads,
 recovery and inactive-listener cleanup; `PresenterLogRecoveryTest` covers presenter
 subscriptions through stop/recovery and interface closure.
 
+Meek-lite bridge import supports both `url=... front=...` and
+`targets=URL|front+front,URL|front` forms, preserving target separators and
+rejecting empty front names. URLs must explicitly use HTTPS. Parameter order is
+unrestricted. Latency checking collects all targets' fronts (or URL hostnames
+when no front is supplied), removes duplicates and tries them in shuffled order
+until a reachable address is found. A resolved fallback address is used only
+after all candidate domains fail reachability checks. Other bridge transports
+retain their existing address-selection behavior.
+`BridgeCheckerTest` covers both input formats, the bundled meek-lite bridges,
+HTTPS enforcement, parameter ordering, fingerprints and malformed front lists.
+`BridgePingHelperTest` checks multi-domain reachability, deduplication, final
+fallback, address/hash mapping, private-address filtering, cancellation and the
+unchanged Snowflake fallback. Numeric IPs and controlled reachability results
+avoid external DNS requests and network connections.
+
 `DnsResolutionTest` checks mixed A/AAAA outcomes for UDP and DoH. Data sources make
 one record-type query; the repository combines families and CNAME results into
 `DnsResolutionResult`, retaining addresses and failure information without caller policy

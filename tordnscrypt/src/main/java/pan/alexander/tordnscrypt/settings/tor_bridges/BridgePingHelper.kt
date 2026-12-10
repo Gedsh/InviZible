@@ -35,6 +35,7 @@ import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.TOR_USE_IPV6
 import pan.alexander.tordnscrypt.vpn.VpnUtils
 import java.net.InetAddress
+import java.net.URI
 import java.util.concurrent.ConcurrentHashMap
 import java.util.regex.Pattern
 import javax.inject.Inject
@@ -55,7 +56,7 @@ class BridgePingHelper @Inject constructor(
     }
 
     private val meekLiteBridgePattern by lazy {
-        Pattern.compile("^meek_lite +(.+:\\d+)(?: +\\w+)? +url=https://[\\w./-]+ +front=([\\w./-]+)(?: +utls=\\w+)?")
+        Pattern.compile("^meek_lite +([^ ]+:\\d+) +")
     }
 
     private val snowFlakeBridgePattern by lazy {
@@ -125,11 +126,44 @@ class BridgePingHelper @Inject constructor(
                 val matcher = meekLiteBridgePattern.matcher(bridge.bridge)
                 if (matcher.find()) {
                     val ipWithPort = matcher.group(1) ?: continue
-                    val domain = matcher.group(2) ?: continue
+                    val parameters = bridge.bridge.split(Regex(" +"))
+                    val targets = parameters.firstOrNull { it.startsWith("targets=") }
+                        ?.removePrefix("targets=")
+                    val domains = (targets?.split(',')?.flatMap { target ->
+                        if (target.contains('|')) {
+                            target.substringAfter('|').split('+')
+                        } else {
+                            val url = if (target.contains("://")) target else "https://$target"
+                            listOfNotNull(runCatching { URI(url).host }.getOrNull())
+                        }
+                    } ?: (parameters.firstOrNull { it.startsWith("front=") }
+                        ?.removePrefix("front=")?.let { listOf(it) } ?: emptyList()))
+                        .filter { it.isNotBlank() }
+                        .distinct()
+
+                    if (domains.isEmpty()) {
+                        continue
+                    }
+
+                    var ip = ""
+                    var fallbackIp = ""
                     val port = 443
-                    val ip = getWorkingIp(domain, port)
+                    for (domain in domains.shuffled()) {
+                        ensureActive()
+                        val result = getBridgeAddress(domain, port)
+                        if (fallbackIp.isEmpty()) {
+                            fallbackIp = result.fallbackIp
+                        }
+                        ip = result.reachableIp
+                        if (ip.isNotEmpty()) {
+                            break
+                        }
+                    }
 
                     ensureActive()
+                    if (ip.isEmpty()) {
+                        ip = fallbackIp
+                    }
                     if (ip.isEmpty()) {
                         continue
                     }
@@ -160,7 +194,8 @@ class BridgePingHelper @Inject constructor(
                     var domain = parts[3]
                     if (domain.startsWith("udp")
                         || domain.startsWith("doh")
-                        || domain.startsWith("dot")) {
+                        || domain.startsWith("dot")
+                    ) {
                         domain = domain.removePrefix("udp=")
                             .removePrefix("doh=")
                             .removePrefix("dot=")
@@ -321,7 +356,12 @@ class BridgePingHelper @Inject constructor(
         emptyList()
     }
 
-    private suspend fun getWorkingIp(domain: String, port: Int) = try {
+    private data class BridgeIpAddress(val reachableIp: String, val fallbackIp: String)
+
+    private suspend fun getWorkingIp(domain: String, port: Int): String =
+        getBridgeAddress(domain, port).let { it.reachableIp.ifEmpty { it.fallbackIp } }
+
+    private suspend fun getBridgeAddress(domain: String, port: Int): BridgeIpAddress = try {
         withContext(dispatcherIo) {
             InetAddress.getAllByName(domain)
         }.mapNotNull { it.hostAddress }
@@ -331,7 +371,7 @@ class BridgePingHelper @Inject constructor(
         !VpnUtils.isIpInLanRange(it) && (isUseIPv6() || !it.isIPv6Address())
     }.let { ips ->
         coroutineScope {
-            ips.map { ip ->
+            val reachableIp = ips.map { ip ->
                 async {
                     try {
                         if (isAddressReachable(ip, port)) ip else ""
@@ -341,7 +381,8 @@ class BridgePingHelper @Inject constructor(
                 }
             }.awaitAll()
                 .filter { it.isNotEmpty() }
-                .minByOrNull { it.isIPv6Address() } ?: ips.firstOrNull() ?: ""
+                .minByOrNull { it.isIPv6Address() } ?: ""
+            BridgeIpAddress(reachableIp, ips.firstOrNull() ?: "")
         }
     }
 
