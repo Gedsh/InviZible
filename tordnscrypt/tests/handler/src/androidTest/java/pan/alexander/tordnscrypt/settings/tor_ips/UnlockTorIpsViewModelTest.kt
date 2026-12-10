@@ -11,6 +11,10 @@ import androidx.test.platform.app.InstrumentationRegistry
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -68,7 +72,19 @@ class UnlockTorIpsViewModelTest {
             })[UnlockTorIpsViewModel::class.java]
         }
 
-        fun open() = model.getDomainIps(true)
+        suspend fun open() {
+            model.getDomainIps(true)
+            awaitResolution()
+        }
+        suspend fun submit(input: String, oldEntry: DomainIpEntity? = null): Boolean {
+            val accepted = model.submitEntry(input, oldEntry, true)
+            awaitResolution()
+            return accepted
+        }
+        suspend fun awaitResolution() = withTimeout(5000) {
+            while (model.domainIpLiveData.value.orEmpty().filterIsInstance<DomainEntity>()
+                    .any { it.isResolving }) delay(10)
+        }
         fun entry(host: String): DomainEntity = model.domainIpLiveData.value!!.filterIsInstance<DomainEntity>()
             .single { it.domain == host }
         fun resolved(host: String, addresses: Set<String>) {
@@ -82,8 +98,82 @@ class UnlockTorIpsViewModelTest {
         }
     }
 
-    private fun withEditor(check: (Editor) -> Unit) {
-        InstrumentationRegistry.getInstrumentation().runOnMainSync { Editor().use(check) }
+    private fun withEditor(check: suspend (Editor) -> Unit) = runBlocking {
+        withContext(Dispatchers.Main) { Editor().use { check(it) } }
+    }
+
+    @Test fun enablingHostnameRetriesThrownLookupAndSavesSuccessfulRetry(): Unit = withEditor { e ->
+        val host = "https://example.com"
+        e.sites.addDomainToPreferences(host, "clearnetHosts")
+        e.model.saveDomainActiveInPreferences(host, false)
+        e.open()
+        assertTrue(e.lookups.isEmpty())
+        e.onLookup = {
+            assertTrue(e.entry(host).isResolving)
+            assertTrue(e.entry(host).ips.isEmpty())
+            if (e.lookups.size == 1) throw IOException("Temporary failure")
+            e.answers[host] = setOf("192.0.2.1")
+        }
+        e.model.saveDomainActiveInPreferences(host, true)
+        e.model.addDomainIp(e.entry(host).copy(isActive = true), true)
+        e.awaitResolution()
+        assertEquals(2, e.lookups.size)
+        assertEquals(setOf("192.0.2.1"), e.entry(host).ips)
+        assertEquals(setOf("192.0.2.1"), e.preferences.sets[IPS_FOR_CLEARNET])
+    }
+
+    @Test fun refreshRetriesEmptyAndFailedResultsWithoutHoldingLookupSlot(): Unit = withEditor { e ->
+        val first = "https://a.example"
+        val second = "https://b.example"
+        e.preferences.sets["clearnetHosts"] = linkedSetOf(first, second)
+        e.failures.add(second)
+        e.onLookup = { host ->
+            assertTrue(e.entry(host).isResolving)
+            if (e.lookups.count { it == host } == 2) {
+                e.failures.remove(host)
+                e.answers[host] = setOf("192.0.2.1")
+            }
+        }
+        e.open()
+        assertEquals(listOf(first, second), e.lookups.take(2))
+        assertEquals(4, e.lookups.size)
+        assertEquals(setOf("192.0.2.1"), e.entry(first).ips)
+        assertEquals(setOf("192.0.2.1"), e.entry(second).ips)
+    }
+
+    @Test fun disablingDeletingOrClearingEditorCancelsPendingRetry() {
+        for (action in listOf("disable", "delete", "clear")) withEditor { e ->
+            val host = "https://example.com"
+            e.model.submitEntry(host, null, true)
+            assertTrue(e.entry(host).isResolving)
+            assertEquals(1, e.lookups.size)
+            val entry = e.entry(host)
+            when (action) {
+                "disable" -> {
+                    e.model.saveDomainActiveInPreferences(host, false)
+                    e.model.addDomainIp(entry.copy(isActive = false), true)
+                }
+                "delete" -> {
+                    e.model.deleteDomainIpFromPreferences(entry)
+                    e.model.removeDomainIp(entry, true)
+                }
+                "clear" -> e.close()
+            }
+            delay(1700)
+            assertEquals(action, 1, e.lookups.size)
+            assertTrue(e.preferences.sets[IPS_FOR_CLEARNET].orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun refreshingAgainCancelsPreviousRetry(): Unit = withEditor { e ->
+        val host = "https://example.com"
+        e.model.submitEntry(host, null, true)
+        assertTrue(e.entry(host).isResolving)
+        e.answers[host] = setOf("192.0.2.1")
+        e.open()
+        delay(1700)
+        assertEquals(2, e.lookups.size)
+        assertEquals(setOf("192.0.2.1"), e.entry(host).ips)
     }
 
     @Test fun newHostnameIsResolvingBeforeLookupAndNeverShowsPrematureFailure(): Unit = withEditor { e ->
@@ -102,7 +192,7 @@ class UnlockTorIpsViewModelTest {
                 assertTrue(e.entry(host).isResolving)
                 assertTrue(e.entry(host).ips.isEmpty())
             }
-            assertTrue(e.model.submitEntry(host, null, true))
+            assertTrue(e.submit(host))
             assertEquals(listOf(true to emptySet<String>(), false to setOf("192.0.2.1")), states)
         } finally {
             e.model.domainIpLiveData.removeObserver(observer)
@@ -117,16 +207,17 @@ class UnlockTorIpsViewModelTest {
             assertTrue(e.entry(host).isResolving)
             assertTrue(e.entry(host).ips.isEmpty())
         }
-        e.model.submitEntry(host, null, true)
+        e.submit(host)
         assertFalse(e.entry(host).isResolving)
         assertEquals(setOf("No addresses found"), e.entry(host).ips)
         e.model.saveDomainActiveInPreferences(host, false)
         e.model.addDomainIp(e.entry(host).copy(isActive = false), true)
         assertFalse(e.entry(host).isResolving)
-        assertEquals(1, e.lookups.size)
+        assertEquals(3, e.lookups.size)
         e.model.saveDomainActiveInPreferences(host, true)
         e.model.addDomainIp(e.entry(host).copy(isActive = true), true)
-        assertEquals(2, e.lookups.size)
+        e.awaitResolution()
+        assertEquals(6, e.lookups.size)
         assertFalse(e.entry(host).isResolving)
     }
 
@@ -140,7 +231,7 @@ class UnlockTorIpsViewModelTest {
             }
         }
         e.open()
-        assertEquals(2, e.lookups.size)
+        assertEquals(6, e.lookups.size)
         assertTrue(e.model.domainIpLiveData.value!!.filterIsInstance<DomainEntity>().none { it.isResolving })
     }
 
@@ -159,11 +250,11 @@ class UnlockTorIpsViewModelTest {
 
     @Test fun failedNewHostnameDoesNotPreventManualIpFromSaving(): Unit = withEditor { e ->
         e.open()
-        assertTrue(e.model.submitEntry("failed.example", null, true))
+        assertTrue(e.submit("failed.example"))
         assertEquals(setOf("No addresses found"), e.entry("https://failed.example").ips)
-        assertTrue(e.model.submitEntry("198.51.100.1", null, true))
+        assertTrue(e.submit("198.51.100.1"))
         assertEquals(setOf("198.51.100.1"), e.preferences.sets[IPS_FOR_CLEARNET])
-        assertEquals(1, e.lookups.count { it == "https://failed.example" })
+        assertEquals(3, e.lookups.count { it == "https://failed.example" })
     }
 
     @Test fun failedAndEmptyRefreshKeepExistingAddresses(): Unit = withEditor { e ->
@@ -181,7 +272,7 @@ class UnlockTorIpsViewModelTest {
     @Test fun malformedInputNeverReachesResolverOrPreferences(): Unit = withEditor { e ->
         e.open()
         for (input in listOf("bad name", "999.1.1.1", "2001:db8::xyz", "https://", "-bad.example")) {
-            assertFalse(e.model.submitEntry(input, null, true))
+            assertFalse(e.submit(input))
         }
         assertTrue(e.lookups.isEmpty())
         assertTrue(e.preferences.sets["clearnetHosts"].orEmpty().isEmpty())
@@ -197,12 +288,12 @@ class UnlockTorIpsViewModelTest {
 
     @Test fun reopeningRetriesAndSuccessfulResultSavesWithoutLeavingEditor(): Unit = withEditor { e ->
         e.open()
-        e.model.submitEntry("example.com", null, true)
+        e.submit("example.com")
         e.answers["https://example.com"] = setOf("192.0.2.1")
         e.open()
         assertEquals(setOf("192.0.2.1"), e.entry("https://example.com").ips)
         assertEquals(setOf("192.0.2.1"), e.preferences.sets[IPS_FOR_CLEARNET])
-        assertEquals(2, e.lookups.size)
+        assertEquals(4, e.lookups.size)
     }
 
     @Test fun partialFamilyFailureDoesNotReplaceSavedAddresses(): Unit = withEditor { e ->
@@ -222,7 +313,7 @@ class UnlockTorIpsViewModelTest {
             e.model.deleteDomainIpFromPreferences(entry)
             e.model.removeDomainIp(entry, true)
         }
-        e.model.submitEntry("example.com", null, true)
+        e.submit("example.com")
         assertTrue(e.model.domainIpLiveData.value!!.isEmpty())
         assertTrue(e.preferences.sets[IPS_FOR_CLEARNET].orEmpty().isEmpty())
     }
@@ -230,17 +321,17 @@ class UnlockTorIpsViewModelTest {
     @Test fun editingHostnameToIpRemovesOldHostnameAndDoesNotNeedReverseDns(): Unit = withEditor { e ->
         e.resolved("https://example.com", setOf("192.0.2.1"))
         e.open()
-        assertTrue(e.model.submitEntry("198.51.100.1", e.entry("https://example.com"), true))
+        assertTrue(e.submit("198.51.100.1", e.entry("https://example.com")))
         assertTrue(e.preferences.sets["clearnetHosts"]!!.isEmpty())
         assertEquals(setOf("198.51.100.1"), e.preferences.sets[IPS_FOR_CLEARNET])
     }
 
     @Test fun editingIpToHostnameRemovesOldIp(): Unit = withEditor { e ->
         e.open()
-        e.model.submitEntry("198.51.100.1", null, true)
+        e.submit("198.51.100.1")
         e.answers["https://example.com"] = setOf("192.0.2.1")
         val old = e.model.domainIpLiveData.value!!.single()
-        assertTrue(e.model.submitEntry("example.com", old, true))
+        assertTrue(e.submit("example.com", old))
         assertTrue(e.preferences.sets["clearnetIPs"]!!.isEmpty())
         assertEquals(setOf("192.0.2.1"), e.preferences.sets[IPS_FOR_CLEARNET])
     }
@@ -249,7 +340,7 @@ class UnlockTorIpsViewModelTest {
         val host = "http://Example.com/path"
         e.resolved(host, setOf("192.0.2.1"))
         e.open()
-        assertTrue(e.model.submitEntry(host, e.entry(host), true))
+        assertTrue(e.submit(host, e.entry(host)))
         assertEquals(setOf("192.0.2.1"), e.preferences.sets[IPS_FOR_CLEARNET])
         assertEquals(setOf(host), e.preferences.sets["clearnetHosts"])
     }

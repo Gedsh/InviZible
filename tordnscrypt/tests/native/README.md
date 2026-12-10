@@ -40,8 +40,13 @@ refreshes keep those addresses, while new unresolved hostnames show "No addresse
 found" and do not block unrelated changes. Invalid input is rejected before any
 lookup. The ViewModel owns editor resolution, runs one lookup at a time,
 and saves routing changes as results arrive; dialogs launch no DNS work. Reopening
-the editor and existing periodic refresh retry valid hostnames. No background
-retry timer is added.
+the editor and existing periodic refresh retry valid hostnames. Editor hostname
+lookups retry failed, partial or empty results up to three attempts, waiting
+500 ms and then one second. Each attempt uses the same single lookup slot,
+released during cancellable waits so other entries can progress. Saved addresses
+remain in use until a complete, nonempty result arrives. Disabling/deleting an
+entry, refreshing again or clearing the ViewModel cancels its retries. Reverse
+DNS for manually entered IPs is not retried. No background retry timer is added.
 `UnlockTorIpsViewModelTest` and `TorIpsInteractorTest` cover validation, independent
 saves, empty/failed/partial responses, process recreation, shared IPs, deletion
 during resolution, edits between hostnames and IPs, all four lists and IPv6 filtering.
@@ -60,6 +65,9 @@ saved as an IP address. `DomainIpAnimationTest` checks the dot cycle, result
 replacement, disabled rows, removal, stopping/resuming and cached/manual IPs.
 ViewModel regressions check initial/queued loading, failure completion and retry
 without retaining placeholder text.
+Retry regressions cover enabling a hostname after an exception, list refreshes
+with empty/failed results, early success, exhausted attempts and cancellation
+during the retry wait.
 
 Exclusion snapshots, configured entries and routing addresses use a dedicated
 repository over the existing app SharedPreferences. Writes update memory before

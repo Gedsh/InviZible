@@ -36,6 +36,10 @@ import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.tor_ips.UnlockTorIpsFragment.DEVICE_VALUE
 import javax.inject.Inject
 import javax.inject.Named
+import kotlin.time.Duration.Companion.milliseconds
+
+private const val RESOLUTION_ATTEMPTS = 3
+private const val RESOLUTION_RETRY_DELAY_MS = 500L
 
 class UnlockTorIpsViewModel @Inject constructor(
     private val torIpsInteractor: TorIpsInteractor,
@@ -139,18 +143,9 @@ class UnlockTorIpsViewModel @Inject constructor(
         if (!valid || !entry.isActive) return null
         val job = viewModelScope.launch(exceptionHandler, start = CoroutineStart.LAZY) {
             val resolved = try {
-                resolutionSlots.withPermit {
-                    runInterruptible(dispatcherIo) {
-                        when (entry) {
-                            is DomainEntity -> {
-                                val result = dnsInteractor.get().resolveDomainWithResult(
-                                    requireNotNull(SiteInput.normalize(entry.domain)), includeIPv6)
-                                val ips = result.addresses.filter { SiteInput.isIp(it) }.toSet()
-                                if (result.failure == null && ips.isNotEmpty()) entry.copy(ips = ips) else entry
-                            }
-                            is IpEntity -> entry.copy(domain = dnsInteractor.get().reverseResolve(entry.ip))
-                        }
-                    }
+                when (entry) {
+                    is DomainEntity -> resolveHostname(entry)
+                    is IpEntity -> resolveIp(entry)
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -173,6 +168,35 @@ class UnlockTorIpsViewModel @Inject constructor(
         }
         resolutionJobs[entry] = job
         return job
+    }
+
+    private suspend fun resolveIp(entry: IpEntity): IpEntity = resolutionSlots.withPermit {
+        runInterruptible(dispatcherIo) {
+            entry.copy(domain = dnsInteractor.get().reverseResolve(entry.ip))
+        }
+    }
+
+    private suspend fun resolveHostname(entry: DomainEntity): DomainEntity {
+        val hostname = requireNotNull(SiteInput.normalize(entry.domain))
+        repeat(RESOLUTION_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay((RESOLUTION_RETRY_DELAY_MS * attempt).milliseconds)
+            val result = try {
+                resolutionSlots.withPermit {
+                    runInterruptible(dispatcherIo) {
+                        dnsInteractor.get().resolveDomainWithResult(hostname, includeIPv6)
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val ips = result?.addresses.orEmpty().filter { SiteInput.isIp(it) }.toSet()
+            if (result != null && result.failure == null && ips.isNotEmpty()) {
+                return entry.copy(ips = ips)
+            }
+        }
+        return entry
     }
 
     private fun publish() {
