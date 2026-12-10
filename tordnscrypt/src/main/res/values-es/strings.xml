@@ -247,7 +247,7 @@
     <string name="pref_itpd_com_notransit_summ">No se aceptan túneles de tránsito y se desactiva por completo el tráfico de tránsito.</string>
     <string name="pref_itpd_com_floodfill_summ">"Activa el modo \"Floodfill\" en el router."</string>
     <string name="pref_itpd_com_bandwidth_summ">Limita el ancho de banda en KBps.</string>
-    <string name="pref_itpd_com_share_summ">% máximo del ancho de banda para tráfico de tránsito. 0-100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">% máximo del ancho de banda para tráfico de tránsito. 0-100.</string>
     <string name="pref_itpd_com_ssu_summ">"Activa el protocolo de transporte SSU (usa UDP)."</string>
     <string name="pref_itpd_com_ntcp_summ">"Activa el protocolo de transporte NTCP2 (usa TCP)."</string>
     <string name="pref_itpd_com_use_ntcpproxy">Proxy de salida</string>

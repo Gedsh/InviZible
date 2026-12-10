@@ -263,7 +263,7 @@
     <string name="pref_itpd_com_notransit_summ">"O roteador não aceitará túneis de trânsito, desativando completamente o tráfego de trânsito."</string>
     <string name="pref_itpd_com_floodfill_summ">"O roteador será inundado."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Limite de largura de banda em KBps."</string>
-    <string name="pref_itpd_com_share_summ">Máx % limite de largura de banda para trânsito. 0–100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Máx % limite de largura de banda para trânsito. 0–100.</string>
     <string name="pref_itpd_com_ssu_summ">"Habilite protocolo de transporte SSU (use UDP)."</string>
     <string name="pref_itpd_com_ntcp_summ">"Habilite protocolo de transporte NTCP2 (use TCP)."</string>
     <string name="pref_itpd_com_use_ntcpproxy">Proxy de saída</string>

@@ -245,7 +245,7 @@
     <string name="pref_itpd_com_notransit_summ">Router akzeptiert keine Transit-Tunnel und deaktiviert somit Transit-Verkehr komplett.</string>
     <string name="pref_itpd_com_floodfill_summ">"Router wird überschwemmt werden."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Bandbreitenbegrenzung in KBps."</string>
-    <string name="pref_itpd_com_share_summ">"Max % der Bandbreitenbegrenzung für Transit. 0–100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"Max % der Bandbreitenbegrenzung für Transit. 0–100."</string>
     <string name="pref_itpd_com_ssu_summ">Aktiviere SSU-Transportprotokoll (verwende UDP).</string>
     <string name="pref_itpd_com_ntcp_summ">Aktiviere NTCP2-Transportprotokoll (verwende TCP).</string>
     <string name="pref_itpd_com_use_ntcpproxy">Ausgehender Proxy</string>

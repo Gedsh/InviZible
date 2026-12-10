@@ -273,7 +273,7 @@
     <string name="dns_rule_add_url">முகவரி ஐச் சேர்க்கவும்</string>
     <string name="pref_tor_track_host_exits_summ">டோர் ஓச்ட்களுக்கான அண்மைக் கால இணைப்புகளைக் கண்காணிக்கும் மற்றும் ஒவ்வொன்றிற்கும் ஒரே வெளியேறும் முனையை மீண்டும் பயன்படுத்த முயற்சிக்கும். இந்த விருப்பம் முடிவற்ற கேப்ட்சாவைத் தவிர்க்க உதவும்.</string>
     <string name="pref_itpd_com_bandwidth_summ">KBPS இல் அலைவரிசை வரம்பு.</string>
-    <string name="pref_itpd_com_share_summ">போக்குவரத்துக்கான அலைவரிசை வரம்பின் அதிகபட்சம். 0–100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">போக்குவரத்துக்கான அலைவரிசை வரம்பின் அதிகபட்சம். 0–100.</string>
     <string name="pref_itpd_com_notransit_summ">திசைவி போக்குவரத்து சுரங்கங்களை ஏற்காது, போக்குவரத்து போக்குவரத்தை முழுமையாக முடக்குகிறது.</string>
     <string name="pref_itpd_com_ssu_summ">SSU போக்குவரத்து நெறிமுறையை இயக்கவும் (UDP ஐப் பயன்படுத்தவும்).</string>
     <string name="pref_itpd_use_HTTP_outproxy">Http outproxy</string>

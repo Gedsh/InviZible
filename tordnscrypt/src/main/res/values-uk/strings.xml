@@ -279,7 +279,7 @@
     <string name="pref_itpd_com_notransit_summ">Маршрутизатор не приймає транзитні тунелі, повністю відключаючи транзитний трафік.</string>
     <string name="pref_itpd_com_floodfill_summ">Маршрутизатор буде затоплений.</string>
     <string name="pref_itpd_com_bandwidth_summ">Обмеження пропускної здатності в Кбіт/с.</string>
-    <string name="pref_itpd_com_share_summ">Максимальний % від ліміту пропускної здатності для транзиту. 0-100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Максимальний % від ліміту пропускної здатності для транзиту. 0-100.</string>
     <string name="pref_itpd_com_ssu_summ">Увімкніть транспортний протокол SSU (використовуйте UDP).</string>
     <string name="pref_itpd_com_use_ntcpproxy">Вихідний проксі</string>
     <string name="pref_itpd_com_ntcpproxy_summ">Вкажіть проксі-сервер для NTCP. Має бути http://address:port або socks://address:port.</string>

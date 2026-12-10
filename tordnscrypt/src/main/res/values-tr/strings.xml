@@ -358,7 +358,7 @@
     <string name="pref_itpd_com_notransit_summ">Yönlendirici geçiş tünellerini kabul etmeyecek, geçiş trafiğini tamamen devre dışı bırakacaktır.</string>
     <string name="pref_itpd_com_floodfill_summ">Yönlendirici floodfill olacaktır.</string>
     <string name="pref_itpd_com_bandwidth_summ">Bant genişliği sınırı (KBps olarak).</string>
-    <string name="pref_itpd_com_share_summ">Geçiş için bant genişliği sınırının maksimum yüzdesi. 0–100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Geçiş için bant genişliği sınırının maksimum yüzdesi. 0–100.</string>
     <string name="pref_itpd_com_ssu_summ">SSU taşıma protokolünü etkinleştirin (UDP kullanır).</string>
     <string name="pref_itpd_com_ssu2_summ">SSU2 taşıma protokolünü etkinleştirin (UDP kullanır).</string>
     <string name="pref_itpd_com_ntcp_summ">NTCP2 taşıma protokolünü etkinleştirin (TCP kullanır).</string>

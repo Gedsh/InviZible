@@ -475,7 +475,7 @@
     <string name="pref_itpd_com_notransit_summ">الموجّه لن يقبل أنفاق العبور، مما يؤدي إلى تعطيل حركة المرور بالكامل.</string>
     <string name="pref_itpd_com_floodfill_summ">الموجّه سيتم ملؤه بالكامل.</string>
     <string name="pref_itpd_com_bandwidth_summ">حد النطاق الترددي بالكيلوبايت في الثانية.</string>
-    <string name="pref_itpd_com_share_summ">الحد الأقصى % لعرض النطاق الترددي المسموح بها للمرور. 0-100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">الحد الأقصى % لعرض النطاق الترددي المسموح بها للمرور. 0-100.</string>
     <string name="pref_itpd_com_ssu_summ">فعّل بروتوكول نقل SSU (استخدم UDP).</string>
     <string name="pref_itpd_com_ssu2_summ">تفعيل بروتوكول نقل SSU2 (استخدم UDP).</string>
     <string name="pref_itpd_com_ntcp_summ">تفعيل بروتوكول نقل NTCP2 (استخدم TCP).</string>

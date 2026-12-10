@@ -462,7 +462,7 @@
     <string name="pref_itpd_com_bandwidth" translatable="false">Bandwidth</string>
     <string name="pref_itpd_com_bandwidth_summ">Bandwidth limit in KBps.</string>
     <string name="pref_itpd_com_share" translatable="false">Share</string>
-    <string name="pref_itpd_com_share_summ">Max % of bandwidth limit for transit. 0–100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Max % of bandwidth limit for transit. 0–100.</string>
     <string name="pref_itpd_com_ssu" translatable="false">SSU</string>
     <string name="pref_itpd_com_ssu_summ">Enable SSU transport protocol (use UDP).</string>
     <string name="pref_itpd_com_ssu2" translatable="false">SSU2</string>

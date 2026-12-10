@@ -240,7 +240,7 @@
     <string name="pref_itpd_com_notransit_summ">Не разрешать транзитные туннели. Отключает транзит полностью.</string>
     <string name="pref_itpd_com_floodfill_summ">Устройство будет флуд-филом.</string>
     <string name="pref_itpd_com_bandwidth_summ">Ограничение полосы пропускания в KBps.</string>
-    <string name="pref_itpd_com_share_summ">Максимальная полоса пропускания для транзита 0–100%.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Максимальная полоса пропускания для транзита 0–100%.</string>
     <string name="pref_itpd_com_ssu_summ">Включить SSU протокол (использовать UDP).</string>
     <string name="pref_itpd_com_ssu2_summ">Включить SSU2 протокол (использовать UDP).</string>
     <string name="pref_itpd_com_ntcp_summ">Включить NTCP2 протокол (использовать TCP).</string>

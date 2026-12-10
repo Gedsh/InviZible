@@ -246,7 +246,7 @@
     <string name="pref_itpd_com_notransit_summ">"Le routeur n'acceptera pas les tunnels de transit, ce qui désactivera complètement le trafic de transit."</string>
     <string name="pref_itpd_com_floodfill_summ">"Le routeur sera inondé."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Limite de bande passante en KBps."</string>
-    <string name="pref_itpd_com_share_summ">"Limite en % le maximum de la bande passante pour le transit. 0–100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"Limite en % le maximum de la bande passante pour le transit. 0–100."</string>
     <string name="pref_itpd_com_ssu_summ">"Activer le protocole de transport SSU (utiliser l'UDP)."</string>
     <string name="pref_itpd_com_ntcp_summ">"Activer le protocole de transport NTCP2 (utiliser TCP)."</string>
     <string name="pref_itpd_com_use_ntcpproxy">Mandataire sortant</string>

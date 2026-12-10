@@ -259,7 +259,7 @@ Should it be named instead "Βασικές Ρυθμίσεις" (originating from
     <string name="pref_itpd_com_notransit_summ">"Ο δρομολογητής δεν δέχεται διέλευση σήραγγες, με αποτέλεσμα να απενεργοποιείται πλήρως η επικοινωνία."</string>
     <string name="pref_itpd_com_floodfill_summ">"Ο δρομολογητής θα είναι σε πλήρη κόμβο."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Όριο εύρους ζώνης σε KBps."</string>
-    <string name="pref_itpd_com_share_summ">"Μέγιστο % του ορίου εύρους ζώνης για μεταφορά. 0–100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"Μέγιστο % του ορίου εύρους ζώνης για μεταφορά. 0–100."</string>
     <string name="pref_itpd_com_ssu_summ">"Ενεργοποιήστε το πρωτόκολλο μεταφοράς SSU (χρησιμοποιήστε UDP)."</string>
     <string name="pref_itpd_com_ntcp_summ">"Ενεργοποιήστε το πρωτόκολλο μεταφοράς NTCP2 (χρησιμοποιήστε TCP)."</string>
     <string name="pref_itpd_com_use_ntcpproxy">Ενεργοποιήστε το ntcppproxy</string>

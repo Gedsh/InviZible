@@ -356,7 +356,7 @@
     <string name="pref_itpd_com_notransit_summ">De router accepteert geen transit tunnels, waardoor transitverkeer volledig wordt uitgeschakeld.</string>
     <string name="pref_itpd_com_floodfill_summ">Router zal worden gestort.</string>
     <string name="pref_itpd_com_bandwidth_summ">Bandbreedtelimiet in KBps.</string>
-    <string name="pref_itpd_com_share_summ">Max % van bandbreedtelimiet voor doorvoer. 0-100.</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">Max % van bandbreedtelimiet voor doorvoer. 0-100.</string>
     <string name="pref_itpd_com_ssu_summ">SSU transportprotocol inschakelen (gebruik UDP).</string>
     <string name="pref_itpd_com_use_ntcpproxy">Uitgaande proxy</string>
     <string name="pref_itpd_HTTP_proxy">HTTP proxy</string>

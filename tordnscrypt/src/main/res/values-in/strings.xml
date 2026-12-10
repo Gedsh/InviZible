@@ -253,7 +253,7 @@
     <string name="pref_itpd_com_notransit_summ">"Router tidak akan menerima terowongan transit, menonaktifkan lalu lintas transit sepenuhnya."</string>
     <string name="pref_itpd_com_floodfill_summ">"Router akan menjadi floodfill."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Batas bandwidth dalam KBps."</string>
-    <string name="pref_itpd_com_share_summ">"Maks % batas bandwidth untuk transit. 0–100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"Maks % batas bandwidth untuk transit. 0–100."</string>
     <string name="pref_itpd_com_ssu_summ">"Aktifkan protokol transport SSU (gunakan UDP)."</string>
     <!-- Fuzzy -->
     <string name="pref_itpd_com_ntcp_summ">"Aktifkan protokol transport NTCP2 (gunakan TCP)."</string>

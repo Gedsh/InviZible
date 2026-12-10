@@ -249,7 +249,7 @@
     <string name="pref_itpd_com_notransit_summ">"路由器将不接受中转隧道，完全禁用中转流量。"</string>
     <string name="pref_itpd_com_floodfill_summ">路由器将进行流量填充。</string>
     <string name="pref_itpd_com_bandwidth_summ">"带宽限制 (KBps)。"</string>
-    <string name="pref_itpd_com_share_summ">"最大中转带宽限制比率。0–100。"</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"最大中转带宽限制比率。0–100。"</string>
     <string name="pref_itpd_com_ssu_summ">"启用 SSU 传输协议（使用 UDP）。"</string>
     <string name="pref_itpd_com_ntcp_summ">"启用 NTCP2 传输协议（使用 TCP）。"</string>
     <string name="pref_itpd_com_use_ntcpproxy">出站代理</string>

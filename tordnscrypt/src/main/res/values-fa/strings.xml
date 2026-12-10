@@ -259,7 +259,7 @@
     <string name="pref_itpd_com_notransit_summ">"روتر تونل‌های ترانزیت را نپذیرفته، و ترافیک ترانزیت را کاملاً غیرفعال کرده است."</string>
     <string name="pref_itpd_com_floodfill_summ">"روتر سرریز خواهد شد."</string>
     <string name="pref_itpd_com_bandwidth_summ">"محدودیت پهنای باند در واحد KBps."</string>
-    <string name="pref_itpd_com_share_summ">"حداکثر ٪ از پهنای باند برای انتقال. 0-100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"حداکثر ٪ از پهنای باند برای انتقال. 0-100."</string>
     <string name="pref_itpd_com_ssu_summ">"فعال کردن پروتکل انتقال SSU (استفاده از UDP)."</string>
     <string name="pref_itpd_com_ntcp_summ">"فعال کردن پروتکل NTCP2 (استفاده از TCP)."</string>
     <string name="pref_itpd_com_use_ntcpproxy">پراکسی خروجی</string>

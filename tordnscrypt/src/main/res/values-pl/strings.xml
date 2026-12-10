@@ -246,7 +246,7 @@
     <string name="pref_itpd_com_notransit_summ">Router nie będzie akceptować ruchu tunelowego, całkowicie go blokując.</string>
     <string name="pref_itpd_com_floodfill_summ">"Ustaw router jako floodfill."</string>
     <string name="pref_itpd_com_bandwidth_summ">"Limit pasma KBps."</string>
-    <string name="pref_itpd_com_share_summ">"Max % pasma na ruch tranzytowy. 0–100."</string>
+    <string name="pref_itpd_com_share_summ" formatted="false">"Max % pasma na ruch tranzytowy. 0–100."</string>
     <string name="pref_itpd_com_ssu_summ">Włącz protokół transportowy SSU (użyj UDP).</string>
     <string name="pref_itpd_com_ntcp_summ">Włącz protokół transportowy NTCP2 (użyj TCP).</string>
     <string name="pref_itpd_com_use_ntcpproxy">Wychodzące proxy</string>
