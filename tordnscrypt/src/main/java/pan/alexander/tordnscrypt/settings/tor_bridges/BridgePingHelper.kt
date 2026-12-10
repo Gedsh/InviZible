@@ -26,6 +26,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import pan.alexander.tordnscrypt.di.CoroutinesModule
@@ -79,7 +80,7 @@ class BridgePingHelper @Inject constructor(
                 if (matcher.find()) {
                     val ipWithPort = matcher.group(1) ?: continue
                     val url = matcher.group(2) ?: continue
-                    val addr = bridge.bridge.split(" ").firstOrNull() {
+                    val addr = bridge.bridge.split(" ").firstOrNull {
                         it.startsWith("addr=")
                     }?.removePrefix("addr=")
                     val address = if (addr?.isEmpty() != false) {
@@ -138,32 +139,15 @@ class BridgePingHelper @Inject constructor(
                         }
                     } ?: (parameters.firstOrNull { it.startsWith("front=") }
                         ?.removePrefix("front=")?.let { listOf(it) } ?: emptyList()))
-                        .filter { it.isNotBlank() }
-                        .distinct()
 
                     if (domains.isEmpty()) {
                         continue
                     }
 
-                    var ip = ""
-                    var fallbackIp = ""
                     val port = 443
-                    for (domain in domains.shuffled()) {
-                        ensureActive()
-                        val result = getBridgeAddress(domain, port)
-                        if (fallbackIp.isEmpty()) {
-                            fallbackIp = result.fallbackIp
-                        }
-                        ip = result.reachableIp
-                        if (ip.isNotEmpty()) {
-                            break
-                        }
-                    }
+                    val ip = getWorkingIpFromDomains(domains, port)
 
                     ensureActive()
-                    if (ip.isEmpty()) {
-                        ip = fallbackIp
-                    }
                     if (ip.isEmpty()) {
                         continue
                     }
@@ -271,14 +255,8 @@ class BridgePingHelper @Inject constructor(
                         continue
                     }
 
-                    var ip = ""
                     val port = 443
-                    for (domain in domains.shuffled()) {
-                        ip = getWorkingIp(domain, port)
-                        if (ip.isNotEmpty()) {
-                            break
-                        }
-                    }
+                    val ip = getWorkingIpFromDomains(domains, port)
 
                     ensureActive()
                     if (ip.isEmpty()) {
@@ -357,6 +335,22 @@ class BridgePingHelper @Inject constructor(
     }
 
     private data class BridgeIpAddress(val reachableIp: String, val fallbackIp: String)
+
+    private suspend fun getWorkingIpFromDomains(domains: List<String>, port: Int): String {
+        var fallbackIp = ""
+        for (domain in domains.filter { it.isNotBlank() }.distinct().shuffled()) {
+            currentCoroutineContext().ensureActive()
+            val result = getBridgeAddress(domain, port)
+            if (result.reachableIp.isNotEmpty()) {
+                return result.reachableIp
+            }
+            if (fallbackIp.isEmpty()) {
+                fallbackIp = result.fallbackIp
+            }
+        }
+        currentCoroutineContext().ensureActive()
+        return fallbackIp
+    }
 
     private suspend fun getWorkingIp(domain: String, port: Int): String =
         getBridgeAddress(domain, port).let { it.reachableIp.ifEmpty { it.fallbackIp } }
