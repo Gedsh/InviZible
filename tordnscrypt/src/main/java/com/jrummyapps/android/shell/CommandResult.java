@@ -1,7 +1,7 @@
 /*
  * Copyright (C) 2016 JRummy Apps Inc.
  *
- * Modified for InviZible: replaced Support annotations with AndroidX annotations.
+ * Modified for InviZible: AndroidX annotations and removal of the unused toString override.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -74,10 +74,6 @@ public class CommandResult implements ShellExitCode {
    */
   public String getStderr() {
     return toString(stderr);
-  }
-
-  @Override public String toString() {
-    return getStdout();
   }
 
 }

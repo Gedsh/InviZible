@@ -1,6 +1,8 @@
 /*
  * Copyright (C) 2016 JRummy Apps Inc.
  *
+ * Modified for InviZible: removed unused exit-code constants.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -16,7 +18,6 @@
 
 package com.jrummyapps.android.shell;
 
-@SuppressWarnings("unused")
 public interface ShellExitCode {
 
   int SUCCESS = 0;
@@ -30,11 +31,5 @@ public interface ShellExitCode {
   int SHELL_WRONG_UID = -4;
 
   int SHELL_NOT_FOUND = -5;
-
-  int TERMINATED = 130;
-
-  int COMMAND_NOT_EXECUTABLE = 126;
-
-  int COMMAND_NOT_FOUND = 127;
 
 }

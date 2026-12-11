@@ -21,15 +21,9 @@ import static org.junit.Assert.assertTrue;
 /** Exercises the vendored shell with real non-root processes and no network access. */
 @RunWith(AndroidJUnit4.class)
 public final class ShellRuntimeTest {
-    @Test public void oneShotShellReturnsOutputAndExitCode() {
-        CommandResult result = Shell.SH.run("echo shell-ok");
-        assertEquals(0, result.exitCode);
-        assertEquals(Collections.singletonList("shell-ok"), result.stdout);
-    }
-
     @Test public void consoleSurvivesNonzeroExitAndCapturesStderr() throws Exception {
-        try (Shell.Console console = new Shell.Console.Builder().useSH()
-                .setWantStderr(true).setWatchdogTimeout(5).build()) {
+        try (Shell.Console console = new Shell.Console.Builder()
+                .setWatchdogTimeout(5).build()) {
             CommandResult failure = console.run("(echo shell-error >&2; exit 7)");
             assertEquals(7, failure.exitCode);
             assertEquals(Collections.singletonList("shell-error"), failure.stderr);
@@ -45,10 +39,10 @@ public final class ShellRuntimeTest {
         AtomicInteger commandCode = new AtomicInteger(-1);
         AtomicInteger exitCode = new AtomicInteger(-1);
         AtomicReference<List<String>> output = new AtomicReference<>();
-        Shell.Interactive shell = new Shell.Builder().useSH().setAutoHandler(false)
+        Shell.Interactive shell = new Shell.Builder()
                 .setWatchdogTimeout(5).open();
         try {
-            shell.addCommand("echo callback-ok", 42, (code, exit, lines) -> {
+            shell.addCommand(new String[]{"echo callback-ok"}, 42, (code, exit, lines) -> {
                 commandCode.set(code);
                 exitCode.set(exit);
                 output.set(lines);
@@ -65,7 +59,7 @@ public final class ShellRuntimeTest {
 
     @Test public void consolesCanCloseAndReopen() throws Exception {
         for (int i = 0; i < 3; i++) {
-            Shell.Console console = new Shell.Console.Builder().useSH().setWatchdogTimeout(5).build();
+            Shell.Console console = new Shell.Console.Builder().setWatchdogTimeout(5).build();
             try {
                 assertEquals(0, console.run("true").exitCode);
             } finally {

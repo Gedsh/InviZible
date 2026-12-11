@@ -5,11 +5,25 @@ These five Java files come from the published sources of
 
 https://repo.maven.apache.org/maven2/com/jrummyapps/android-shell/1.0.1/android-shell-1.0.1-sources.jar
 
-The package names and shell behavior are preserved. The only source changes are
-the migration of `NonNull`, `Nullable`, and `WorkerThread` imports to AndroidX in
-`Shell.java` and `CommandResult.java`, with modification notices in their headers.
-Keep subsequent fixes separate from this import so they can be reviewed against
-the published version.
+The package names are retained, with AndroidX annotations. The source is narrowed
+to the app's persistent SU console and NFLOG interactive streaming paths, including
+their internal command, callback and lifecycle support. Non-root test shells use
+the same console implementation with its default `sh` executable.
+
+Unused one-shot execution, environment overrides, SH helpers, SU version/SELinux
+helpers, mount/context options, per-command line listeners, close listeners and
+unused overloads/constants are removed. The disabled module-version shell path is
+also removed; version queries still use `ProcessStarter`. SELinux reflection and
+all obsolete SDK checks disappear with those unused helpers.
+
+Failure, EOF, cancellation and timeout paths complete current/queued commands and
+release owned resources. A stopped callback handler falls back to direct delivery.
+Each shell reuses a scheduler with one cancellable deadline per command, no periodic
+polling and no queued timeout while idle; NFLOG creates no scheduler. Console close
+handles exit itself, so callers no longer run `exit` as a command. Interruption is
+preserved and closes the affected console; other callers reopen it normally.
+Stderr appends and result finalization use the same completion lock; cancellation
+detaches the finished buffer and late callbacks cannot modify the returned result.
 
 The original copyright and Apache-2.0 license headers are retained. Existing
 project attribution is in `included_licenses/androidshell_license.txt` and the

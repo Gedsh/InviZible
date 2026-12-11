@@ -8,6 +8,7 @@ import androidx.core.content.edit
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.jrummyapps.android.shell.Shell
+import com.jrummyapps.android.shell.ShellTestFixtures
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -24,7 +25,6 @@ import pan.alexander.tordnscrypt.utils.TestCoroutineClock
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.ARP_SPOOFING_DETECTION
 import java.lang.reflect.Proxy
-import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -175,10 +175,10 @@ class ArpScannerTest {
 
     private fun checkFailedShellClose(paused: Boolean) = Fixture().use { f ->
         val closeCalls = AtomicInteger()
-        val console = Shell.Console.Builder().useSH().setWatchdogTimeout(1).setOnCloseListener {
+        val console = ShellTestFixtures.failingCloseConsole {
             closeCalls.incrementAndGet()
-            throw IOException("Injected shell close failure")
-        }.build()
+            throw IllegalStateException("Injected shell close failure")
+        }
         f.installConsole(console)
         f.scanner.reset(true)
         if (paused) f.scanner.reset(false)

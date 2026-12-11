@@ -2,6 +2,8 @@
  * Copyright (C) 2016 JRummy Apps Inc.
  * Copyright (C) 2012-2015 Jorrit "Chainfire" Jongma
  *
+ * Modified for InviZible: app-used constructor, guaranteed reader cleanup and EOF callback.
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
@@ -21,7 +23,6 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.util.List;
 
 /**
  * Thread utility class continuously reading from an InputStream
@@ -46,25 +47,8 @@ public class StreamGobbler extends Thread {
   }
 
   private final BufferedReader reader;
-  private List<String> writer;
-  private OnLineListener listener;
-
-  /**
-   * <p>StreamGobbler constructor</p>
-   *
-   * <p>We use this class because shell STDOUT and STDERR should be read as quickly as possible to prevent a
-   * deadlock from occurring, or Process.waitFor() never returning (as the buffer is full, pausing the native
-   * process)</p>
-   *
-   * @param inputStream
-   *     InputStream to read from
-   * @param outputList
-   *     List<String> to write to, or null
-   */
-  public StreamGobbler(InputStream inputStream, List<String> outputList) {
-    reader = new BufferedReader(new InputStreamReader(inputStream));
-    writer = outputList;
-  }
+  private final OnLineListener listener;
+  private final Runnable onEnd;
 
   /**
    * <p>StreamGobbler constructor</p>
@@ -78,9 +62,10 @@ public class StreamGobbler extends Thread {
    * @param onLineListener
    *     OnLineListener callback
    */
-  public StreamGobbler(InputStream inputStream, OnLineListener onLineListener) {
+  StreamGobbler(InputStream inputStream, OnLineListener onLineListener, Runnable onEnd) {
     reader = new BufferedReader(new InputStreamReader(inputStream));
     listener = onLineListener;
+    this.onEnd = onEnd;
   }
 
   @Override public void run() {
@@ -88,21 +73,18 @@ public class StreamGobbler extends Thread {
     try {
       String line;
       while ((line = reader.readLine()) != null) {
-        if (writer != null) {
-          writer.add(line);
-        }
         if (listener != null) {
           listener.onLine(line);
         }
       }
     } catch (IOException e) {
-      // reader probably closed, expected exit condition
-    }
-
-    // make sure our stream is closed and resources will be freed
-    try {
-      reader.close();
-    } catch (IOException ignored) {
+      // Closed pipe, including forced shell shutdown.
+    } finally {
+      try {
+        reader.close();
+      } catch (IOException ignored) {
+      }
+      onEnd.run();
     }
   }
 
