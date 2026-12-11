@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.arp
@@ -95,11 +95,7 @@ class CommandExecutor @Inject constructor() {
         val console = console ?: return
         this.console = null
         if (!console.isClosed) {
-            try {
-                console.run("exit")
-            } finally {
-                console.close()
-            }
+            console.close()
         }
     }
 }
