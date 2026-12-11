@@ -180,15 +180,6 @@ android {
 
     }
 
-    applicationVariants.configureEach { variant ->
-
-        def abiVersion = variant.mergedFlavor.versionCode
-
-        variant.outputs.each { output ->
-            output.versionCodeOverride = abiVersion * 1000 + defaultConfig.versionCode
-        }
-    }
-
     ndkVersion = '28.2.13676358'
 
     buildFeatures {
@@ -209,6 +200,16 @@ android {
 
 }
 
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def baseVersionCode = android.defaultConfig.versionCode
+        variant.outputs.each { output ->
+            def abiVersion = output.versionCode.get()
+            output.versionCode.set(abiVersion * 1000 + baseVersionCode)
+        }
+    }
+}
 
 repositories {
     mavenCentral()
