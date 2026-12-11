@@ -4,6 +4,7 @@ import android.os.Handler;
 import android.os.HandlerThread;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.jrummyapps.android.shell.CommandResult;
 import com.jrummyapps.android.shell.Shell;
@@ -15,10 +16,15 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.io.DataOutputStream;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -108,6 +114,130 @@ public final class ShellLifecycleTest {
             if (childPid.get() > 0) android.os.Process.sendSignal(childPid.get(), 9);
             shell.close();
         }
+    }
+
+    @Test(timeout = 15000) public void watchdogUnblocksFullInputPipe() throws Exception {
+        Shell.Interactive shell = new Shell.Builder().setWatchdogTimeout(1).open();
+        Process process = (Process) field(shell, "process");
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicInteger callbacks = new AtomicInteger();
+        AtomicInteger exit = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        char[] padding = new char[256 * 1024];
+        Arrays.fill(padding, 'x');
+        Thread writer = new Thread(() -> {
+            try {
+                shell.addCommand(new String[]{"exec sleep 60", "echo " + new String(padding)},
+                        1, (code, status, output) -> {
+                            exit.set(status);
+                            callbacks.incrementAndGet();
+                            done.countDown();
+                        });
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        }, "Blocked shell writer fixture");
+        try {
+            writer.start();
+            assertTrue("Watchdog blocked behind stdin write", done.await(5, TimeUnit.SECONDS));
+            writer.join(3000);
+            assertFalse("Writer leaked", writer.isAlive());
+            assertNull(failure.get());
+            assertEquals(ShellExitCode.WATCHDOG_EXIT, exit.get());
+        } finally {
+            // Bypass the shell monitor so a failing regression can still release the pipe.
+            process.destroy();
+            writer.join(3000);
+            shell.close();
+        }
+        assertEquals("Duplicate terminal callbacks", 1, callbacks.get());
+        assertReleased(shell);
+    }
+
+    @Test(timeout = 15000) public void completedCommandDeadlineCannotKillNextCommand() throws Exception {
+        Shell.Interactive shell = new Shell.Builder().setWatchdogTimeout(30).open();
+        AtomicReference<Runnable> firstDeadline = new AtomicReference<>();
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1) {
+            @Override public ScheduledFuture<?> schedule(Runnable task, long delay, TimeUnit unit) {
+                firstDeadline.compareAndSet(null, task);
+                return super.schedule(task, delay, unit);
+            }
+        };
+        Field watchdog = Shell.Interactive.class.getDeclaredField("watchdog");
+        watchdog.setAccessible(true);
+        watchdog.set(shell, executor);
+        CountDownLatch firstDone = new CountDownLatch(1);
+        AtomicInteger secondCallbacks = new AtomicInteger();
+        AtomicInteger secondExit = new AtomicInteger();
+        try {
+            shell.addCommand(new String[]{"true"}, 1, (code, status, output) -> firstDone.countDown());
+            assertTrue(firstDone.await(5, TimeUnit.SECONDS));
+            shell.addCommand(new String[]{"exec sleep 60"}, 2, (code, status, output) -> {
+                secondExit.set(status);
+                secondCallbacks.incrementAndGet();
+            });
+            // Execute even though cancellation succeeded, simulating an already dispatched deadline.
+            assertNotNull(firstDeadline.get());
+            firstDeadline.get().run();
+            assertTrue("Stale deadline killed the next command", shell.isRunning());
+            assertEquals(0, secondCallbacks.get());
+        } finally {
+            shell.kill();
+            shell.close();
+            executor.shutdownNow();
+        }
+        assertEquals(1, secondCallbacks.get());
+        assertEquals(ShellExitCode.SHELL_DIED, secondExit.get());
+        assertTrue("Watchdog thread leaked", executor.awaitTermination(3, TimeUnit.SECONDS));
+        assertReleased(shell);
+    }
+
+    @Test(timeout = 20000) public void childRetainingInputCannotBlockSubmissionOrTimeout() throws Exception {
+        File pidFile = File.createTempFile("shell-child-", ".pid",
+                InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir());
+        Shell.Interactive shell = new Shell.Builder().setWatchdogTimeout(1).open();
+        Process process = (Process) field(shell, "process");
+        CountDownLatch done = new CountDownLatch(1);
+        AtomicInteger callbacks = new AtomicInteger();
+        AtomicInteger exit = new AtomicInteger();
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        char[] padding = new char[256 * 1024];
+        Arrays.fill(padding, 'x');
+        Thread writer = new Thread(() -> {
+            try {
+                shell.addCommand(new String[]{
+                        "sh -c 'echo $$ > \"" + pidFile.getAbsolutePath() + "\"; exec sleep 60'",
+                        "echo " + new String(padding)}, 1, (code, status, output) -> {
+                            exit.set(status);
+                            callbacks.incrementAndGet();
+                            done.countDown();
+                        });
+            } catch (Throwable error) {
+                failure.set(error);
+            }
+        }, "Child shell writer fixture");
+        try {
+            writer.start();
+            assertTrue("Child retaining stdin blocked timeout", done.await(5, TimeUnit.SECONDS));
+            writer.join(3000);
+            assertFalse("Writer leaked", writer.isAlive());
+            assertNull(failure.get());
+            assertEquals(ShellExitCode.WATCHDOG_EXIT, exit.get());
+            shell.close();
+            assertEquals("Duplicate terminal callbacks", 1, callbacks.get());
+            assertNull("Watchdog retained after timeout", field(shell, "watchdog"));
+        } finally {
+            if (pidFile.length() > 0) {
+                try (BufferedReader reader = new BufferedReader(new FileReader(pidFile))) {
+                    android.os.Process.sendSignal(Integer.parseInt(reader.readLine()), 9);
+                }
+            }
+            process.destroy();
+            writer.join(3000);
+            shell.close();
+            assertTrue("Child PID fixture retained", pidFile.delete());
+        }
+        assertReleased(shell);
     }
 
     @Test(timeout = 15000) public void failedWriteCompletesWithoutWaitingForWatchdog() throws Exception {

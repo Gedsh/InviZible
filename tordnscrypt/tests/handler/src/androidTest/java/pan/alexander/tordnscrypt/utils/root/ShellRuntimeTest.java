@@ -1,6 +1,7 @@
 package pan.alexander.tordnscrypt.utils.root;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
 
 import com.jrummyapps.android.shell.CommandResult;
 import com.jrummyapps.android.shell.Shell;
@@ -9,6 +10,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import java.util.Collections;
+import java.util.Arrays;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -21,6 +23,32 @@ import static org.junit.Assert.assertTrue;
 /** Exercises the vendored shell with real non-root processes and no network access. */
 @RunWith(AndroidJUnit4.class)
 public final class ShellRuntimeTest {
+    @Test public void commandBlocksPreserveStateHereDocumentsAndExitStatus() throws Exception {
+        String writableTemporaryDirectory = InstrumentationRegistry.getInstrumentation()
+                .getTargetContext().getCacheDir().getAbsolutePath();
+        try (Shell.Console console = new Shell.Console.Builder().setWatchdogTimeout(5).build()) {
+            CommandResult result = console.run("TMPDIR='" + writableTemporaryDirectory + "'",
+                    "shell_test_value=retained", "cd /",
+                    "cat <<'SHELL_TEST_END'\nhere document\nSHELL_TEST_END", "(exit 7)");
+            assertEquals(7, result.exitCode);
+            assertEquals(result.stderr.toString(), Collections.singletonList("here document"), result.stdout);
+            CommandResult next = console.run("echo \"$shell_test_value\"", "pwd");
+            assertEquals(0, next.exitCode);
+            assertEquals(Arrays.asList("retained", "/"), next.stdout);
+        }
+    }
+
+    @Test public void largeCommandBlockCompletesNormally() throws Exception {
+        char[] padding = new char[256 * 1024];
+        Arrays.fill(padding, 'x');
+        try (Shell.Console console = new Shell.Console.Builder().setWatchdogTimeout(5).build()) {
+            CommandResult result = console.run("true", "echo " + new String(padding));
+            assertEquals(0, result.exitCode);
+            assertEquals(Collections.singletonList(new String(padding)), result.stdout);
+            assertEquals(0, console.run("true").exitCode);
+        }
+    }
+
     @Test public void consoleSurvivesNonzeroExitAndCapturesStderr() throws Exception {
         try (Shell.Console console = new Shell.Console.Builder()
                 .setWatchdogTimeout(5).build()) {

@@ -38,6 +38,7 @@ import java.util.UUID;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Class providing functionality to execute commands in a (root) shell
@@ -173,7 +174,11 @@ public class Shell {
   private static class Command {
 
     private static int commandCounter = 0;
+    private static final int ACTIVE = 0;
+    private static final int FINISHED = 1;
+    private static final int TIMED_OUT = 2;
 
+    private final AtomicInteger completion = new AtomicInteger(ACTIVE);
     private final String[] commands;
     private final int code;
     private final OnCommandResultListener onCommandResultListener;
@@ -448,10 +453,15 @@ public class Shell {
         watchdog.setRemoveOnCancelPolicy(true);
       }
       final Command timedCommand = command;
+      final Process timedProcess = process;
       watchdogTask = watchdog.schedule(() -> {
-        synchronized (Interactive.this) {
-          if (command == timedCommand) {
-            terminate(ShellExitCode.WATCHDOG_EXIT);
+        if (timedCommand.completion.compareAndSet(Command.ACTIVE, Command.TIMED_OUT)) {
+          // Release a blocked stdin write before acquiring the shell monitor it holds.
+          timedProcess.destroy();
+          synchronized (Interactive.this) {
+            if (command == timedCommand) {
+              terminate(ShellExitCode.WATCHDOG_EXIT);
+            }
           }
         }
       }, watchdogTimeout, TimeUnit.SECONDS);
@@ -473,6 +483,12 @@ public class Shell {
 
     /** Must be called with this shell's monitor held. Complete state before notifying callers. */
     private void terminate(int exitCode) {
+      if (command != null) {
+        command.completion.compareAndSet(Command.ACTIVE, Command.FINISHED);
+        if (command.completion.get() == Command.TIMED_OUT) {
+          exitCode = ShellExitCode.WATCHDOG_EXIT;
+        }
+      }
       closed = true;
       stopWatchdog();
       if (watchdog != null) {
@@ -535,11 +551,15 @@ public class Shell {
             idle = false;
             this.command = command;
             startWatchdog();
+            // Parse the entire block before a child can inherit stdin and stop draining it.
+            // Braces preserve shell state; a subshell would lose assignments and directory changes.
+            stdin.write("{\n".getBytes("UTF-8"));
             for (String write : command.commands) {
               stdin.write((write + "\n").getBytes("UTF-8"));
             }
             stdin.write(("echo " + command.marker + " $?\n").getBytes("UTF-8"));
             stdin.write(("echo " + command.marker + " >&2\n").getBytes("UTF-8"));
+            stdin.write("}\n".getBytes("UTF-8"));
             stdin.flush();
           } catch (IOException e) {
             terminate(ShellExitCode.SHELL_DIED);
@@ -563,6 +583,10 @@ public class Shell {
     synchronized void processMarker() {
       if (command != null && command.marker.equals(lastMarkerStdout)
           && (command.marker.equals(lastMarkerStderr))) {
+        if (!command.completion.compareAndSet(Command.ACTIVE, Command.FINISHED)) {
+          terminate(ShellExitCode.WATCHDOG_EXIT);
+          return;
+        }
         Command completed = command;
         List<String> output = buffer;
         stopWatchdog();

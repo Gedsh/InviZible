@@ -9,9 +9,25 @@ Console stderr delivery, cancellation and result finalization share the completi
 lock. A blocked-append regression checks that cancellation preserves interruption,
 waits for an active append, and returns a detached buffer that queued callbacks
 cannot modify.
+Watchdog regressions fill a real shell input pipe and verify timeout recovery,
+one terminal callback, and process/reader cleanup. A deliberately replayed deadline
+from a completed command must leave the next command running.
+Command blocks are parsed as brace groups before execution. Regressions cover a
+foreground child retaining stdin during a large submission, writer and timeout
+completion before that child exits, successful large blocks, persistent assignments
+and working directories, here-documents and final exit status.
+The fixture explicitly terminates the child before checking process/reader balance;
+Java process destruction does not guarantee termination of descendants.
 Unused upstream APIs are removed rather than maintained; the separate libsuperuser
-library and its callers remain unchanged for device compatibility. Actual SU
-permission prompts and live NFLOG capture require separate root-device validation.
+library and its callers remain unchanged for device compatibility.
+
+`ShellRootRuntimeTest` runs only with the instrumentation argument
+`-e shellRootTests true` and verifies UID 0 from the app's own SU console.
+It covers persistent state, stderr, nonzero exits, large command blocks, timeout
+recovery while a child retains stdin, interruption, streaming without a watchdog,
+and process/reader/callback-thread cleanup. A separate root console terminates
+only the fixture's processes after timeout or cancellation. Root access must be
+granted to the test app; live NFLOG capture remains a separate integration check.
 
 The app uses built-in Kotlin with the Kotlin version pinned in the root build.
 Both Java and Kotlin instrumentation sources are explicitly registered from

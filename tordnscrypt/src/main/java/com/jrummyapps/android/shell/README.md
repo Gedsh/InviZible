@@ -24,6 +24,13 @@ handles exit itself, so callers no longer run `exit` as a command. Interruption 
 preserved and closes the affected console; other callers reopen it normally.
 Stderr appends and result finalization use the same completion lock; cancellation
 detaches the finished buffer and late callbacks cannot modify the returned result.
+Command completion and timeout atomically claim ownership. A winning timeout
+destroys the process before taking the shell monitor, releasing blocked input
+writes; a stale deadline cannot destroy the process used by the next command.
+Each command block, including its completion markers, is submitted inside braces.
+The shell parses the complete block before executing children, so a child cannot
+stop draining stdin halfway through submission. Braces keep assignments and working
+directory changes in the persistent shell; here-documents remain supported.
 
 The original copyright and Apache-2.0 license headers are retained. Existing
 project attribution is in `included_licenses/androidshell_license.txt` and the
