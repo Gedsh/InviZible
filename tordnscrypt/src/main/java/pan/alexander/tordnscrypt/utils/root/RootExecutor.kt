@@ -279,7 +279,6 @@ class RootExecutor @Inject constructor(
         try {
             console?.let { console ->
                 if (!console.isClosed) {
-                    console.run("exit")
                     console.close()
                 }
             }
