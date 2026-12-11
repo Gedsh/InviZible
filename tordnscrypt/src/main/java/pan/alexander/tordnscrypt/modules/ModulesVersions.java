@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.modules;
@@ -23,9 +23,6 @@ import android.content.Context;
 import android.content.Intent;
 
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
-
-import com.jrummyapps.android.shell.Shell;
-import com.jrummyapps.android.shell.ShellNotFoundException;
 
 import java.io.File;
 import java.util.ArrayList;
@@ -37,7 +34,6 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.root.RootCommands;
 
-import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 import static pan.alexander.tordnscrypt.utils.root.RootCommandsMark.DNSCRYPT_RUN_FRAGMENT_MARK;
 import static pan.alexander.tordnscrypt.utils.root.RootCommandsMark.I2PD_RUN_FRAGMENT_MARK;
 import static pan.alexander.tordnscrypt.utils.root.RootCommandsMark.TOR_RUN_FRAGMENT_MARK;
@@ -54,8 +50,6 @@ public class ModulesVersions {
     private String torVersion = "";
     private String itpdVersion = "";
 
-    private Shell.Console console;
-
     @Inject
     ModulesVersions(CoroutineExecutor executor) {
         this.executor = executor;
@@ -64,11 +58,8 @@ public class ModulesVersions {
     public void refreshVersions(final Context context) {
 
         executor.submit("ModulesVersions refreshVersions", () -> {
-            //openCommandShell();
-
             PathVars pathVars = App.getInstance().getDaggerComponent().getPathVars().get();
 
-            //checkModulesVersions(pathVars);
             checkModulesVersionsModern(context, pathVars);
 
             if (isBinaryFileAccessible(pathVars.getDNSCryptPath()) && !dnsCryptVersion.isEmpty()) {
@@ -83,7 +74,6 @@ public class ModulesVersions {
                 sendResult(context, itpdVersion, I2PD_RUN_FRAGMENT_MARK);
             }
 
-            //closeCommandShell();
             return null;
         });
     }
@@ -106,27 +96,6 @@ public class ModulesVersions {
         LocalBroadcastManager.getInstance(context).sendBroadcast(intent);
     }
 
-    private void checkModulesVersions(PathVars pathVars) {
-        if (console == null || console.isClosed()) {
-            return;
-        }
-
-        dnsCryptVersion = console.run(
-                "echo 'DNSCrypt_version'",
-                pathVars.getDNSCryptPath() + " --version")
-                .getStdout();
-
-        torVersion = console.run(
-                "echo 'Tor_version'",
-                pathVars.getTorPath() + " --version")
-                .getStdout();
-
-        itpdVersion = console.run(
-                "echo 'ITPD_version'",
-                pathVars.getITPDPath() + " --version")
-                .getStdout();
-    }
-
     private void checkModulesVersionsModern(Context context, PathVars pathVars) {
 
         List<String> dnsCryptOutput = new ProcessStarter(context.getApplicationInfo().nativeLibraryDir)
@@ -146,25 +115,6 @@ public class ModulesVersions {
         if (!itpdOutput.isEmpty()) {
             itpdVersion = "ITPD_version " + itpdOutput.get(0);
         }
-    }
-
-    private void openCommandShell() {
-        closeCommandShell();
-
-        try {
-            console = Shell.SH.getConsole();
-        } catch (ShellNotFoundException e) {
-            loge("ModulesStatus: SH shell not found!", e);
-        }
-    }
-
-    private void closeCommandShell() {
-
-        if (console != null && !console.isClosed()) {
-            console.run("exit");
-            console.close();
-        }
-        console = null;
     }
 
 }
