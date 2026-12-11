@@ -1,3 +1,10 @@
+The app uses built-in Kotlin with the Kotlin version pinned in the root build.
+Both Java and Kotlin instrumentation sources are explicitly registered from
+`tests/handler/src/androidTest/java`. `DnsRulesProgressParcelTest` checks parcel
+round trips for all download/update progress variants, including nullable URLs
+and sizes above the 32-bit range. Filepicker and native tests disable Kotlin
+because they contain only Java sources.
+
 `DnsRecordLocaleTest` verifies locale-independent DNS connection-record names under
 a Turkish default locale, preserving trimming, punycode decoding and null handling.
 The test restores the default locale and does not start a VPN or send DNS requests.

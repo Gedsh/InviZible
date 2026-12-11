@@ -67,6 +67,7 @@ if (baselineRef.isPresent()) {
 }
 
 android {
+    enableKotlin = false
     namespace = 'pan.alexander.tordnscrypt.nativetests'
     compileSdk 37
     ndkVersion = ndkPin

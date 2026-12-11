@@ -2,7 +2,6 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id 'com.android.application'
-    id 'kotlin-android'
     id 'com.google.devtools.ksp'
     id "kotlin-parcelize"
 }
@@ -168,6 +167,7 @@ android {
         }
         androidTest {
             java.srcDir 'tests/handler/src/androidTest/java'
+            kotlin.srcDir 'tests/handler/src/androidTest/java'
             manifest.srcFile 'tests/handler/src/androidTest/AndroidManifest.xml'
         }
     }
@@ -188,18 +188,17 @@ android {
         resValues = true
     }
 
-    kotlin {
-        compilerOptions {
-            jvmTarget = JvmTarget.JVM_17
-        }
-    }
-
-    ksp {
-        arg("dagger.fastInit", "enabled")
-    }
-
 }
 
+kotlin {
+    compilerOptions {
+        jvmTarget = JvmTarget.JVM_17
+    }
+}
+
+ksp {
+    arg("dagger.fastInit", "enabled")
+}
 
 androidComponents {
     onVariants(selector().all()) { variant ->
@@ -230,9 +229,9 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
     androidTestImplementation "androidx.work:work-testing:${rootProject.ext.work_version}"
-    androidTestCompileOnly files(providers.provider {
-        android.bootClasspath.collect {
-            new File(it.parentFile, 'optional/android.test.mock.jar')
+    androidTestCompileOnly files(androidComponents.sdkComponents.bootClasspath.map { classpath ->
+        classpath.collect {
+            new File(it.asFile.parentFile, 'optional/android.test.mock.jar')
         }.findAll { it.isFile() }
     })
     androidTestImplementation 'androidx.test.espresso:espresso-core:3.7.0'
