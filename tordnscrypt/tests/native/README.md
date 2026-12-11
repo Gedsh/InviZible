@@ -1,3 +1,12 @@
+`ShellRuntimeTest` exercises the vendored `android-shell` 1.0.1 sources using real
+non-root shells: stdout, stderr, nonzero exit codes, subsequent commands,
+interactive callbacks, and console closure/reopening. The import preserves shell
+behavior and migrates only the legacy annotation imports to AndroidX. The external
+android-shell AAR and Jetifier flag are removed; the separate libsuperuser library
+and its existing callers are retained for device compatibility. These tests do not
+request root or use the network. Known failure-callback and cancellation/cleanup
+defects are left for separate fixes.
+
 The app uses built-in Kotlin with the Kotlin version pinned in the root build.
 Both Java and Kotlin instrumentation sources are explicitly registered from
 `tests/handler/src/androidTest/java`. `DnsRulesProgressParcelTest` checks parcel
