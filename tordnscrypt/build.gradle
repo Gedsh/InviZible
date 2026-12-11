@@ -10,7 +10,7 @@ plugins {
 android {
     compileSdkVersion 37
 
-    namespace 'pan.alexander.tordnscrypt'
+    namespace = 'pan.alexander.tordnscrypt'
 
     flavorDimensions = ["version", "processor"]
 
@@ -80,7 +80,7 @@ android {
     buildTypes {
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -130,11 +130,11 @@ android {
         }
     }
 
-    ndkVersion '28.2.13676358'
+    ndkVersion = '28.2.13676358'
 
     buildFeatures {
-        viewBinding true
-        buildConfig true
+        viewBinding = true
+        buildConfig = true
     }
 
     kotlin {

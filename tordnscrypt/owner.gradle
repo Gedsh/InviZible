@@ -14,7 +14,7 @@ keystoreProperties.load(new FileInputStream(keystorePropertiesFile))
 android {
     compileSdkVersion 37
 
-    namespace 'pan.alexander.tordnscrypt'
+    namespace = 'pan.alexander.tordnscrypt'
 
     flavorDimensions = ["version", "processor"]
 
@@ -39,37 +39,37 @@ android {
             applicationId "pan.alexander.tordnscrypt.stable"
             versionName "7.6.0"
             dimension = 'version'
-            signingConfig signingConfigs.stablesign
+            signingConfig = signingConfigs.stablesign
             resValue 'string', 'package_name', applicationId
-            dependenciesInfo.includeInApk false
-            dependenciesInfo.includeInBundle false
+            dependenciesInfo.includeInApk = false
+            dependenciesInfo.includeInBundle = false
         }
 
         pro {
             applicationId "pan.alexander.tordnscrypt.stable"
             versionName "7.6.0"
             dimension = 'version'
-            signingConfig signingConfigs.stablesign
+            signingConfig = signingConfigs.stablesign
             resValue 'string', 'package_name', applicationId
-            dependenciesInfo.includeInApk false
-            dependenciesInfo.includeInBundle false
+            dependenciesInfo.includeInApk = false
+            dependenciesInfo.includeInBundle = false
         }
 
         beta {
             applicationId "pan.alexander.tordnscrypt"
             versionName "2.7.8"
             dimension = 'version'
-            signingConfig signingConfigs.betasign
+            signingConfig = signingConfigs.betasign
             resValue 'string', 'package_name', applicationId
-            dependenciesInfo.includeInApk false
-            dependenciesInfo.includeInBundle false
+            dependenciesInfo.includeInApk = false
+            dependenciesInfo.includeInBundle = false
         }
 
         google_play {
             applicationId "pan.alexander.tordnscrypt.gp"
             versionName "7.6.0"
             dimension = 'version'
-            signingConfig signingConfigs.stablesign
+            signingConfig = signingConfigs.stablesign
             resValue 'string', 'package_name', applicationId
             resValue 'string', 'gp_property', keystoreProperties['gpPublicKey']
         }
@@ -133,14 +133,14 @@ android {
         debug {
             minifyEnabled false
             //noinspection NotShrinkingResources
-            shrinkResources false
+            shrinkResources = false
             multiDexEnabled = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.betasign
+            signingConfig = signingConfigs.betasign
         }
         release {
             minifyEnabled true
-            shrinkResources true
+            shrinkResources = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
@@ -189,11 +189,11 @@ android {
         }
     }
 
-    ndkVersion '28.2.13676358'
+    ndkVersion = '28.2.13676358'
 
     buildFeatures {
-        viewBinding true
-        buildConfig true
+        viewBinding = true
+        buildConfig = true
     }
 
     kotlin {

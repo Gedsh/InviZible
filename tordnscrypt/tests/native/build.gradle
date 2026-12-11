@@ -39,7 +39,7 @@ abstract class StageVpnTestSources extends DefaultTask {
 }
 
 def appBuild = file('../../build.gradle').text
-def pinnedNdk = appBuild =~ /ndkVersion\s+['"]([^'"]+)['"]/
+def pinnedNdk = appBuild =~ /ndkVersion\s*=\s*['"]([^'"]+)['"]/
 if (!pinnedNdk.find()) {
     throw new GradleException('Pin ndkVersion in tordnscrypt/build.gradle before building native tests')
 }
@@ -67,9 +67,9 @@ if (baselineRef.isPresent()) {
 }
 
 android {
-    namespace 'pan.alexander.tordnscrypt.nativetests'
+    namespace = 'pan.alexander.tordnscrypt.nativetests'
     compileSdk 37
-    ndkVersion ndkPin
+    ndkVersion = ndkPin
     buildFeatures { buildConfig = true }
     defaultConfig {
         minSdk sanitized ? 27 : 23
@@ -88,7 +88,7 @@ android {
     externalNativeBuild {
         cmake {
             path 'src/main/cpp/CMakeLists.txt'
-            version '3.22.1'
+            version = '3.22.1'
             buildStagingDirectory rootProject.file('.externalNativeBuild/native-tests')
         }
     }
