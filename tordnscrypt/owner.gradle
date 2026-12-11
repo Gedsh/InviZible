@@ -227,7 +227,7 @@ dependencies {
     google_playImplementation 'com.android.billingclient:billing:8.0.0'
     testImplementation 'junit:junit:4.13.2'
     androidTestImplementation 'androidx.test.ext:junit:1.3.0'
-    androidTestImplementation "androidx.work:work-testing:$work_version"
+    androidTestImplementation "androidx.work:work-testing:${rootProject.ext.work_version}"
     androidTestCompileOnly files(providers.provider {
         android.bootClasspath.collect {
             new File(it.parentFile, 'optional/android.test.mock.jar')
@@ -241,9 +241,9 @@ dependencies {
     implementation project(':filepicker')
 
     //DI
-    implementation "com.google.dagger:dagger:$dagger_version"
-    ksp "com.google.dagger:dagger-compiler:$dagger_version"
+    implementation "com.google.dagger:dagger:${rootProject.ext.dagger_version}"
+    ksp "com.google.dagger:dagger-compiler:${rootProject.ext.dagger_version}"
 
     //Persistent Work Manager
-    implementation "androidx.work:work-runtime-ktx:$work_version"
+    implementation "androidx.work:work-runtime-ktx:${rootProject.ext.work_version}"
 }
