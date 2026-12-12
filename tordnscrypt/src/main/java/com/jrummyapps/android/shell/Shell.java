@@ -946,18 +946,17 @@ public class Shell {
       try {
         isCommandRunning = true;
 
-        Shell.Builder shellBuilder = new Shell.Builder();
-        shellBuilder.setShell(builder.shell);
-        shellBuilder.setHandler(new Handler(callbackThread.getLooper()));
-        shellBuilder.setWatchdogTimeout(builder.watchdogTimeout);
-
-        shellBuilder.setOnStderrLineListener(line -> {
-          synchronized (callbackThread) {
-            if (isCommandRunning && stderr != null) {
-              stderr.add(line);
-            }
-          }
-        });
+        Shell.Builder shellBuilder = new Shell.Builder()
+            .setShell(builder.shell)
+            .setHandler(new Handler(callbackThread.getLooper()))
+            .setWatchdogTimeout(builder.watchdogTimeout)
+            .setOnStderrLineListener(line -> {
+              synchronized (callbackThread) {
+                if (isCommandRunning && stderr != null) {
+                  stderr.add(line);
+                }
+              }
+            });
 
         shell = shellBuilder.open(commandResultListener);
 
