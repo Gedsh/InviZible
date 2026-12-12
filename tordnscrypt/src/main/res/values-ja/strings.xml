@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"bridges.torproject.orgから取得したブリッジ:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"保存"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"閉じる"</string>
-    <string name="pref_fast_unlock_host_wrong">"ホスト名が間違っています！"</string>
+    <string name="pref_fast_unlock_host_wrong">ホスト名が間違っています！</string>
     <string name="pref_fast_theme">テーマを選択</string>
     <string name="pref_fast_language">言語を選択</string>
     <string name="pref_fast_block_http">"http接続をブロック"</string>
