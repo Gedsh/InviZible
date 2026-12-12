@@ -12,6 +12,9 @@ Console stderr delivery, cancellation and result finalization share the completi
 lock. A blocked-append regression checks that cancellation preserves interruption,
 waits for an active append, and returns a detached buffer that queued callbacks
 cannot modify.
+Output uses plain ArrayLists protected by the shell lifecycle monitor (stdout)
+and the console completion monitor (stderr); completed lists are detached before
+being handed to callers.
 Watchdog regressions fill a real shell input pipe and verify timeout recovery,
 one terminal callback, and process/reader cleanup. A deliberately replayed deadline
 from a completed command must leave the next command running.

@@ -545,7 +545,7 @@ public class Shell {
             if (command.onCommandResultListener != null) {
               // no reason to store the output if we don't have an OnCommandResultListener.
               // user should catch the output with an OnLineListener in this case.
-              buffer = Collections.synchronizedList(new ArrayList<String>());
+              buffer = new ArrayList<>();
             }
 
             idle = false;
@@ -985,7 +985,7 @@ public class Shell {
       }
       synchronized (callbackThread) {
         isCommandRunning = true;
-        stderr = Collections.synchronizedList(new ArrayList<String>());
+        stderr = new ArrayList<>();
       }
       shell.addCommand(commands, 0, commandResultListener);
       waitForCommandFinished();
