@@ -608,7 +608,11 @@ public class Shell {
      */
     synchronized void processLine(String line, StreamGobbler.OnLineListener listener) {
       if (listener != null) {
-        dispatchCallback(() -> listener.onLine(line));
+        if (handler == null) {
+          listener.onLine(line);
+        } else {
+          dispatchCallback(() -> listener.onLine(line));
+        }
       }
     }
 

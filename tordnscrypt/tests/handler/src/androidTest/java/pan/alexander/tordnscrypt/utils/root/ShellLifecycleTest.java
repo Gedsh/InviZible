@@ -413,7 +413,9 @@ public final class ShellLifecycleTest {
     @Test(timeout = 15000) public void streamingShellDeliversLinesWithoutResultBufferOrWatchdog() throws Exception {
         CountDownLatch lines = new CountDownLatch(2);
         AtomicInteger received = new AtomicInteger();
+        AtomicReference<Thread> listenerThread = new AtomicReference<>();
         Shell.Interactive shell = new Shell.Builder().setOnStdoutLineListener(line -> {
+            listenerThread.set(Thread.currentThread());
             if (line.equals("first") || line.equals("second")) received.incrementAndGet();
             lines.countDown();
         }).addCommand("echo first; echo second").open();
@@ -421,6 +423,8 @@ public final class ShellLifecycleTest {
             assertTrue(lines.await(5, TimeUnit.SECONDS));
             assertTrue(shell.waitForIdle());
             assertEquals(2, received.get());
+            assertSame(field(shell, "stdout"), listenerThread.get());
+            assertEquals(0, field(shell, "callbacks"));
             assertNull(field(shell, "buffer"));
             assertNull(field(shell, "watchdog"));
         } finally {
