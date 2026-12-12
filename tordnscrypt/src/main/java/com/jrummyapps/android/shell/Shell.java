@@ -173,7 +173,6 @@ public class Shell {
    */
   private static class Command {
 
-    private static int commandCounter = 0;
     private static final int ACTIVE = 0;
     private static final int FINISHED = 1;
     private static final int TIMED_OUT = 2;
@@ -188,7 +187,7 @@ public class Shell {
       this.commands = commands;
       this.code = code;
       this.onCommandResultListener = onCommandResultListener;
-      this.marker = UUID.randomUUID().toString() + String.format("-%08x", ++commandCounter);
+      this.marker = UUID.randomUUID().toString();
     }
   }
 
