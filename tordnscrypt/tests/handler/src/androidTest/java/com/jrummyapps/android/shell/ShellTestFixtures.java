@@ -17,4 +17,31 @@ public final class ShellTestFixtures {
         builder.shell = executable;
         return builder.build();
     }
+
+    public static final class CleanupShell extends Shell.Interactive {
+        private final Runnable beforeClose;
+        public int closeCalls;
+        public int killCalls;
+
+        public CleanupShell(Runnable beforeClose) {
+            super(new Shell.Builder(), null);
+            this.beforeClose = beforeClose;
+        }
+
+        @Override public void close() {
+            closeCalls++;
+            beforeClose.run();
+            super.close();
+        }
+
+        @Override public synchronized void kill() {
+            killCalls++;
+            super.kill();
+        }
+
+        public void dispose() {
+            super.kill();
+            super.close();
+        }
+    }
 }

@@ -29,6 +29,14 @@ and process/reader/callback-thread cleanup. A separate root console terminates
 only the fixture's processes after timeout or cancellation. Root access must be
 granted to the test app; live NFLOG capture remains a separate integration check.
 
+`NflogShellShutdownTest` uses real non-root shell processes and a virtual clock to
+check the ten-second cleanup deadline, cancellation (including a parent timeout),
+graceful closure and failures during stopping or closing. NFLOG shutdown releases
+its shell in `finally`, force-terminates it when needed and atomically clears only
+the reference it owns. Regressions also cover failure of the initial stop attempt
+and a replacement shell published during cleanup. These tests do not start NFLOG
+capture, change firewall rules or request root.
+
 The app uses built-in Kotlin with the Kotlin version pinned in the root build.
 Both Java and Kotlin instrumentation sources are explicitly registered from
 `tests/handler/src/androidTest/java`. `DnsRulesProgressParcelTest` checks parcel

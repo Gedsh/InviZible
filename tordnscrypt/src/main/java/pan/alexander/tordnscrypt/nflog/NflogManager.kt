@@ -43,12 +43,13 @@ import pan.alexander.tordnscrypt.utils.logger.Logger.logw
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPN.LINES_IN_DNS_QUERY_RAW_RECORDS
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Named
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val ATTEMPTS_TO_OPEN_NFLOG = 5
 private const val ATTEMPTS_TO_CLOSE_NFLOG = 5
-private const val TIMEOUT_TO_CLOSE_NFLOG_SEC = 10
 private const val NFLOG_LIB = "libnflog.so"
 private const val NFLOG_PID_FILE_NAME = "nflog.pid"
 
@@ -97,8 +98,7 @@ class NflogManager @Inject constructor(
         }
     }
 
-    @Volatile
-    private var nflogShell: Shell.Interactive? = null
+    private val nflogShell = AtomicReference<Shell.Interactive?>()
 
     @Volatile
     private var handlerThread: HandlerThread? = null
@@ -135,15 +135,20 @@ class NflogManager @Inject constructor(
 
             nflogActive = false
 
-            killNflog()
-
-            closeNflogShell() //Waits for the nflog to close and than releases resources
-
-            stopNflogHandlerThread()
-
-            clearRealTimeLogs()
+            try {
+                killNflog()
+            } finally {
+                try {
+                    closeNflogShell()
+                } finally {
+                    stopNflogHandlerThread()
+                    clearRealTimeLogs()
+                }
+            }
 
             logi("Nflog stopped")
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loge("NflogManager stopNflog", e)
         }
@@ -163,14 +168,14 @@ class NflogManager @Inject constructor(
             runCatching {
 
                 if (attempts > 0) {
-                    delay(attempts * 1000L)
+                    delay((attempts * 1000L).milliseconds)
                 }
 
                 startNfLogHandlerThread()
 
-                delay(1000)
+                delay(1000.milliseconds)
 
-                val complete = nflogShell?.waitForIdle() //Waits for nflog to stop
+                val complete = nflogShell.get()?.waitForIdle() //Waits for nflog to stop
 
                 if (complete != false) {
                     attempts++
@@ -198,27 +203,12 @@ class NflogManager @Inject constructor(
 
     }
 
-    //Waits for the nflog to close and than releases resources
     private suspend fun closeNflogShell() {
+        val shell = nflogShell.get() ?: return
         try {
-            nflogShell?.let { shell ->
-
-                withTimeout(TIMEOUT_TO_CLOSE_NFLOG_SEC * 1000L) {
-                    while (shell.isRunning && !shell.isIdle) {
-                        delay(100)
-                        killNflog()
-                    }
-                }
-
-                if (shell.isIdle) {
-                    shell.close()
-                } else {
-                    loge("NflogManager failed to close shell")
-                }
-            }
-            nflogShell = null
-        } catch (e: Exception) {
-            loge("NflogManager closeNflogShell", e)
+            shutdownNflogShell(shell, ::killNflog)
+        } finally {
+            nflogShell.compareAndSet(shell, null)
         }
     }
 
@@ -226,18 +216,18 @@ class NflogManager @Inject constructor(
         handlerThread = object : HandlerThread("Nflog handler thread") {
             override fun run() {
                 try {
-                    nflogShell = Shell.Builder()
+                    nflogShell.set(Shell.Builder()
                         .useSU()
                         .setOnStdoutLineListener {
                             handleConnectionRecordLine(it)
                         }
                         .addCommand(getNflogStartCommand())
-                        .open()
+                        .open())
                     nflogActive = true
                 } catch (e: Exception) {
                     loge("NflogManager startNfLogHandlerThread", e)
                 } finally {
-                    if (nflogShell?.isRunning != true || nflogShell?.isIdle != false) {
+                    if (nflogShell.get()?.isRunning != true || nflogShell.get()?.isIdle != false) {
                         handlerThread?.quitSafely()
                     }
                 }
@@ -262,7 +252,7 @@ class NflogManager @Inject constructor(
 
         val pid = readNflogPidFile()
 
-        if (nflogShell?.isIdle != false && pid.isEmpty()) {
+        if (nflogShell.get()?.isIdle != false && pid.isEmpty()) {
             return
         }
 
@@ -271,7 +261,7 @@ class NflogManager @Inject constructor(
         do {
 
             if (attempt > 0) {
-                delay(attempt * 100L)
+                delay((attempt * 100L).milliseconds)
             }
 
             val command = if (attempt < 2) {
@@ -284,21 +274,21 @@ class NflogManager @Inject constructor(
 
             attempt++
 
-            if (nflogShell?.isIdle == false || result.stdout.contains(NFLOG_LIB)) {
-                delay(attempt * 100L)
+            if (nflogShell.get()?.isIdle == false || result.stdout.contains(NFLOG_LIB)) {
+                delay((attempt * 100L).milliseconds)
             }
 
-            if ((nflogShell?.isIdle == false || result.stdout.contains(NFLOG_LIB))
+            if ((nflogShell.get()?.isIdle == false || result.stdout.contains(NFLOG_LIB))
                 && attempt < ATTEMPTS_TO_CLOSE_NFLOG
             ) {
                 logw("Attempt $attempt to kill nflog failed")
             }
 
-        } while ((nflogShell?.isIdle == false || result.stdout.contains(NFLOG_LIB))
+        } while ((nflogShell.get()?.isIdle == false || result.stdout.contains(NFLOG_LIB))
             && attempt < ATTEMPTS_TO_CLOSE_NFLOG
         )
 
-        if (nflogShell?.isIdle == false) {
+        if (nflogShell.get()?.isIdle == false) {
             loge("Failed to kill Nflog")
         }
     }
