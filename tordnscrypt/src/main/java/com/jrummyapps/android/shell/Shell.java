@@ -544,9 +544,8 @@ public class Shell {
             for (String write : command.commands) {
               stdin.write((write + "\n").getBytes(StandardCharsets.UTF_8));
             }
-            stdin.write(("echo " + command.marker + " $?\n").getBytes(StandardCharsets.UTF_8));
-            stdin.write(("echo " + command.marker + " >&2\n").getBytes(StandardCharsets.UTF_8));
-            stdin.write("}\n".getBytes(StandardCharsets.UTF_8));
+            stdin.write(("echo " + command.marker + " $?\necho " + command.marker + " >&2\n}\n")
+                .getBytes(StandardCharsets.UTF_8));
             stdin.flush();
           } catch (IOException e) {
             terminate(ShellExitCode.SHELL_DIED);

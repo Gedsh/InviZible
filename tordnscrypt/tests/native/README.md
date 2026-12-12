@@ -33,7 +33,8 @@ Watchdog regressions fill a real shell input pipe and verify timeout recovery,
 one terminal callback, and process/reader cleanup. A deliberately replayed deadline
 from a completed command must leave the next command running.
 Command blocks use UUID-only completion markers and are parsed as brace groups
-before execution. Regressions cover a
+before execution. Both marker commands and the closing brace are encoded and
+written together, preserving their order and final exit status. Regressions cover a
 foreground child retaining stdin during a large submission, writer and timeout
 completion before that child exits, successful large blocks, persistent assignments
 and working directories, here-documents and final exit status.
