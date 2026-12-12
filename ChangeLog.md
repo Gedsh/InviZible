@@ -1560,3 +1560,12 @@
 * Multiple fixes and optimizations for VPN mode.
 * Fixed the display of apps from the work profile.
 * Fixes and optimizations.
+
+**InviZible Pro beta 2.7.9**
+* Updated Tor to version 4.9.18.
+* Updated Tor lyrebird obfuscating proxy to version 0.10.1.
+* Updated Tor snowflake obfuscating proxy to version 2.15.4.
+* Updated Tor default bridges and geoip.
+* Improved UX for the Excluded Sites and Excluded Apps features.
+* Updated Spanish, Italian and Persian translation.
+* Multiple fixes and optimizations.
