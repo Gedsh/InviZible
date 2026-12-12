@@ -24,6 +24,13 @@ handles exit itself, so callers no longer run `exit` as a command. Interruption 
 preserved and closes the affected console; other callers reopen it normally.
 Stderr appends and result finalization use the same completion lock; cancellation
 detaches the finished buffer and late callbacks cannot modify the returned result.
+Collected stdout and stderr share a per-command budget of 1,048,576 characters
+(excluding line separators) and 8,192 lines, checked before queuing stderr
+callbacks. Overflow terminates the shell with `OUTPUT_LIMIT_EXCEEDED` (-6) and
+returns empty stdout/stderr instead of partial results. Callers reopen the closed
+console normally. Readers also reject lines longer than the character budget plus
+64 characters reserved for completion markers, including unterminated lines.
+NFLOG streaming has no aggregate budget; the per-line guard still applies.
 Command completion and timeout atomically claim ownership. A winning timeout
 destroys the process before taking the shell monitor, releasing blocked input
 writes; a stale deadline cannot destroy the process used by the next command.

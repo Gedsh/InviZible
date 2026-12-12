@@ -45,6 +45,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class Shell {
 
+  static final int MAX_OUTPUT_CHARS = 1024 * 1024;
+  static final int MAX_OUTPUT_LINES = 8192;
+
   static final String[] AVAILABLE_TEST_COMMANDS = new String[]{"echo -BOC-", "id"};
 
   /**
@@ -366,6 +369,8 @@ public class Shell {
     volatile String lastMarkerStderr;
     volatile Command command;
     private volatile List<String> buffer;
+    private int outputChars;
+    private int outputLines;
     private volatile boolean idle = true; // read/write only synchronized
     private volatile boolean closed = true;
     private volatile int callbacks;
@@ -498,7 +503,8 @@ public class Shell {
         process.destroy();
       }
       Command failed = command;
-      List<String> output = buffer;
+      List<String> output = exitCode == ShellExitCode.OUTPUT_LIMIT_EXCEEDED
+          ? Collections.emptyList() : buffer;
       List<Command> pending = new ArrayList<>(commands);
       command = null;
       buffer = null;
@@ -535,6 +541,8 @@ public class Shell {
         commands.remove(0);
 
         buffer = null;
+        outputChars = 0;
+        outputLines = 0;
         lastExitCode = 0;
         lastMarkerStdout = null;
         lastMarkerStderr = null;
@@ -627,6 +635,24 @@ public class Shell {
       }
     }
 
+    /** Called under the shell monitor before retaining output or queuing line callbacks. */
+    private boolean reserveOutput(String line) {
+      if (buffer == null) {
+        return true;
+      }
+      if (outputLines == MAX_OUTPUT_LINES || line.length() > MAX_OUTPUT_CHARS - outputChars) {
+        outputLimitExceeded();
+        return false;
+      }
+      outputLines++;
+      outputChars += line.length();
+      return true;
+    }
+
+    private synchronized void outputLimitExceeded() {
+      terminate(ShellExitCode.OUTPUT_LIMIT_EXCEEDED);
+    }
+
     /**
      * Increase callback counter
      */
@@ -708,6 +734,9 @@ public class Shell {
               }
 
               if (contentPart != null) {
+                if (!reserveOutput(contentPart)) {
+                  return;
+                }
                 addBuffer(contentPart);
                 processLine(contentPart, onStdoutLineListener);
               }
@@ -724,7 +753,7 @@ public class Shell {
               }
             }
           }
-        }, this::streamEnded);
+        }, this::streamEnded, this::outputLimitExceeded);
         stderr = new StreamGobbler(process.getErrorStream(), new StreamGobbler.OnLineListener() {
 
           @Override public void onLine(String line) {
@@ -743,6 +772,9 @@ public class Shell {
               }
 
               if (contentPart != null) {
+                if (onStderrLineListener != null && !reserveOutput(contentPart)) {
+                  return;
+                }
                 processLine(contentPart, onStderrLineListener);
               }
 
@@ -752,7 +784,7 @@ public class Shell {
               }
             }
           }
-        }, this::streamEnded);
+        }, this::streamEnded, this::outputLimitExceeded);
 
         // start gobbling and write our commands to the shell
         stdout.start();
@@ -989,6 +1021,10 @@ public class Shell {
       shell.addCommand(commands, 0, commandResultListener);
       waitForCommandFinished();
       synchronized (callbackThread) {
+        if (exitCode == ShellExitCode.OUTPUT_LIMIT_EXCEEDED) {
+          stdout = Collections.emptyList();
+          stderr = Collections.emptyList();
+        }
         CommandResult result = new CommandResult(stdout, stderr, exitCode);
         stderr = null;
         stdout = null;
@@ -1037,7 +1073,8 @@ public class Shell {
           }
         }
       }
-      if (exitCode == ShellExitCode.WATCHDOG_EXIT || exitCode == ShellExitCode.SHELL_DIED) {
+      if (exitCode == ShellExitCode.WATCHDOG_EXIT || exitCode == ShellExitCode.SHELL_DIED
+          || exitCode == ShellExitCode.OUTPUT_LIMIT_EXCEEDED) {
         close();
       }
     }

@@ -32,4 +32,6 @@ public interface ShellExitCode {
 
   int SHELL_NOT_FOUND = -5;
 
+  int OUTPUT_LIMIT_EXCEEDED = -6;
+
 }

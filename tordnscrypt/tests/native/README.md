@@ -9,6 +9,13 @@ failures through a test-only console subclass. No root or network access is requ
 another consumer closes it or a command times out, and retains a healthy console's
 shell state. It uses real non-root shells in the shared-console cache, restores
 the previous cache entry and checks process/reader/callback-thread cleanup.
+`ShellOutputLimitTest` covers the shared stdout/stderr character and line limits,
+empty-line floods, oversized unterminated lines, exact boundaries and budget reset.
+Overflow must report `OUTPUT_LIMIT_EXCEEDED` with empty output, close the console,
+complete queued commands once and release processes, readers and callback threads.
+A stalled Handler regression checks that stderr is bounded before callbacks run.
+Streaming remains exempt from aggregate limits; reader regressions preserve
+Unicode, CR/LF/CRLF separators and a final line without a newline.
 Streaming line listeners without a Handler run directly on the output reader,
 avoiding a Runnable allocation per line; tests verify delivery on that reader
 without callback accounting, a result buffer or a watchdog.
