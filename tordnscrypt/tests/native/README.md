@@ -5,6 +5,9 @@ failures, failed writes, timeout without a Handler, rejected callback posts,
 cancellation and failed initialization. Tests check process/reader/callback-thread
 cleanup and watchdog reuse without idle polling. ARP regressions inject close
 failures through a test-only console subclass. No root or network access is requested.
+Graceful shell closure waits for the existing lifecycle notification with a
+one-second deadline rather than polling. A blocking exit-trap regression verifies
+that the deadline still forces termination and releases the readers.
 `CommandExecutorTest` verifies that ARP reacquires a closed shared console after
 another consumer closes it or a command times out, and retains a healthy console's
 shell state. It uses real non-root shells in the shared-console cache, restores

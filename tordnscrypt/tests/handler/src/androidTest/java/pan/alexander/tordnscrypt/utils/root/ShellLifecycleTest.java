@@ -410,6 +410,28 @@ public final class ShellLifecycleTest {
         }
     }
 
+    @Test(timeout = 15000) public void gracefulCloseDeadlineTerminatesBlockedExitTrap() throws Exception {
+        File marker = File.createTempFile("shell-exit-trap-", ".txt",
+                InstrumentationRegistry.getInstrumentation().getTargetContext().getCacheDir());
+        Shell.Interactive shell = new Shell.Builder().setWatchdogTimeout(5).open();
+        try {
+            shell.addCommand(new String[]{"trap 'echo closing > \"" + marker.getAbsolutePath()
+                    + "\"; read exit_signal' EXIT"}, 1, null);
+            assertTrue(shell.waitForIdle());
+            assertTrue(shell.isIdle());
+            long start = System.nanoTime();
+            shell.close();
+            assertTrue("Graceful close exceeded its deadline",
+                    System.nanoTime() - start < TimeUnit.SECONDS.toNanos(5));
+            assertTrue("Exit trap did not run", marker.length() > 0);
+        } finally {
+            shell.kill();
+            shell.close();
+            assertTrue(marker.delete());
+        }
+        assertReleased(shell);
+    }
+
     @Test(timeout = 15000) public void streamingShellDeliversLinesWithoutResultBufferOrWatchdog() throws Exception {
         CountDownLatch lines = new CountDownLatch(2);
         AtomicInteger received = new AtomicInteger();

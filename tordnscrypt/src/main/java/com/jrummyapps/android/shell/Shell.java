@@ -23,6 +23,7 @@ package com.jrummyapps.android.shell;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
+import android.util.Log;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.WorkerThread;
@@ -30,6 +31,7 @@ import androidx.annotation.WorkerThread;
 import java.io.Closeable;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedList;
@@ -96,6 +98,7 @@ public class Shell {
      *
      * @return The {@link Console} instance for running commands in a root shell.
      * @throws ShellNotFoundException
+     *     If a root console cannot be opened.
      */
     @WorkerThread
     public static Console getConsole() throws ShellNotFoundException {
@@ -117,7 +120,7 @@ public class Shell {
         return console.run(commands);
       } catch (ShellNotFoundException e) {
         return new CommandResult(
-            Collections.<String>emptyList(), Collections.<String>emptyList(), ShellExitCode.SHELL_NOT_FOUND);
+            Collections.emptyList(), Collections.emptyList(), ShellExitCode.SHELL_NOT_FOUND);
       }
     }
 
@@ -199,7 +202,7 @@ public class Shell {
    */
   public static class Builder {
 
-    private List<Command> commands = new LinkedList<>();
+    private final List<Command> commands = new LinkedList<>();
     private StreamGobbler.OnLineListener onStdoutLineListener;
     private StreamGobbler.OnLineListener onStderrLineListener;
     private Handler handler;
@@ -250,25 +253,7 @@ public class Shell {
      * @return This Builder object for method chaining
      */
     public Builder addCommand(String command) {
-      return addCommand(command, 0, null);
-    }
-
-    /**
-     * <p>Add a command to execute, with a callback to be called on completion</p>
-     *
-     * <p>The thread on which the callback executes is dependent on various factors, see {@link Shell.Interactive}
-     * for further details</p>
-     *
-     * @param command
-     *     Command to execute
-     * @param code
-     *     User-defined value passed back to the callback
-     * @param onCommandResultListener
-     *     Callback to be called on completion
-     * @return This Builder object for method chaining
-     */
-    private Builder addCommand(String command, int code, OnCommandResultListener onCommandResultListener) {
-      commands.add(new Command(new String[]{command}, code, onCommandResultListener));
+      commands.add(new Command(new String[]{command}, 0, null));
       return this;
     }
 
@@ -345,12 +330,10 @@ public class Shell {
    * <p>An interactive shell - initially created with {@link Shell.Builder} - that executes blocks of commands you
    * supply in the background, optionally calling callbacks as each block completes.</p>
    *
-   * <p>Though this function uses background threads to gobble stdout and stderr so a deadlock does not occur if the
-   * shell produces massive output, the output is still stored in a List, and as such doing something like <em>'ls
-   * -lR /'</em> will probably have you run out of memory when using a {@link Shell.OnCommandResultListener}. A
-   * work-around is to not supply this callback, but using (only)
-   * {@link Shell.Builder#setOnStdoutLineListener(StreamGobbler.OnLineListener)}. This way, an internal buffer will
-   * not be created and wasting your memory.</p>
+   * <p>Command result callbacks collect bounded output. Exceeding the shared character or line budget closes
+   * the shell with {@link ShellExitCode#OUTPUT_LIMIT_EXCEEDED}. Using only
+   * {@link Shell.Builder#setOnStdoutLineListener(StreamGobbler.OnLineListener)} streams output without
+   * allocating a result buffer or applying an aggregate budget.</p>
    *
    * <p>Consoles use a private Handler thread. NFLOG streams lines directly on the output reader;
    * callbacks must return promptly so they do not block the shell's output.</p>
@@ -404,17 +387,14 @@ public class Shell {
         // Allow up to 60 seconds for SuperSU/Superuser dialog, then enable the user-specified timeout for all
         // subsequent operations
         watchdogTimeout = 60;
-        commands.add(0, new Command(Shell.AVAILABLE_TEST_COMMANDS, 0, new OnCommandResultListener() {
-
-          @Override public void onCommandResult(int commandCode, int exitCode, List<String> output) {
-            if ((exitCode == ShellExitCode.SUCCESS) &&
-                !Shell.parseAvailableResult(output, Shell.SU.isSU(shell))) {
-              // shell is up, but it's brain-damaged
-              exitCode = ShellExitCode.SHELL_EXEC_FAILED;
-            }
-            watchdogTimeout = builder.watchdogTimeout;
-            onCommandResultListener.onCommandResult(0, exitCode, output);
+        commands.add(0, new Command(Shell.AVAILABLE_TEST_COMMANDS, 0, (commandCode, exitCode, output) -> {
+          if ((exitCode == ShellExitCode.SUCCESS) &&
+              !Shell.parseAvailableResult(output, Shell.SU.isSU(shell))) {
+            // shell is up, but it's brain-damaged
+            exitCode = ShellExitCode.SHELL_EXEC_FAILED;
           }
+          watchdogTimeout = builder.watchdogTimeout;
+          onCommandResultListener.onCommandResult(0, exitCode, output);
         }));
       }
 
@@ -560,13 +540,13 @@ public class Shell {
             startWatchdog();
             // Parse the entire block before a child can inherit stdin and stop draining it.
             // Braces preserve shell state; a subshell would lose assignments and directory changes.
-            stdin.write("{\n".getBytes("UTF-8"));
+            stdin.write("{\n".getBytes(StandardCharsets.UTF_8));
             for (String write : command.commands) {
-              stdin.write((write + "\n").getBytes("UTF-8"));
+              stdin.write((write + "\n").getBytes(StandardCharsets.UTF_8));
             }
-            stdin.write(("echo " + command.marker + " $?\n").getBytes("UTF-8"));
-            stdin.write(("echo " + command.marker + " >&2\n").getBytes("UTF-8"));
-            stdin.write("}\n".getBytes("UTF-8"));
+            stdin.write(("echo " + command.marker + " $?\n").getBytes(StandardCharsets.UTF_8));
+            stdin.write(("echo " + command.marker + " >&2\n").getBytes(StandardCharsets.UTF_8));
+            stdin.write("}\n".getBytes(StandardCharsets.UTF_8));
             stdin.flush();
           } catch (IOException e) {
             terminate(ShellExitCode.SHELL_DIED);
@@ -636,17 +616,17 @@ public class Shell {
     }
 
     /** Called under the shell monitor before retaining output or queuing line callbacks. */
-    private boolean reserveOutput(String line) {
+    private boolean rejectExcessOutput(String line) {
       if (buffer == null) {
-        return true;
+        return false;
       }
       if (outputLines == MAX_OUTPUT_LINES || line.length() > MAX_OUTPUT_CHARS - outputChars) {
         outputLimitExceeded();
-        return false;
+        return true;
       }
       outputLines++;
       outputChars += line.length();
-      return true;
+      return false;
     }
 
     private synchronized void outputLimitExceeded() {
@@ -705,83 +685,74 @@ public class Shell {
     /**
      * Internal call that launches the shell, starts gobbling, and starts executing commands. See
      * {@link Shell.Interactive}
-     *
-     * @return Opened successfully ?
      */
-    private synchronized boolean open() {
+    private synchronized void open() {
       try {
-        // setup our process, retrieve stdin stream, and stdout/stderr gobblers
+        // Set up the process, stdin stream and stdout/stderr gobblers.
         process = Runtime.getRuntime().exec(shell);
         stdin = new DataOutputStream(process.getOutputStream());
-        stdout = new StreamGobbler(process.getInputStream(), new StreamGobbler.OnLineListener() {
+        stdout = new StreamGobbler(process.getInputStream(), line -> {
+          synchronized (Interactive.this) {
+            if (command == null) {
+              return;
+            }
 
-          @Override public void onLine(String line) {
-            synchronized (Interactive.this) {
-              if (command == null) {
+            String contentPart = line;
+            String markerPart = null;
+
+            int markerIndex = line.indexOf(command.marker);
+            if (markerIndex == 0) {
+              contentPart = null;
+              markerPart = line;
+            } else if (markerIndex > 0) {
+              contentPart = line.substring(0, markerIndex);
+              markerPart = line.substring(markerIndex);
+            }
+
+            if (contentPart != null) {
+              if (rejectExcessOutput(contentPart)) {
                 return;
               }
+              addBuffer(contentPart);
+              processLine(contentPart, onStdoutLineListener);
+            }
 
-              String contentPart = line;
-              String markerPart = null;
-
-              int markerIndex = line.indexOf(command.marker);
-              if (markerIndex == 0) {
-                contentPart = null;
-                markerPart = line;
-              } else if (markerIndex > 0) {
-                contentPart = line.substring(0, markerIndex);
-                markerPart = line.substring(markerIndex);
+            if (markerPart != null) {
+              try {
+                lastExitCode = Integer.parseInt(markerPart.substring(command.marker.length() + 1), 10);
+              } catch (Exception e) {
+                Log.e("Shell", "Cannot parse shell completion status", e);
               }
-
-              if (contentPart != null) {
-                if (!reserveOutput(contentPart)) {
-                  return;
-                }
-                addBuffer(contentPart);
-                processLine(contentPart, onStdoutLineListener);
-              }
-
-              if (markerPart != null) {
-                try {
-                  lastExitCode = Integer.valueOf(markerPart.substring(command.marker.length() + 1), 10);
-                } catch (Exception e) {
-                  // this really shouldn't happen
-                  e.printStackTrace();
-                }
-                lastMarkerStdout = command.marker;
-                processMarker();
-              }
+              lastMarkerStdout = command.marker;
+              processMarker();
             }
           }
         }, this::streamEnded, this::outputLimitExceeded);
-        stderr = new StreamGobbler(process.getErrorStream(), new StreamGobbler.OnLineListener() {
+        stderr = new StreamGobbler(process.getErrorStream(), line -> {
+          synchronized (Interactive.this) {
+            if (command == null) {
+              return;
+            }
 
-          @Override public void onLine(String line) {
-            synchronized (Interactive.this) {
-              if (command == null) {
+            String contentPart = line;
+
+            int markerIndex = line.indexOf(command.marker);
+            if (markerIndex == 0) {
+              contentPart = null;
+            } else if (markerIndex > 0) {
+              contentPart = line.substring(0, markerIndex);
+            }
+
+            if (contentPart != null) {
+              if (onStderrLineListener != null && rejectExcessOutput(contentPart)) {
                 return;
               }
+              processLine(contentPart, onStderrLineListener);
+            }
 
-              String contentPart = line;
-
-              int markerIndex = line.indexOf(command.marker);
-              if (markerIndex == 0) {
-                contentPart = null;
-              } else if (markerIndex > 0) {
-                contentPart = line.substring(0, markerIndex);
-              }
-
-              if (contentPart != null) {
-                if (onStderrLineListener != null && !reserveOutput(contentPart)) {
-                  return;
-                }
-                processLine(contentPart, onStderrLineListener);
-              }
-
-              if (markerIndex >= 0) {
-                lastMarkerStderr = command.marker;
-                processMarker();
-              }
+            if (markerIndex >= 0) {
+              lastMarkerStderr = command.marker;
+              processMarker();
             }
           }
         }, this::streamEnded, this::outputLimitExceeded);
@@ -793,11 +764,8 @@ public class Shell {
         closed = false;
 
         runNextCommand();
-
-        return true;
       } catch (IOException e) {
         terminate(ShellExitCode.SHELL_WRONG_UID);
-        return false;
       }
     }
 
@@ -808,10 +776,17 @@ public class Shell {
       try {
         if (completed && isRunning()) {
           try {
-            stdin.write("exit\n".getBytes("UTF-8"));
+            stdin.write("exit\n".getBytes(StandardCharsets.UTF_8));
             stdin.flush();
-            for (int attempt = 0; attempt < 100 && isRunning(); attempt++) {
-              Thread.sleep(10);
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            synchronized (idleSync) {
+              while (isRunning()) {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                  break;
+                }
+                TimeUnit.NANOSECONDS.timedWait(idleSync, remaining);
+              }
             }
           } catch (InterruptedException e) {
             interrupted = true;
@@ -883,8 +858,7 @@ public class Shell {
     }
 
     /**
-     * <p>Wait for idle state. As this is a blocking call, you should not call it from the main UI thread. If you do
-     * so and debug mode is enabled, this method will intentionally crash your app.</p>
+     * <p>Wait for idle state. This is a blocking call and must run off the main UI thread.</p>
      *
      * <p>If not interrupted, this method will not return until all commands have finished executing. Note that this
      * does not necessarily mean that all the callbacks have fired yet.</p>
@@ -915,7 +889,6 @@ public class Shell {
         }
 
         if ((handler != null) &&
-            (handler.getLooper() != null) &&
             (handler.getLooper() != Looper.myLooper())) {
           // If the callbacks are posted to a different thread than this one, we can wait until all callbacks have
           // called before returning. If we don't use a Handler at all, the callbacks are already called before we
@@ -945,7 +918,7 @@ public class Shell {
    */
   public static class Console implements Closeable {
 
-    private Shell.Interactive shell;
+    private final Shell.Interactive shell;
     final HandlerThread callbackThread;
     List<String> stdout;
     List<String> stderr;
@@ -979,12 +952,10 @@ public class Shell {
         shellBuilder.setHandler(new Handler(callbackThread.getLooper()));
         shellBuilder.setWatchdogTimeout(builder.watchdogTimeout);
 
-        shellBuilder.setOnStderrLineListener(new StreamGobbler.OnLineListener() {
-          @Override public void onLine(String line) {
-            synchronized (callbackThread) {
-              if (isCommandRunning && stderr != null) {
-                stderr.add(line);
-              }
+        shellBuilder.setOnStderrLineListener(line -> {
+          synchronized (callbackThread) {
+            if (isCommandRunning && stderr != null) {
+              stderr.add(line);
             }
           }
         });
@@ -1088,25 +1059,13 @@ public class Shell {
       int watchdogTimeout;
 
       /**
-       * Set shell binary to use. Usually "sh" or "su", do not use a full path unless you have a good
-       * reason to
-       *
-       * @param shell
-       *     Shell to use
-       * @return This Builder object for method chaining
-       */
-      private Builder setShell(String shell) {
-        this.shell = shell;
-        return this;
-      }
-
-      /**
        * Convenience function to set "su" as used shell
        *
        * @return This Builder object for method chaining
        */
       public Builder useSU() {
-        return setShell("su");
+        shell = "su";
+        return this;
       }
 
       /**

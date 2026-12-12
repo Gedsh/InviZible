@@ -22,6 +22,8 @@ Each shell reuses a scheduler with one cancellable deadline per command, no peri
 polling and no queued timeout while idle; NFLOG creates no scheduler. Console close
 handles exit itself, so callers no longer run `exit` as a command. Interruption is
 preserved and closes the affected console; other callers reopen it normally.
+Graceful exit uses the existing lifecycle notification with a one-second deadline,
+without polling or an additional timer thread.
 Stderr appends and result finalization use the same completion lock; cancellation
 detaches the finished buffer and late callbacks cannot modify the returned result.
 Collected stdout and stderr share a per-command budget of 1,048,576 characters
