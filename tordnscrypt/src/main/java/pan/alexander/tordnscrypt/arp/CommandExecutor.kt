@@ -64,7 +64,9 @@ class CommandExecutor @Inject constructor() {
     fun execRoot(command: String): MutableList<String> {
         val result = mutableListOf<String>()
 
-        console ?: openCommandShell()
+        if (console?.isClosed != false) {
+            openCommandShell()
+        }
 
         val console = console ?: return result
 

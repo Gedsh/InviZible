@@ -5,6 +5,10 @@ failures, failed writes, timeout without a Handler, rejected callback posts,
 cancellation and failed initialization. Tests check process/reader/callback-thread
 cleanup and watchdog reuse without idle polling. ARP regressions inject close
 failures through a test-only console subclass. No root or network access is requested.
+`CommandExecutorTest` verifies that ARP reacquires a closed shared console after
+another consumer closes it or a command times out, and retains a healthy console's
+shell state. It uses real non-root shells in the shared-console cache, restores
+the previous cache entry and checks process/reader/callback-thread cleanup.
 Streaming line listeners without a Handler run directly on the output reader,
 avoiding a Runnable allocation per line; tests verify delivery on that reader
 without callback accounting, a result buffer or a watchdog.
