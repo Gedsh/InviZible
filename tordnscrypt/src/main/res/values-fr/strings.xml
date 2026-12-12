@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"Vos nouvelles passerelles de bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Sauvegarder"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Fermer"</string>
-    <string name="pref_fast_unlock_host_wrong">nom d\'hôte erroné!</string>
+    <string name="pref_fast_unlock_host_wrong">"nom d'hôte erroné!"</string>
     <string name="pref_fast_theme">Sélectionner un thème</string>
     <string name="pref_fast_language">Sélectionner une langue</string>
     <string name="pref_fast_block_http">"Bloquer l'http"</string>

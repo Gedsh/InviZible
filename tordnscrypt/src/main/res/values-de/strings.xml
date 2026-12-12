@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">Deine neuen Brücken von bridges.torproject.org:</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Speichern"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">Schließen</string>
-    <string name="pref_fast_unlock_host_wrong">Falscher Hostname!</string>
+    <string name="pref_fast_unlock_host_wrong">"Falscher Hostname!"</string>
     <string name="pref_fast_theme">Thema auswählen</string>
     <string name="pref_fast_language">Sprache auswählen</string>
     <string name="pref_fast_block_http">"HTTP blockieren"</string>
