@@ -68,11 +68,11 @@
     <string name="message_no_root_used">You can use InviZible Pro with local VPN mode, or applications with own proxy or local VPN feature in proxy mode.</string>
     <string name="message_no_root_used_kitkat">You can use InviZible Pro with applications with own proxy or local VPN feature in proxy mode.</string>
     <string name="write_file_error">Save file Error!</string>
-    <string name="drawer_menu_commonSettings">Common Settings</string>
+    <string name="drawer_menu_commonSettings">General Settings</string>
     <string name="drawer_menu_DNSSettings">DNSCrypt Settings</string>
     <string name="drawer_menu_TorSettings">Tor Settings</string>
     <string name="drawer_menu_I2PDSettings">I2P Settings</string>
-    <string name="drawer_menu_fastSettings">Fast Settings</string>
+    <string name="drawer_menu_fastSettings">Quick Settings</string>
     <string name="drawer_menu_backup">Backup &amp; Restore</string>
     <string name="drawer_menu_about">About</string>
     <string name="drawer_menu_help">Logs</string>
@@ -235,7 +235,7 @@
     <string name="notification_exec_root_commands">Executing Root commands…</string>
     <string name="notification_connecting">Connecting…</string>
     <string name="notification_waiting_network">Waiting for network…</string>
-    <string name="notification_internet_blocked_message">Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in Common Settings.</string>
+    <string name="notification_internet_blocked_message">Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in General Settings.</string>
     <string name="tvSettings_text">Please wait…</string>
     <string name="toastSettings_saved">Settings saved</string>
     <string name="pref_dnscrypt_global_settings_categ">Global settings</string>
@@ -445,7 +445,7 @@
     <string name="pref_routing_clearnet_app">Apps to bypass InviZible</string>
     <string name="country_select_select_all">Select All</string>
     <string name="country_select_unselect_all">Remove Selection</string>
-    <string name="pref_itpd_common">Common settings</string>
+    <string name="pref_itpd_common">General settings</string>
     <string name="pref_itpd_com_incom_connect">Incoming connections</string>
     <string name="pref_itpd_com_port" translatable="false">Incoming port</string>
     <string name="pref_itpd_com_port_summ">Port to listen for incoming connections (default: auto (random)).</string>
@@ -521,9 +521,9 @@
     <string name="helper_dnscrypt_stopped">Looks like DNSCrypt was killed by android system. Your internet connection was restored. Check device Settings!</string>
     <string name="helper_tor_stopped">Looks like Tor was killed by android system. Your internet connection was restored. Check device Settings!</string>
     <string name="helper_itpd_stopped">Looks like I2P was killed by android system. Check device Settings!</string>
-    <string name="helper_dnscrypt_no_internet">Looks like DNSCrypt can\'t connect to the internet. You can try to choose another DNSCrypt servers. Please find them in MENU -&gt; Fast Settings -&gt; Select DNSCrypt servers</string>
+    <string name="helper_dnscrypt_no_internet">Looks like DNSCrypt can\'t connect to the internet. You can try to choose another DNSCrypt servers. Please find them in MENU -&gt; Quick Settings -&gt; Select DNSCrypt servers</string>
     <string name="helper_tor_check_proxy">You have configured to use the Socks5 proxy, but the proxy doesn\'t seem to be running. Please check your settings!</string>
-    <string name="helper_tor_use_bridges">Looks like Tor can\'t connect to the internet. ISP may blocks Tor connections. You can try to use Tor Bridges. Please find them in MENU -&gt; Fast Settings -&gt; Bridges</string>
+    <string name="helper_tor_use_bridges">Looks like Tor can\'t connect to the internet. ISP may blocks Tor connections. You can try to use Tor Bridges. Please find them in MENU -&gt; Quick Settings -&gt; Bridges</string>
     <string name="action_mode_child_lock">Child Lock</string>
     <string name="action_mode_dialog_message_lock">You can lock control of this application. Please enter password, or use previous.</string>
     <string name="action_mode_dialog_message_unlock">Please enter password.</string>
