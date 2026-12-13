@@ -19,8 +19,10 @@ import android.net.LinkAddress;
 import android.net.LinkProperties;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkRequest;
 import android.net.RouteInfo;
 import android.os.Handler;
+import android.os.Build;
 import android.os.Looper;
 import android.os.Message;
 import android.os.Parcel;
@@ -329,21 +331,26 @@ public final class ModulesReceiverLinkPropertiesTest {
     }
 
     private static NetworkCapabilities capabilities() {
-        try {
-            return NetworkCapabilities.class.getConstructor().newInstance();
-        } catch (ReflectiveOperationException error) {
-            throw new AssertionError("Cannot construct NetworkCapabilities fixture", error);
-        }
+        return capabilities(new NetworkRequest.Builder());
     }
 
     private static NetworkCapabilities capabilities(int transport) {
-        NetworkCapabilities result = capabilities();
+        return capabilities(new NetworkRequest.Builder().addTransportType(transport));
+    }
+
+    @SuppressWarnings("deprecation")
+    private static NetworkCapabilities capabilities(NetworkRequest.Builder builder) {
+        Parcel parcel = Parcel.obtain();
         try {
-            NetworkCapabilities.class.getMethod("addTransportType", int.class)
-                    .invoke(result, transport);
-            return result;
-        } catch (ReflectiveOperationException error) {
-            throw new AssertionError("Cannot set NetworkCapabilities transport", error);
+            // API 23-27 include a Parcelable class header; API 28+ write capabilities directly.
+            builder.build().writeToParcel(parcel, 0);
+            parcel.setDataPosition(0);
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+                return parcel.readParcelable(NetworkCapabilities.class.getClassLoader());
+            }
+            return NetworkCapabilities.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
         }
     }
 
@@ -530,12 +537,10 @@ public final class ModulesReceiverLinkPropertiesTest {
         for (boolean vpnTransport : new boolean[]{false, true}) {
             for (boolean notVpn : new boolean[]{false, true}) {
                 try (Fixture fixture = new Fixture(false, null)) {
-                    NetworkCapabilities supplied = vpnTransport
-                            ? capabilities(NetworkCapabilities.TRANSPORT_VPN) : capabilities();
-                    if (!notVpn) {
-                        NetworkCapabilities.class.getMethod("removeCapability", int.class)
-                                .invoke(supplied, NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
-                    }
+                    NetworkRequest.Builder builder = new NetworkRequest.Builder();
+                    if (vpnTransport) builder.addTransportType(NetworkCapabilities.TRANSPORT_VPN);
+                    if (!notVpn) builder.removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN);
+                    NetworkCapabilities supplied = capabilities(builder);
                     assertEquals(notVpn, supplied.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN));
                     assertEquals(vpnTransport, supplied.hasTransport(NetworkCapabilities.TRANSPORT_VPN));
                     fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, supplied));

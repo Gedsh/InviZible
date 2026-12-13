@@ -14,14 +14,11 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.ap;
 
-import static pan.alexander.tordnscrypt.utils.Constants.EXTENDED_AP_INTERFACE_RANGE;
-import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_3G_INTERFACE_NAMES;
-import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_AP_INTERFACE_RANGE;
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_ETHERNET_INTERFACE_NAME;
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_ETHERNET_INTERFACE_NAMES;
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_USB_INTERFACE_TETHER_NAMES;
@@ -30,17 +27,11 @@ import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_USB_MODEM_INTER
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_VPN_ADDRESS;
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_VPN_INTERFACE_NAME;
 import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_WIFI_INTERFACE_NAME;
-import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_WIFI_INTERFACE_NAMES;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.logi;
-import static pan.alexander.tordnscrypt.utils.logger.Logger.logw;
 
-import android.content.Context;
-import android.net.wifi.WifiManager;
 import android.os.Build;
-import android.util.Pair;
 
-import java.lang.reflect.Method;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
 import java.net.SocketException;
@@ -49,15 +40,11 @@ import java.util.List;
 
 import javax.inject.Inject;
 
-import pan.alexander.tordnscrypt.utils.enums.AccessPointState;
 
 public class InternetSharingChecker {
 
-    private static final String WIFI_AP_ADDRESSES_RANGE_EXTENDED = "192.168.0.0/16";
-
     private static final String NO_INTERFACE = "";
 
-    private static volatile String apInterfaceNameFromReceiver;
     private static volatile String usbModemInterfaceNameFromReceiver;
 
     private String wifiAPAddressesRange = "192.168.43.0/24";
@@ -72,18 +59,24 @@ public class InternetSharingChecker {
     private String usbModemInterfaceName = STANDARD_USB_MODEM_INTERFACE_NAME;
     private String ethernetInterfaceName = STANDARD_ETHERNET_INTERFACE_NAME;
 
-    private final Context context;
+    private final LocalNetworkRepository localNetworks;
+    private LocalIpv4Interface hotspotInterface;
 
     @Inject
-    public InternetSharingChecker(Context context) {
-        this.context = context;
+    public InternetSharingChecker(LocalNetworkRepository localNetworks) {
+        this.localNetworks = localNetworks;
     }
 
     public void updateData() {
 
-        Pair<String, String> wifiInterfaceNameToAddressExtended = null;
-        boolean gsmInternetIsUp = false;
-        Pair<String, String> wifiInterfaceNameToAddressFuzzy = null;
+        LocalNetworkState localState = localNetworks.getState();
+        LocalIpv4Interface hotspot = localState.getHotspot();
+        hotspotInterface = hotspot;
+        apIsOn = hotspot != null;
+        if (hotspot != null) {
+            wifiAPInterfaceName = hotspot.getName();
+            wifiAPAddressesRange = hotspot.getSubnet();
+        }
         boolean isLessAndroidR = Build.VERSION.SDK_INT <= Build.VERSION_CODES.Q;
 
         try {
@@ -121,27 +114,9 @@ public class InternetSharingChecker {
                     checkEthernetAvailable(networkInterface);
                 }
 
-                if (apInterfaceNameFromReceiver != null
-                        && !apInterfaceNameFromReceiver.equals(NO_INTERFACE)) {
-                    checkApInterfaceFromReceiver(networkInterface);
-                }
-
                 if (usbModemInterfaceNameFromReceiver != null
                         && !usbModemInterfaceNameFromReceiver.equals(NO_INTERFACE)) {
                     checkUsbInterfaceFromReceiver(networkInterface);
-                }
-
-                if (!apIsOn && apInterfaceNameFromReceiver == null) {
-                    checkWiFiAccessPointAvailableStandard(networkInterface);
-                }
-                if (wifiInterfaceNameToAddressExtended == null && apInterfaceNameFromReceiver == null) {
-                    wifiInterfaceNameToAddressExtended = checkWiFiAccessPointAvailableExtended(networkInterface);
-                }
-                if (!gsmInternetIsUp) {
-                    gsmInternetIsUp = check3GIsUp(networkInterface);
-                }
-                if (wifiInterfaceNameToAddressFuzzy == null && apInterfaceNameFromReceiver == null) {
-                    wifiInterfaceNameToAddressFuzzy = checkWiFiIsUp(networkInterface);
                 }
 
                 if (!usbTetherOn && usbModemInterfaceNameFromReceiver == null) {
@@ -151,24 +126,6 @@ public class InternetSharingChecker {
                     checkUsbModemAvailableExtended(networkInterface);
                 }
 
-            }
-
-            boolean performExtendedCheck = false;
-            if (!apIsOn && apInterfaceNameFromReceiver == null) {
-                performExtendedCheck = checkApOn() != AccessPointState.STATE_OFF;
-            }
-
-            if (!apIsOn && performExtendedCheck && wifiInterfaceNameToAddressExtended != null) {
-                apIsOn = true;
-                wifiAPInterfaceName = wifiInterfaceNameToAddressExtended.first;
-                wifiAPAddressesRange = wifiInterfaceNameToAddressExtended.second;
-            }
-
-            if (!apIsOn && performExtendedCheck && gsmInternetIsUp
-                    && wifiInterfaceNameToAddressFuzzy != null) {
-                apIsOn = true;
-                wifiAPInterfaceName = wifiInterfaceNameToAddressFuzzy.first;
-                wifiAPAddressesRange = wifiInterfaceNameToAddressFuzzy.second;
             }
 
             String logEntry = " \nWiFi Access point is " + (apIsOn ? "ON" : "OFF") + "\n" +
@@ -196,26 +153,6 @@ public class InternetSharingChecker {
         }
     }
 
-    private void checkApInterfaceFromReceiver(NetworkInterface networkInterface) {
-        String interfaceName = networkInterface.getName();
-        if (interfaceName.matches(apInterfaceNameFromReceiver)) {
-
-            for (Enumeration<InetAddress> enumIpAddr = networkInterface.getInetAddresses();
-                 enumIpAddr.hasMoreElements(); ) {
-                InetAddress inetAddress = enumIpAddr.nextElement();
-                String hostAddress = inetAddress.getHostAddress();
-
-                if (hostAddress != null && isNotIPv6Address(hostAddress) && isInetAddress(hostAddress)) {
-                    apIsOn = true;
-                    wifiAPInterfaceName = apInterfaceNameFromReceiver;
-                    wifiAPAddressesRange = hostAddress.replaceAll("\\.\\d+$", ".0/24");
-                    logi("Receiver WiFi AP interface name " + wifiAPInterfaceName);
-                    return;
-                }
-            }
-        }
-    }
-
     private void checkUsbInterfaceFromReceiver(NetworkInterface networkInterface) {
         String interfaceName = networkInterface.getName();
         if (interfaceName.matches(usbModemInterfaceNameFromReceiver)) {
@@ -234,70 +171,6 @@ public class InternetSharingChecker {
                 }
             }
         }
-    }
-
-    private void checkWiFiAccessPointAvailableStandard(NetworkInterface networkInterface) {
-        for (Enumeration<InetAddress> enumIpAddr = networkInterface.getInetAddresses();
-             enumIpAddr.hasMoreElements(); ) {
-            InetAddress inetAddress = enumIpAddr.nextElement();
-            String hostAddress = inetAddress.getHostAddress();
-
-            if (hostAddress != null && hostAddress.contains(STANDARD_AP_INTERFACE_RANGE)) {
-                apIsOn = true;
-                wifiAPInterfaceName = networkInterface.getName();
-                logi("Standard WiFi AP interface name " + wifiAPInterfaceName);
-                return;
-            }
-        }
-    }
-
-    private Pair<String, String> checkWiFiAccessPointAvailableExtended(NetworkInterface networkInterface) {
-
-        String interfaceName = networkInterface.getName();
-        if (interfaceName.equals(STANDARD_WIFI_INTERFACE_NAME)
-                || interfaceName.equals(STANDARD_ETHERNET_INTERFACE_NAME)) {
-            return null;
-        }
-
-        for (Enumeration<InetAddress> enumIpAddr = networkInterface.getInetAddresses();
-             enumIpAddr.hasMoreElements(); ) {
-            InetAddress inetAddress = enumIpAddr.nextElement();
-            String hostAddress = inetAddress.getHostAddress();
-
-            if (hostAddress != null && hostAddress.contains(EXTENDED_AP_INTERFACE_RANGE)) {
-                return new Pair<>(networkInterface.getName(), WIFI_AP_ADDRESSES_RANGE_EXTENDED);
-            }
-        }
-        return null;
-    }
-
-    private boolean check3GIsUp(NetworkInterface networkInterface) {
-        String interfaceName = networkInterface.getName();
-        for (String interfaceName3g : STANDARD_3G_INTERFACE_NAMES) {
-            if (interfaceName.matches(interfaceName3g.replace("+", "\\d+"))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private Pair<String, String> checkWiFiIsUp(NetworkInterface networkInterface) {
-        String interfaceName = networkInterface.getName();
-        for (String interfaceNameWiFi : STANDARD_WIFI_INTERFACE_NAMES) {
-            if (interfaceName.matches(interfaceNameWiFi.replace("+", "\\d+"))) {
-                for (Enumeration<InetAddress> enumIpAddr = networkInterface.getInetAddresses();
-                     enumIpAddr.hasMoreElements(); ) {
-                    InetAddress inetAddress = enumIpAddr.nextElement();
-                    String hostAddress = inetAddress.getHostAddress();
-
-                    if (hostAddress != null && isNotIPv6Address(hostAddress)) {
-                        return new Pair<>(interfaceName, hostAddress);
-                    }
-                }
-                return null;
-            }
-        }
-        return null;
     }
 
     private void checkUsbModemAvailableStandard(NetworkInterface networkInterface) {
@@ -366,43 +239,15 @@ public class InternetSharingChecker {
     }
 
     public int checkApOn() {
-
-        int result = AccessPointState.STATE_UNKNOWN;
-
-        if (apInterfaceNameFromReceiver != null) {
-            if (apInterfaceNameFromReceiver.isEmpty()) {
-                result = AccessPointState.STATE_OFF;
-            } else {
-                result = AccessPointState.STATE_ON;
-            }
-            return result;
-        }
-
-        try {
-            WifiManager wifiManager = (WifiManager) context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
-            Method method = null;
-            if (wifiManager != null) {
-                method = wifiManager.getClass().getDeclaredMethod("isWifiApEnabled");
-                method.setAccessible(true);
-            }
-
-            if (method != null) {
-                Object on = method.invoke(wifiManager);
-                if (on != null && (Boolean) on) {
-                    result = AccessPointState.STATE_ON;
-                } else {
-                    result = AccessPointState.STATE_OFF;
-                }
-            }
-        } catch (Exception e) {
-            logw("InternetSharingChecker checkApOn exception", e);
-        }
-
-        return result;
+        return localNetworks.getState().getHotspotState();
     }
 
     public boolean isApOn() {
         return apIsOn;
+    }
+
+    public LocalIpv4Interface getHotspotInterface() {
+        return hotspotInterface;
     }
 
     public boolean isUsbTetherOn() {
@@ -440,27 +285,11 @@ public class InternetSharingChecker {
     public void setTetherInterfaceName(List<String> interfaceNames) {
 
         if (interfaceNames == null) {
-            apInterfaceNameFromReceiver = null;
             usbModemInterfaceNameFromReceiver = null;
             return;
         }
 
         boolean found = false;
-        outer: for (String interfaceName: interfaceNames) {
-            for (String interfaceNameWiFi : STANDARD_WIFI_INTERFACE_NAMES) {
-                if (interfaceName.matches(interfaceNameWiFi.replace("+", "\\d+"))) {
-                    apInterfaceNameFromReceiver = interfaceName;
-                    found = true;
-                    break outer;
-                }
-            }
-        }
-        if (!found) {
-            apIsOn = false;
-            apInterfaceNameFromReceiver = NO_INTERFACE;
-        }
-
-        found = false;
         outer: for (String interfaceName: interfaceNames) {
             for (String interfaceNameUsb : STANDARD_USB_INTERFACE_TETHER_NAMES) {
                 if (interfaceName.matches(interfaceNameUsb.replace("+", "\\d+"))) {
@@ -477,7 +306,6 @@ public class InternetSharingChecker {
     }
 
     public static void resetTetherInterfaceNames() {
-        apInterfaceNameFromReceiver = null;
         usbModemInterfaceNameFromReceiver = null;
     }
 

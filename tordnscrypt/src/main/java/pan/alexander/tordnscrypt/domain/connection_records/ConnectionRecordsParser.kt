@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_records
@@ -35,6 +35,7 @@ import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.Constants
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
+import pan.alexander.tordnscrypt.vpn.VpnUtils
 import java.text.SimpleDateFormat
 import java.util.*
 import javax.inject.Inject
@@ -80,14 +81,6 @@ class ConnectionRecordsParser @Inject constructor(
 
         val fixTTL =
             modulesStatus.isFixTTL && modulesStatus.mode == OperationMode.ROOT_MODE && !modulesStatus.isUseModulesWithRoot
-
-        val apAddresses = if (Tethering.wifiAPAddressesRange.lastIndexOf(".") > 0) {
-            Tethering.wifiAPAddressesRange.substring(
-                0, Tethering.wifiAPAddressesRange.lastIndexOf(".")
-            )
-        } else {
-            Constants.STANDARD_AP_INTERFACE_RANGE
-        }
 
         val usbAddresses = if (Tethering.usbModemAddressesRange.lastIndexOf(".") > 0) {
             Tethering.usbModemAddressesRange.substring(
@@ -145,7 +138,7 @@ class ConnectionRecordsParser @Inject constructor(
                     " ($it)"
                 }
 
-                if (Tethering.apIsOn && fixTTL && record.saddr.contains(apAddresses)) {
+                if (Tethering.apIsOn && fixTTL && VpnUtils.isIpInSubnet(record.saddr, Tethering.wifiAPAddressesRange)) {
                     lines.append("<b>").append("WiFi").append("</b>")
                         .append(protocol).append(" → ")
                 } else if (Tethering.usbTetherOn && fixTTL && record.saddr.contains(usbAddresses)) {

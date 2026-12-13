@@ -75,6 +75,7 @@ import android.text.TextUtils;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
+import androidx.core.content.IntentCompat;
 
 import java.io.Serializable;
 import java.net.InetAddress;
@@ -106,6 +107,8 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.vpn.Rule;
 import pan.alexander.tordnscrypt.settings.firewall.FirewallNotification;
 import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
+import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
+import pan.alexander.tordnscrypt.utils.ap.LocalIpv4Interface;
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage;
 import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
@@ -156,6 +159,12 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private volatile boolean rootVpnReceiverRegistered = false;
     private volatile boolean lock = false;
     private volatile Job checkTetheringTask;
+    private boolean sharingChecksActive;
+    private Object sharingCheckToken;
+    @Inject
+    LocalNetworkRepository localNetworks;
+    private boolean sharingObserverRegistered;
+    private LocalIpv4Interface lastHotspotInterface;
     private volatile boolean vpnRevoked = false;
     private volatile UsageStatistic usageStatistic;
 
@@ -302,6 +311,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             registerPowerOFF();
         }
 
+        listenConnectionSharingChanges();
+
         if (isRootMode() && !modulesStatus.isUseModulesWithRoot()) {
             if (rootVpnReceiverRegistered && modulesStatus.isFixTTL()) {
                 unlistenVpnConnectivityChanges();
@@ -324,6 +335,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     void unregisterReceivers() {
+
+        unlistenConnectionSharingChanges();
 
         if (context == null) {
             return;
@@ -355,23 +368,17 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     private void registerIdleStateChanged() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            IntentFilter ifIdle = new IntentFilter();
-            ifIdle.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
-            context.registerReceiver(this, ifIdle);
-            commonReceiversRegistered = true;
-        }
+        IntentFilter ifIdle = new IntentFilter();
+        ifIdle.addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED);
+        context.registerReceiver(this, ifIdle);
+        commonReceiversRegistered = true;
     }
 
     private void registerConnectivityChanges() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            try {
-                listenNetworkChanges();
-            } catch (Exception e) {
-                logw("ModulesReceiver registerConnectivityChanges", e);
-                listenConnectivityChanges();
-            }
-        } else {
+        try {
+            listenNetworkChanges();
+        } catch (Exception e) {
+            logw("ModulesReceiver registerConnectivityChanges", e);
             listenConnectivityChanges();
         }
     }
@@ -1198,8 +1205,47 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         }
     }
 
+    private void listenConnectionSharingChanges() {
+        setSharingChecksActive(isRootMode());
+        if (isRootMode() && !sharingObserverRegistered) {
+            localNetworks.addListener(sharingStateChanged);
+            sharingObserverRegistered = true;
+        } else if (!isRootMode() && sharingObserverRegistered) {
+            localNetworks.removeListener(sharingStateChanged);
+            sharingObserverRegistered = false;
+        }
+    }
+
+    private void unlistenConnectionSharingChanges() {
+        setSharingChecksActive(false);
+        if (sharingObserverRegistered) {
+            localNetworks.removeListener(sharingStateChanged);
+            sharingObserverRegistered = false;
+        }
+    }
+
+    private final Runnable sharingStateChanged = () -> {
+        if (context != null && isRootMode()) {
+            checkInternetSharingState(new Intent(AP_STATE_FILTER_ACTION));
+        }
+    };
+
+    private synchronized void setSharingChecksActive(boolean active) {
+        sharingChecksActive = active;
+        if (!active) {
+            sharingCheckToken = null;
+            if (checkTetheringTask != null) {
+                checkTetheringTask.cancel(null);
+                checkTetheringTask = null;
+            }
+            lastHotspotInterface = null;
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private synchronized void checkInternetSharingState(Intent intent) {
+
+        if (!sharingChecksActive) return;
 
         if (checkTetheringTask != null && !checkTetheringTask.isCompleted()) {
             if (TETHER_STATE_FILTER_ACTION.equals(intent.getAction())) {
@@ -1209,53 +1255,75 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             }
         }
 
+        final Object token = new Object();
+        sharingCheckToken = token;
         checkTetheringTask = executor.execute("ModulesReceiver checkTetheringTask", () -> {
-            boolean wifiAccessPointOn = false;
-            boolean usbTetherOn = false;
+            boolean wifiAccessPointOn;
+            boolean usbTetherOn;
+            LocalIpv4Interface hotspot;
             String action = intent.getAction();
 
             try {
 
                 List<String> tetherList = null;
-                Serializable serializable = intent.getSerializableExtra(EXTRA_ACTIVE_TETHER);
+                Serializable serializable = IntentCompat.getSerializableExtra(intent, EXTRA_ACTIVE_TETHER, Serializable.class);
+                if (serializable == null) serializable = IntentCompat.getSerializableExtra(intent, "activeArray", Serializable.class);
                 if (serializable instanceof List) {
-                    tetherList = (List<String>) intent.getSerializableExtra(EXTRA_ACTIVE_TETHER);
+                    tetherList = (List<String>) serializable;
+                } else if (serializable instanceof String[]) {
+                    tetherList = java.util.Arrays.asList((String[]) serializable);
                 }
 
                 TimeUnit.SECONDS.sleep(DELAY_BEFORE_CHECKING_INTERNET_SHARING_SEC);
 
                 InternetSharingChecker checker = internetSharingChecker.get();
-                if (tetherList != null) {
-                    checker.setTetherInterfaceName(tetherList);
-                } else if (TETHER_STATE_FILTER_ACTION.equals(action)) {
-                    checker.setTetherInterfaceName(null);
+                synchronized (this) {
+                    if (!sharingChecksActive || sharingCheckToken != token) return null;
+                    if (tetherList != null) {
+                        checker.setTetherInterfaceName(tetherList);
+                    } else if (TETHER_STATE_FILTER_ACTION.equals(action)) {
+                        checker.setTetherInterfaceName(null);
+                    }
                 }
                 checker.updateData();
                 wifiAccessPointOn = checker.isApOn();
+                hotspot = checker.getHotspotInterface();
                 usbTetherOn = checker.isUsbTetherOn();
 
             } catch (InterruptedException ignored) {
                 logi("ModulesReceiver checkInternetSharingState action " + action + " interrupted");
+                Thread.currentThread().interrupt();
+                return null;
             } catch (Exception e) {
                 loge("ModulesReceiver checkInternetSharingState exception", e);
+                return null;
             }
 
-            PreferenceRepository preferences = preferenceRepository.get();
+            synchronized (this) {
+                if (!sharingChecksActive || sharingCheckToken != token) return null;
 
-            if (wifiAccessPointOn && !preferences.getBoolPreference(WIFI_ACCESS_POINT_IS_ON)) {
-                preferences.setBoolPreference(WIFI_ACCESS_POINT_IS_ON, true);
-                modulesStatus.setIptablesRulesUpdateRequested(context, true);
-            } else if (!wifiAccessPointOn && preferences.getBoolPreference(WIFI_ACCESS_POINT_IS_ON)) {
-                preferences.setBoolPreference(WIFI_ACCESS_POINT_IS_ON, false);
-                modulesStatus.setIptablesRulesUpdateRequested(context, true);
-            }
+                PreferenceRepository preferences = preferenceRepository.get();
 
-            if (usbTetherOn && !preferences.getBoolPreference(PreferenceKeys.USB_MODEM_IS_ON)) {
-                preferences.setBoolPreference(PreferenceKeys.USB_MODEM_IS_ON, true);
-                ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
-            } else if (!usbTetherOn && preferences.getBoolPreference(PreferenceKeys.USB_MODEM_IS_ON)) {
-                preferences.setBoolPreference(PreferenceKeys.USB_MODEM_IS_ON, false);
-                ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
+                if (wifiAccessPointOn && !java.util.Objects.equals(lastHotspotInterface, hotspot)) {
+                    modulesStatus.setIptablesRulesUpdateRequested(context, true);
+                }
+                lastHotspotInterface = hotspot;
+
+                if (wifiAccessPointOn && !preferences.getBoolPreference(WIFI_ACCESS_POINT_IS_ON)) {
+                    preferences.setBoolPreference(WIFI_ACCESS_POINT_IS_ON, true);
+                    modulesStatus.setIptablesRulesUpdateRequested(context, true);
+                } else if (!wifiAccessPointOn && preferences.getBoolPreference(WIFI_ACCESS_POINT_IS_ON)) {
+                    preferences.setBoolPreference(WIFI_ACCESS_POINT_IS_ON, false);
+                    modulesStatus.setIptablesRulesUpdateRequested(context, true);
+                }
+
+                if (usbTetherOn && !preferences.getBoolPreference(PreferenceKeys.USB_MODEM_IS_ON)) {
+                    preferences.setBoolPreference(PreferenceKeys.USB_MODEM_IS_ON, true);
+                    ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
+                } else if (!usbTetherOn && preferences.getBoolPreference(PreferenceKeys.USB_MODEM_IS_ON)) {
+                    preferences.setBoolPreference(PreferenceKeys.USB_MODEM_IS_ON, false);
+                    ModulesStatus.getInstance().setIptablesRulesUpdateRequested(context, true);
+                }
             }
 
             logi("ModulesReceiver " +

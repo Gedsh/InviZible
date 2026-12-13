@@ -1,3 +1,53 @@
+`LocalNetworkRepositoryTest` covers hotspot/Wi-Fi address priority, both legacy
+tethering broadcast formats, typed hotspot interfaces, stale-state removal,
+actual IPv4 subnet prefixes, translated sharing summaries and shared observation
+cleanup, including callbacks arriving after observation ends. A device check
+verifies that discovered addresses belong to the reported physical interfaces.
+On API 36+, observation also requires a real public tethering callback before cleanup.
+Local-only hotspot evidence is retained separately from the modern tethered-interface
+list; regressions cover both event orders, combined interfaces, shutdown and reset.
+Pass `-e expectedWifiAddress <device-wifi-ip>` to compare Wi-Fi discovery against
+an independently observed device address while a VPN is running.
+With hotspot enabled, pass `-e expectedHotspotAddress <hotspot-ip>` to verify its
+discovery through active observation and its priority over the Wi-Fi address.
+The repository uses public tethering callbacks on API 36+, legacy system broadcasts
+on older releases and physical Wi-Fi link information. Unknown hotspot interfaces
+are not guessed from address ranges. The Tor/I2P summary keeps its existing text,
+uses hotspot IPv4 before Wi-Fi IPv4 and displays `10.1.10.1` when neither is known.
+That display fallback is never used as evidence for tethering routing rules.
+Real proxy access from a second Wi-Fi/hotspot client is a separate integration check.
+`ModulesReceiverSharingTest` checks that a changed hotspot subnet refreshes root
+routing rules even while the hotspot stays on, unchanged information does not
+request another update, and cancellation cannot publish a false hotspot-off state.
+Unregistration cancels delayed checks and rejects late callbacks and discovery
+results, including after observation restarts; a fresh check can still update rules.
+Sharing cleanup also precedes other receiver cleanup, so failed network-callback
+unregistration cannot retain a sharing observer or allow a delayed rule update.
+USB regressions cover array and legacy list broadcasts, start/stop rule-update
+requests and hotspot callbacks retaining the current USB interface metadata.
+`TetheringDiscoveryTest` passes confirmed hotspot broadcasts and real interface
+addresses through the repository, sharing checker and root command generator.
+It checks Tor/I2P redirects, local-subnet exemptions, DHCP/DNS forwarding, TTL
+policy routing and hotspot shutdown without executing firewall commands. It
+restores module state and static tethering data after each test. The optional
+`expectedHotspotAddress` argument also checks actual device hotspot discovery
+through root rule generation; without it, that live-state test is skipped.
+USB rule coverage checks Tor/I2P redirects and TTL routing with hotspot both on
+and off. With USB tethering enabled, pass `-e expectedUsbInterface <usb-interface>`
+and `-e expectedUsbAddress <device-usb-ip>` to exercise real USB discovery through
+root rule generation and explicit-stop cleanup. This only changes test-process
+metadata; it does not disable USB tethering or execute firewall commands. Without
+these arguments, the live USB test is skipped. Client forwarding remains a
+separate network integration check.
+Hotspot TTL setup clears all selectors and routes in the app's dedicated table
+63 before adding the current subnet. Cleanup is retained when the hotspot stops,
+TTL fixing is disabled or root rules are cleared, so it also handles stale rules
+from a previous process. Regression coverage checks ordering across subnet and
+interface changes and cleanup after shutdown.
+`HotspotSubnetTest` checks VPN policy classification and connection-log labels
+using CIDR membership for `/23`, `/28`, `/32` and ordinary `/24` networks, including
+out-of-range addresses, IPv6 and disabled hotspot/TTL states.
+
 `ShellRuntimeTest` and `ShellLifecycleTest` exercise the app-used vendored
 `android-shell` paths using real non-root shells: output, stderr, nonzero exits,
 subsequent commands, streaming, console closure/reopening, shell death, queued

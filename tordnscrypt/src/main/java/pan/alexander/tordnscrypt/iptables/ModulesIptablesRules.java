@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.iptables;
@@ -993,7 +993,7 @@ public class ModulesIptablesRules extends IptablesRulesSender {
 
                 iptables + "-t mangle -D OUTPUT -p all -m owner ! --uid-owner " + appUID + " -m limit --limit 1000/min -j NFLOG --nflog-prefix " + NFLOG_PREFIX + " --nflog-group " + NFLOG_GROUP + " 2> /dev/null || true",
 
-                "ip rule delete from " + wifiAPAddressesRange + " lookup 63 2> /dev/null || true",
+                tethering.getClearHotspotTtlRules(),
                 "ip rule delete from " + usbModemAddressesRange + " lookup 62 2> /dev/null || true"
         ));
 
@@ -1006,12 +1006,14 @@ public class ModulesIptablesRules extends IptablesRulesSender {
     public void refreshFixTTLRules() {
         String savedVpnInterfaceName = vpnInterfaceName;
         String savedWifiAPInterfaceName = Tethering.wifiAPInterfaceName;
+        String savedWifiAPAddressesRange = wifiAPAddressesRange;
         String savedUsbModemInterfaceName = Tethering.usbModemInterfaceName;
 
         tethering.setInterfaceNames();
 
         if (!vpnInterfaceName.equals(savedVpnInterfaceName)
                 || !Tethering.wifiAPInterfaceName.equals(savedWifiAPInterfaceName)
+                || !wifiAPAddressesRange.equals(savedWifiAPAddressesRange)
                 || !Tethering.usbModemInterfaceName.equals(savedUsbModemInterfaceName)
                 || isLastIptablesCommandsReturnError()) {
 

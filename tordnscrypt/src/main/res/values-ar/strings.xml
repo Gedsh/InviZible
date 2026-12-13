@@ -367,7 +367,7 @@
     <string name="update_installed">ثُبِّتت التحديثات.</string>
     <string name="donate">تبرّع</string>
     <string name="thanks_for_donate_gp">يعرب مشروع InviZible Pro ومؤلفه عن تقديرهما للمساعدة!</string>
-    <string name="vpn_tor_tether_summ">الرجاء ضبط استخدام وسيط HTTP في إعدادات الجهاز المتصل. حدد العنوان: IP:10.1.10.1 المنفذ: %s</string>
+    <string name="vpn_tor_tether_summ">الرجاء ضبط استخدام وسيط HTTP في إعدادات الجهاز المتصل. حدد العنوان: IP:%1$s المنفذ: %2$s</string>
     <string name="vpn_mode_off">وضع الـ VPN غير مُفعّل</string>
     <string name="reset_settings_title">انتباه</string>
     <string name="add_custom_server_title">أضف خادم مخصّص</string>

@@ -341,12 +341,6 @@ public class VpnRulesHolder {
     }
 
     private boolean isFixTTLForPacket(Packet packet) {
-        String apAddresses = Constants.STANDARD_AP_INTERFACE_RANGE;
-        if (Tethering.wifiAPAddressesRange.contains(".")) {
-            apAddresses = Tethering.wifiAPAddressesRange
-                    .substring(0, Tethering.wifiAPAddressesRange.lastIndexOf("."));
-        }
-
         String usbModemAddresses = Constants.STANDARD_USB_MODEM_INTERFACE_RANGE;
         if (Tethering.usbModemAddressesRange.contains(".")) {
             usbModemAddresses = Tethering.usbModemAddressesRange
@@ -355,7 +349,7 @@ public class VpnRulesHolder {
 
         return modulesStatus.isFixTTL() && (modulesStatus.getMode() == ROOT_MODE)
                 && !modulesStatus.isUseModulesWithRoot()
-                && (Tethering.apIsOn && packet.saddr.contains(apAddresses)
+                && (Tethering.apIsOn && VpnUtils.isIpInSubnet(packet.saddr, Tethering.wifiAPAddressesRange)
                 || Tethering.usbTetherOn && packet.saddr.contains(usbModemAddresses)
                 || Tethering.ethernetOn && packet.saddr.contains(Tethering.addressLocalPC));
     }

@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt;
@@ -95,6 +95,7 @@ import pan.alexander.tordnscrypt.tor_fragment.TorRunFragment;
 import pan.alexander.tordnscrypt.utils.ThemeUtils;
 import pan.alexander.tordnscrypt.utils.ap.ApManager;
 import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
+import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
 import pan.alexander.tordnscrypt.utils.executors.CachedExecutor;
 import pan.alexander.tordnscrypt.utils.mode.AppModeManagerCallback;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
@@ -147,6 +148,9 @@ public class MainActivity extends LangAppCompatActivity
     public Lazy<PathVars> pathVars;
     @Inject
     public Provider<InternetSharingChecker> internetSharingChecker;
+    @Inject
+    public LocalNetworkRepository localNetworks;
+    private final Runnable sharingStateChanged = this::invalidateOptionsMenu;
     @Inject
     public Lazy<ApManager> apManager;
     @Inject
@@ -231,6 +235,7 @@ public class MainActivity extends LangAppCompatActivity
     @Override
     protected void onStart() {
         super.onStart();
+        localNetworks.addListener(sharingStateChanged);
 
         refreshViewPager();
 
@@ -1087,6 +1092,7 @@ public class MainActivity extends LangAppCompatActivity
 
     @Override
     protected void onStop() {
+        localNetworks.removeListener(sharingStateChanged);
         super.onStop();
 
         if (ModulesService.serviceIsRunning && modulesStatus.getMode() == VPN_MODE

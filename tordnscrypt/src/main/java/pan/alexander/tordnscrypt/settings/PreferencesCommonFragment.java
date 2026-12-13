@@ -62,6 +62,8 @@ import pan.alexander.tordnscrypt.modules.ModulesStatusBroadcaster;
 import pan.alexander.tordnscrypt.proxy.ProxyFragment;
 import pan.alexander.tordnscrypt.proxy.ProxyHelper;
 import pan.alexander.tordnscrypt.utils.Utils;
+import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
+import kotlinx.coroutines.Job;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.integrity.Verifier;
 import pan.alexander.tordnscrypt.utils.enums.FileOperationsVariants;
@@ -78,6 +80,7 @@ import static pan.alexander.tordnscrypt.settings.tor_preferences.PreferencesTorF
 import static pan.alexander.tordnscrypt.utils.Constants.LOOPBACK_ADDRESS;
 import static pan.alexander.tordnscrypt.utils.Constants.LOOPBACK_ADDRESS_IPv6;
 import static pan.alexander.tordnscrypt.utils.Constants.META_ADDRESS;
+import static pan.alexander.tordnscrypt.utils.Constants.STANDARD_VPN_ADDRESS;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.logi;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.ALWAYS_ON_VPN;
@@ -132,6 +135,11 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
     public Lazy<ModulesStatusBroadcaster> modulesStatusBroadcaster;
     @Inject
     public AppSessionStore sessionStore;
+    @Inject
+    public LocalNetworkRepository localNetworks;
+    private Job sharingSummaryTask;
+    private long sharingSummaryVersion;
+    private final Runnable sharingAddressChanged = this::refreshSharingSummaries;
 
     private static final int ARP_SCANNER_CHANGE_STATE_DELAY_SEC = 5;
 
@@ -237,7 +245,6 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
         if (otherCategory != null && fastNetworkSwitching != null) {
             if (modulesStatus.getMode() == ROOT_MODE
                     || modulesStatus.getMode() == PROXY_MODE
-                    || Build.VERSION.SDK_INT < Build.VERSION_CODES.M
                     || Build.VERSION.SDK_INT >= 36 && Build.BRAND.toLowerCase(Locale.ROOT).equals("google")) {
                 otherCategory.removePreference(fastNetworkSwitching);
             } else {
@@ -321,6 +328,8 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
         torConfPath = pathVars.get().getTorConfPath();
         itpdConfPath = pathVars.get().getItpdConfPath();
         itpdTunnelsPath = pathVars.get().getItpdTunnelsPath();
+
+        localNetworks.addListener(sharingAddressChanged);
 
         executor.submit("PreferencesCommonFragment verifier", () -> {
             Verifier verifier = verifierLazy.get();
@@ -772,13 +781,13 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
 
             Preference pref_common_tor_tethering = findPreference(TOR_TETHERING);
             if (pref_common_tor_tethering != null) {
-                pref_common_tor_tethering.setSummary(String.format(getString(R.string.vpn_tor_tether_summ), pathVars.get().getTorHTTPTunnelPort()));
+                pref_common_tor_tethering.setSummary(getString(R.string.vpn_tor_tether_summ, STANDARD_VPN_ADDRESS, pathVars.get().getTorHTTPTunnelPort()));
                 pref_common_tor_tethering.setOnPreferenceChangeListener(this);
             }
 
             Preference pref_common_itpd_tethering = findPreference(ITPD_TETHERING);
             if (pref_common_itpd_tethering != null) {
-                pref_common_itpd_tethering.setSummary(String.format(getString(R.string.vpn_tor_tether_summ), pathVars.get().getITPDHttpProxyPort()));
+                pref_common_itpd_tethering.setSummary(getString(R.string.vpn_tor_tether_summ, STANDARD_VPN_ADDRESS, pathVars.get().getITPDHttpProxyPort()));
                 pref_common_itpd_tethering.setOnPreferenceChangeListener(this);
             }
         }
@@ -843,6 +852,37 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
         }
 
 
+    }
+
+    private void refreshSharingSummaries() {
+        if (!isResumed()) return;
+        final long version = ++sharingSummaryVersion;
+        if (sharingSummaryTask != null) sharingSummaryTask.cancel(null);
+        sharingSummaryTask = executor.submit("Sharing address", () -> {
+            String detected = localNetworks.getState().getSharingAddress();
+            String address = detected == null ? STANDARD_VPN_ADDRESS : detected;
+            handler.get().post(() -> {
+                if (!isResumed() || version != sharingSummaryVersion) return;
+                Preference tor = findPreference(TOR_TETHERING);
+                Preference i2p = findPreference(ITPD_TETHERING);
+                if (modulesStatus.getMode() != ROOT_MODE) {
+                    if (tor != null) tor.setSummary(getString(R.string.vpn_tor_tether_summ,
+                            address, pathVars.get().getTorHTTPTunnelPort()));
+                    if (i2p != null) i2p.setSummary(getString(R.string.vpn_tor_tether_summ,
+                            address, pathVars.get().getITPDHttpProxyPort()));
+                }
+            });
+            return null;
+        });
+    }
+
+    @Override
+    public void onPause() {
+        sharingSummaryVersion++;
+        localNetworks.removeListener(sharingAddressChanged);
+        if (sharingSummaryTask != null) sharingSummaryTask.cancel(null);
+        sharingSummaryTask = null;
+        super.onPause();
     }
 
     @Override
