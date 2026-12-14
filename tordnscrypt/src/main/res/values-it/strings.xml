@@ -43,11 +43,11 @@
     <string name="message_no_root_used">Puoi utilizzare InviZible Pro in modalità VPN locale oppure con applicazioni che dispongono di un proprio proxy o di una funzione VPN locale in modalità proxy.</string>
     <string name="message_no_root_used_kitkat">Puoi usare InviZible Pro con applicazioni che dispongono di un proprio proxy o di una funzione VPN locale in modalità proxy.</string>
     <string name="write_file_error">"Salva file di Errore!"</string>
-    <string name="drawer_menu_commonSettings">"Impostazioni Comuni"</string>
+    <string name="drawer_menu_commonSettings">Impostazioni Comuni</string>
     <string name="drawer_menu_DNSSettings">"Impostazioni DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Impostazioni Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Impostazioni I2P"</string>
-    <string name="drawer_menu_fastSettings">"Impostazioni Veloci"</string>
+    <string name="drawer_menu_fastSettings">Impostazioni Veloci</string>
     <string name="drawer_menu_backup">"Backup &amp; Ripristino"</string>
     <string name="drawer_menu_about">"Informazioni"</string>
     <string name="drawer_menu_help">"Registri"</string>
@@ -280,7 +280,7 @@
     <string name="helper_dnscrypt_stopped">"Sembra che DNSCrypt sia stato terminato dal sistema android. La tua connessione internet è stata reimpostata. Controlla le impostazioni del dispositivo!"</string>
     <string name="helper_tor_stopped">"Sembra che Tor sia stato terminato dal sistema. La tua connessione internet è stata reimpostata. Controlla le impostazioni del dispositivo!"</string>
     <string name="helper_itpd_stopped">"Sembra che I2P sia stato terminato dal sistema. Controlla le impostazioni del dispositivo!"</string>
-    <string name="helper_dnscrypt_no_internet">"Sembra che DNSCrypt NON POSSA connettersi a INTERNET."</string>
+    <string name="helper_dnscrypt_no_internet">Sembra che DNSCrypt NON POSSA connettersi a INTERNET.</string>
     <string name="helper_tor_use_bridges">Sembra che Tor non riesca a connettersi a internet. Il tuo ISP potrebbe bloccare l\'utilizzo di Tor. Prova a usare i Bridge. Li puoi trovare in MENU -&gt; Impostazioni Rapide -&gt; Bridges</string>
     <string name="action_mode_child_lock">"Controllo Bambini"</string>
     <string name="action_mode_dialog_message_lock">"Puoi limitare l'utilizzo di questa applicazione. Per favore inserisci una password, o utilizza quella precedente."</string>
@@ -495,7 +495,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">"Mostra solo le app che possono connettersi a Internet."</string>
     <string name="pref_common_kill_switch">"Kill switch"</string>
     <string name="pref_common_kill_switch_summ">"Blocca la connessione internet quando Tor, DNSCrypt e Purple I2P vengono arrestati."</string>
-    <string name="notification_internet_blocked_message">"Connessione internet bloccata a causa del Kill switch. Avvia Tor, DNSCrypt o I2P per consentire la connessione. Oppure disabilita il Kill switch nelle Impostazioni Comuni."</string>
+    <string name="notification_internet_blocked_message">Connessione internet bloccata a causa del Kill switch. Avvia Tor, DNSCrypt o I2P per consentire la connessione. Oppure disabilita il Kill switch nelle Impostazioni Comuni.</string>
     <string name="list_is_empty">L\'Elenco è Vuoto</string>
     <string name="pref_common_use_busybox_auto">"Automatico"</string>
     <string name="pref_common_use_busybox_device">"Usa il BusyBox del dispositivo"</string>
