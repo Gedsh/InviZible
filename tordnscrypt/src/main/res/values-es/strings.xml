@@ -43,11 +43,11 @@
     <string name="message_no_root_used">Puedes usar Invizible Pro en el modo VPN local, o con aplicaciones con ajustes proxy propios y características VPN locales en el modo Proxy.</string>
     <string name="message_no_root_used_kitkat">"Puedes usar Invizible Pro con aplicaciones con sus propios ajustes de proxy o implementaciones de VPN Local, con el modo Proxy."</string>
     <string name="write_file_error">¡Error al guardar el archivo!</string>
-    <string name="drawer_menu_commonSettings">"Configuración general"</string>
+    <string name="drawer_menu_commonSettings">Configuración general</string>
     <string name="drawer_menu_DNSSettings">"Configuración de DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Configuración de Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Configuración de I2P"</string>
-    <string name="drawer_menu_fastSettings">"Configuración rápida"</string>
+    <string name="drawer_menu_fastSettings">Configuración rápida</string>
     <string name="drawer_menu_backup">"Copia y restauración"</string>
     <string name="drawer_menu_about">"Sobre"</string>
     <string name="drawer_menu_help">"Registros"</string>
@@ -282,7 +282,7 @@
     <string name="helper_tor_stopped">"Parece que Android paró Tor. Tu conexión a Internet fue restablecida. ¡Comprueba la configuración del dispositivo!"</string>
     <string name="helper_itpd_stopped">"Parece que Android paró I2P. ¡Comprueba la configuración del dispositivo!"</string>
     <string name="helper_dnscrypt_no_internet">Parece que DNSCrypt no puede conectarse a Internet. Puedes intentarlo con otros servidores DNSCrypt. Los encontrarás en MENU -&gt; Configuración rápida -&gt; Seleccionar servidores DNSCrypt</string>
-    <string name="helper_tor_use_bridges">"Parece que Tor no puede conectarse a Internet. Puede que tu operador esté bloqueando las conexiones de Tor. Puedes intentar usar Puentes. Los encontrará en Menú -&gt; Configuración rápida -&gt; Puentes"</string>
+    <string name="helper_tor_use_bridges">Parece que Tor no puede conectarse a Internet. Puede que tu operador esté bloqueando las conexiones de Tor. Puedes intentar usar Puentes. Los encontrará en Menú -&gt; Configuración rápida -&gt; Puentes</string>
     <string name="action_mode_child_lock">"Bloquear configuración"</string>
     <string name="action_mode_dialog_message_lock">"Bloquea el control de la aplicación. Por favor, proporcione una contraseña o usa ya una proporcionada."</string>
     <string name="action_mode_dialog_message_unlock">"Por favor, introduzca contraseña."</string>
@@ -496,7 +496,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">Mostrar sólo aplicaciones que puedan acceder a Internet.</string>
     <string name="pref_common_kill_switch">"Interruptor general"</string>
     <string name="pref_common_kill_switch_summ">Bloquea la conexión a Internet cuando Tor, DNSCrypt e I2Pd están parados</string>
-    <string name="notification_internet_blocked_message">"Las conexiones hacia Internet están bloqueadas debido al ajuste del Interruptor general. Arranque Tor, DNSCrypt o I2Pd para permitir conectividad. O desactive el ajuste en Configuración General."</string>
+    <string name="notification_internet_blocked_message">Las conexiones hacia Internet están bloqueadas debido al ajuste del Interruptor general. Arranque Tor, DNSCrypt o I2Pd para permitir conectividad. O desactive el ajuste en Configuración General.</string>
     <string name="list_is_empty">La lista está vacía</string>
     <string name="pref_common_use_busybox_auto">"Auto"</string>
     <string name="pref_common_use_busybox_device">Usar dispositivo BusyBox</string>
