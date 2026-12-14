@@ -44,14 +44,14 @@
     <string name="message_no_root_used">"Μπορείτε να χρησιμοποιήσετε το InviZible Pro με τοπική λειτουργία VPN ή εφαρμογές με δικό τους διακομιστή μεσολάβησης ή με τοπική λειτουργία VPN ως διακομιστή μεσολάβησης."</string>
     <string name="message_no_root_used_kitkat">"Μπορείτε να χρησιμοποιήσετε το InviZible Pro με εφαρμογές με δικό τους διακομιστή μεσολάβησης ή με τοπική λειτουργία VPN ως διακομιστή μεσολάβησης."</string>
     <string name="write_file_error">"Σφάλμα αποθήκευσης αρχείου!"</string>
-    <string name="drawer_menu_commonSettings">"Κοινές Ρυθμίσεις"</string>
+    <string name="drawer_menu_commonSettings">Κοινές Ρυθμίσεις</string>
     <string name="drawer_menu_DNSSettings">"Ρυθμίσεις DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Ρυθμίσεις Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Ρυθμίσεις I2P"</string>
     <!-- I have a small dought if this should be an accurate translation for this.. As in this section of settings, you actually find the basic/main settings of the app. 
 
 Should it be named instead "Βασικές Ρυθμίσεις" (originating from "Basic Settings" ? -->
-    <string name="drawer_menu_fastSettings">"Γρήγορες Ρυθμίσεις"</string>
+    <string name="drawer_menu_fastSettings">Γρήγορες Ρυθμίσεις</string>
     <string name="drawer_menu_backup">"Αντίγραφο Ασφαλείας &amp; Επαναφορά"</string>
     <string name="drawer_menu_about">"Για την εφαρμογή"</string>
     <string name="drawer_menu_help">"Αρχεία καταγραφής"</string>
@@ -294,9 +294,9 @@ Should it be named instead "Βασικές Ρυθμίσεις" (originating from
     <string name="helper_dnscrypt_stopped">"Φαίνεται ότι το DNSCrypt τερματίστηκε ξαφνικά από το σύστημα android. Η σύνδεσή σας στο διαδίκτυο αποκαταστάθηκε. Ελέγξτε τις ρυθμίσεις της συσκευής!"</string>
     <string name="helper_tor_stopped">"Φαίνεται ότι ο Tor τερματίστηκε από το σύστημα android. Η σύνδεσή σας στο διαδίκτυο αποκαταστάθηκε. Ελέγξτε τις ρυθμίσεις της συσκευής!"</string>
     <string name="helper_itpd_stopped">"Φαίνεται ότι το I2P τερματίστηκε από το σύστημα android. Ελέγξτε τις ρυθμίσεις της συσκευής!"</string>
-    <string name="helper_dnscrypt_no_internet">"Φαίνεται ότι το DNSCrypt ΔΕΝ ΜΠΟΡΕΙ να συνδεθεί στο INTERNET."</string>
+    <string name="helper_dnscrypt_no_internet">Φαίνεται ότι το DNSCrypt ΔΕΝ ΜΠΟΡΕΙ να συνδεθεί στο INTERNET.</string>
     <!-- Again here the word bridges.... will be inaccurate for translation unless we find an alternative one -->
-    <string name="helper_tor_use_bridges">"Φαίνεται ότι το Tor ΔΕΝ ΜΠΟΡΕΙ να συνδεθεί στο INTERNET. Ο πάροχος ISP μπορεί να μπλοκάρει τις συνδέσεις του Tor. Μπορείτε να δοκιμάσετε να χρησιμοποιήσετε το tor Bridges. Απο το ΜΕΝΟΥ -&gt; Γρήγορες ρυθμίσεις -&gt; Γέφυρες"</string>
+    <string name="helper_tor_use_bridges">Φαίνεται ότι το Tor ΔΕΝ ΜΠΟΡΕΙ να συνδεθεί στο INTERNET. Ο πάροχος ISP μπορεί να μπλοκάρει τις συνδέσεις του Tor. Μπορείτε να δοκιμάσετε να χρησιμοποιήσετε το tor Bridges. Απο το ΜΕΝΟΥ -&gt; Γρήγορες ρυθμίσεις -&gt; Γέφυρες</string>
     <string name="action_mode_child_lock">"Κλείδωμα για παιδιά"</string>
     <string name="action_mode_dialog_message_lock">"Μπορείτε να κλειδώσετε τον έλεγχο αυτής της εφαρμογής. Εισαγάγετε τον κωδικό πρόσβασης ή χρησιμοποιήστε τον προηγούμενο."</string>
     <string name="action_mode_dialog_message_unlock">"Παρακαλώ πληκτρολογήστε κωδικό."</string>
