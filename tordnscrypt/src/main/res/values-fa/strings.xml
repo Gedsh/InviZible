@@ -50,11 +50,11 @@
     <string name="message_no_root_used_kitkat">"شما می‌توانید از برنامه‌های دارای پراکسی و VPN داخلی، روی InviZible Pro در حالت پراکسی استفاده کنید."</string>
     <!-- مشکل در ذخیره‌ی فایل -->
     <string name="write_file_error">"مشکل در ذخیره فایل!"</string>
-    <string name="drawer_menu_commonSettings">"تنظیمات عمومی"</string>
+    <string name="drawer_menu_commonSettings">تنظیمات عمومی</string>
     <string name="drawer_menu_DNSSettings">"تنظیمات DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">تنظیمات تور</string>
     <string name="drawer_menu_I2PDSettings">"تنظیمات I2P"</string>
-    <string name="drawer_menu_fastSettings">"تنظیمات سریع"</string>
+    <string name="drawer_menu_fastSettings">تنظیمات سریع</string>
     <string name="drawer_menu_backup">"پشتیبان‌گیری و بازیابی"</string>
     <string name="drawer_menu_about">"درباره"</string>
     <string name="drawer_menu_help">"گزارش‌ها"</string>
