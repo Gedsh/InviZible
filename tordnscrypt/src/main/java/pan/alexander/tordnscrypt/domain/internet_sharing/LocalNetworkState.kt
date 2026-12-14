@@ -17,9 +17,7 @@
     Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
-package pan.alexander.tordnscrypt.utils.ap
-
-import pan.alexander.tordnscrypt.utils.enums.AccessPointState
+package pan.alexander.tordnscrypt.domain.internet_sharing
 
 /** An address read from an active interface, rather than an assumed tethering subnet. */
 data class LocalIpv4Interface(
@@ -39,10 +37,9 @@ data class LocalIpv4Interface(
 }
 
 data class LocalNetworkState(
-    val hotspotState: Int = AccessPointState.STATE_UNKNOWN,
+    val hotspotState: HotspotState = HotspotState.UNKNOWN,
     val hotspot: LocalIpv4Interface? = null,
-    val wifi: LocalIpv4Interface? = null
-) {
-    val sharingAddress: String?
-        get() = hotspot?.address ?: wifi?.address
-}
+    val wifi: LocalIpv4Interface? = null,
+    val ethernet: LocalIpv4Interface? = null,
+    val tetheredIpv4Interfaces: List<LocalIpv4Interface> = emptyList()
+)

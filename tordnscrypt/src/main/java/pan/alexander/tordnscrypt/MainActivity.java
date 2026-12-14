@@ -93,14 +93,12 @@ import pan.alexander.tordnscrypt.itpd_fragment.ITPDRunFragment;
 import pan.alexander.tordnscrypt.settings.SettingsActivity;
 import pan.alexander.tordnscrypt.tor_fragment.TorRunFragment;
 import pan.alexander.tordnscrypt.utils.ThemeUtils;
-import pan.alexander.tordnscrypt.utils.ap.ApManager;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
-import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
 import pan.alexander.tordnscrypt.utils.executors.CachedExecutor;
 import pan.alexander.tordnscrypt.utils.mode.AppModeManagerCallback;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
 import pan.alexander.tordnscrypt.dialogs.Registration;
-import pan.alexander.tordnscrypt.utils.enums.AccessPointState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.HotspotState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNReason;
@@ -147,12 +145,8 @@ public class MainActivity extends LangAppCompatActivity
     @Inject
     public Lazy<PathVars> pathVars;
     @Inject
-    public Provider<InternetSharingChecker> internetSharingChecker;
-    @Inject
-    public LocalNetworkRepository localNetworks;
+    public InternetSharingInteractor internetSharing;
     private final Runnable sharingStateChanged = this::invalidateOptionsMenu;
-    @Inject
-    public Lazy<ApManager> apManager;
     @Inject
     public Lazy<CachedExecutor> executor;
     @Inject
@@ -235,7 +229,7 @@ public class MainActivity extends LangAppCompatActivity
     @Override
     protected void onStart() {
         super.onStart();
-        localNetworks.addListener(sharingStateChanged);
+        internetSharing.addListener(sharingStateChanged);
 
         refreshViewPager();
 
@@ -534,11 +528,11 @@ public class MainActivity extends LangAppCompatActivity
 
     private void switchApIcon(Menu menu) {
 
-        int apState = internetSharingChecker.get().checkApOn();
+        HotspotState apState = internetSharing.getHotspotState();
 
         PreferenceRepository preferences = preferenceRepository.get();
 
-        if (apState == AccessPointState.STATE_ON) {
+        if (apState == HotspotState.ON) {
 
             menu.findItem(R.id.item_hotspot).setIcon(R.drawable.ic_wifi_tethering_green_24dp);
 
@@ -551,7 +545,7 @@ public class MainActivity extends LangAppCompatActivity
 
             }
 
-        } else if (apState == AccessPointState.STATE_OFF) {
+        } else if (apState == HotspotState.OFF) {
             menu.findItem(R.id.item_hotspot).setIcon(R.drawable.ic_portable_wifi_off_white_24dp);
             if (preferences.getBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON)) {
                 preferences.setBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON, false);
@@ -655,7 +649,7 @@ public class MainActivity extends LangAppCompatActivity
 
     private void switchHotspot() {
         try {
-            if (apManager.get().configApState()) {
+            if (internetSharing.toggleHotspot()) {
                 checkHotspotState();
             } else if (!isFinishing()) {
                 Intent intent = new Intent(Intent.ACTION_MAIN, null);
@@ -1092,7 +1086,7 @@ public class MainActivity extends LangAppCompatActivity
 
     @Override
     protected void onStop() {
-        localNetworks.removeListener(sharingStateChanged);
+        internetSharing.removeListener(sharingStateChanged);
         super.onStop();
 
         if (ModulesService.serviceIsRunning && modulesStatus.getMode() == VPN_MODE

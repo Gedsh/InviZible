@@ -22,18 +22,40 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
-import pan.alexander.tordnscrypt.utils.ap.LocalIpv4Interface;
-import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingRepository;
+import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState;
+import pan.alexander.tordnscrypt.data.internet_sharing.InternetSharingRepositoryImpl;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalIpv4Interface;
+import pan.alexander.tordnscrypt.utils.ap.AndroidInternetSharingDataSource;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeNotNull;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*;
 
-/** Exercises discovery through the real checker and root command generator, without executing rules. */
+/** Exercises discovery through the domain boundary and root command generator, without executing rules. */
 @RunWith(AndroidJUnit4.class)
 public final class TetheringDiscoveryTest {
+    private static InternetSharingInteractor interactor(AndroidInternetSharingDataSource source) {
+        return new InternetSharingInteractor(new InternetSharingRepositoryImpl(source, () -> false));
+    }
+
+    private interface StateTransform {
+        TetheringState apply(TetheringState state);
+    }
+
+    private static InternetSharingInteractor overrideState(InternetSharingInteractor actual,
+                                                          StateTransform transform) {
+        InternetSharingRepository repository = (InternetSharingRepository) Proxy.newProxyInstance(
+                InternetSharingRepository.class.getClassLoader(), new Class<?>[]{InternetSharingRepository.class},
+                (proxy, method, args) -> {
+                    if (method.getName().equals("getTetheringState")) return transform.apply(actual.getTetheringState());
+                    throw new AssertionError(method.getName());
+                });
+        return new InternetSharingInteractor(repository);
+    }
+
     private static final class Fixture implements AutoCloseable {
         final ModulesStatus status = ModulesStatus.getInstance();
         final OperationMode savedMode = status.getMode();
@@ -61,11 +83,12 @@ public final class TetheringDiscoveryTest {
             }
         };
         final Tethering tethering;
+        final AndroidInternetSharingDataSource source = new AndroidInternetSharingDataSource(context);
 
         Fixture() throws Exception {
             address = physicalAddress();
             assumeNotNull(address);
-            for (Class<?> type : new Class<?>[]{Tethering.class, InternetSharingChecker.class}) {
+            for (Class<?> type : new Class<?>[]{Tethering.class, AndroidInternetSharingDataSource.class}) {
                 for (Field field : type.getDeclaredFields()) {
                     if (Modifier.isStatic(field.getModifiers()) && !Modifier.isFinal(field.getModifiers())) {
                         field.setAccessible(true);
@@ -92,8 +115,17 @@ public final class TetheringDiscoveryTest {
                     });
             tethering.preferenceRepository = () -> repository;
             tethering.defaultSharedPreferences = () -> prefs;
-            LocalNetworkRepository networks = new LocalNetworkRepository(context);
-            tethering.internetSharingChecker = () -> new InternetSharingChecker(networks);
+            source.resetTetherInterfaceNames();
+            // A physical interface borrowed as the simulated hotspot cannot also be Ethernet.
+            tethering.internetSharingInteractor = overrideState(interactor(source), state -> {
+                boolean ethernetIsHotspot = address.getName().equals(state.getEthernetInterfaceName());
+                return new TetheringState(state.getHotspot(), state.getUsbTetherOn(),
+                            state.getEthernetOn() && !ethernetIsHotspot,
+                            state.getWifiAPAddressesRange(), state.getUsbModemAddressesRange(),
+                            state.getVpnInterfaceName(), state.getWifiAPInterfaceName(),
+                            state.getUsbModemInterfaceName(),
+                            ethernetIsHotspot ? "unused_ethernet" : state.getEthernetInterfaceName());
+            });
             status.setMode(OperationMode.ROOT_MODE);
             status.setTorState(ModuleState.RUNNING);
             status.setItpdState(ModuleState.RUNNING);
@@ -110,6 +142,7 @@ public final class TetheringDiscoveryTest {
             status.setUseModulesWithRoot(savedRoot);
             for (Map.Entry<Field, Object> entry : savedRootState.entrySet()) entry.getKey().set(status, entry.getValue());
             for (Map.Entry<Field, Object> entry : savedStatics.entrySet()) entry.getKey().set(null, entry.getValue());
+            source.resetTetherInterfaceNames();
             prefs.edit().clear().commit();
         }
     }
@@ -159,24 +192,23 @@ public final class TetheringDiscoveryTest {
         String expectedAddress = InstrumentationRegistry.getArguments().getString("expectedHotspotAddress");
         assumeNotNull(expectedAddress);
         try (Fixture fixture = new Fixture()) {
-            InternetSharingChecker checker = new InternetSharingChecker(new LocalNetworkRepository(fixture.base));
-            fixture.tethering.internetSharingChecker = () -> checker;
+            InternetSharingInteractor checker = interactor(new AndroidInternetSharingDataSource(fixture.base));
+            fixture.tethering.internetSharingInteractor = checker;
             String commands = String.join("\n", fixture.tethering.activateTethering(false));
-            assertTrue("The active device hotspot was not detected", checker.isApOn());
-            assertEquals(expectedAddress, checker.getHotspotInterface().getAddress());
-            assertTrue(commands.contains(" -i " + checker.getWifiAPInterfaceName() + " -d "
-                    + checker.getWifiAPAddressesRange() + " -j ACCEPT"));
+            assertTrue("The active device hotspot was not detected", checker.getTetheringState().getHotspot() != null);
+            assertEquals(expectedAddress, checker.getTetheringState().getHotspot().getAddress());
+            assertTrue(commands.contains(" -i " + checker.getTetheringState().getWifiAPInterfaceName() + " -d "
+                    + checker.getTetheringState().getWifiAPAddressesRange() + " -j ACCEPT"));
         }
     }
 
     @Test public void usbRulesSurviveHotspotChanges() throws Exception {
         try (Fixture fixture = new Fixture()) {
             fixture.status.setFixTTL(true);
-            fixture.tethering.internetSharingChecker = () -> new InternetSharingChecker(new LocalNetworkRepository(fixture.context)) {
-                @Override public boolean isUsbTetherOn() { return true; }
-                @Override public String getUsbModemInterfaceName() { return "rndis9"; }
-                @Override public String getUsbModemAddressesRange() { return "172.20.42.0/24"; }
-            };
+            fixture.tethering.internetSharingInteractor = overrideState(interactor(new AndroidInternetSharingDataSource(fixture.context)), state ->
+                    new TetheringState(state.getHotspot(), true, state.getEthernetOn(),
+                            state.getWifiAPAddressesRange(), "172.20.42.0/24", state.getVpnInterfaceName(),
+                            state.getWifiAPInterfaceName(), "rndis9", state.getEthernetInterfaceName()));
             for (boolean hotspotOn : new boolean[]{true, false}) {
                 fixture.hotspotOn = hotspotOn;
                 String commands = String.join("\n", fixture.tethering.activateTethering(false));
@@ -193,27 +225,52 @@ public final class TetheringDiscoveryTest {
         }
     }
 
+    @Test public void ethernetRulesSurviveHotspotShutdown() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            String ethernet = fixture.address.getName().equals("eth9") ? "eth8" : "eth9";
+            fixture.tethering.internetSharingInteractor = overrideState(interactor(fixture.source), state ->
+                    new TetheringState(state.getHotspot(), false, true,
+                            state.getWifiAPAddressesRange(), state.getUsbModemAddressesRange(),
+                            state.getVpnInterfaceName(), state.getWifiAPInterfaceName(),
+                            state.getUsbModemInterfaceName(), ethernet));
+            fixture.status.setFixTTL(true);
+            for (boolean hotspotOn : new boolean[]{true, false}) {
+                fixture.hotspotOn = hotspotOn;
+                String commands = String.join("\n", fixture.tethering.activateTethering(false));
+                assertEquals(hotspotOn, Tethering.apIsOn);
+                assertTrue(Tethering.ethernetOn);
+                assertTrue(commands.contains(" -i " + ethernet + " -p tcp -j REDIRECT --to-ports "
+                        + fixture.tethering.pathVarsLazy.get().getTorTransPort()));
+                assertTrue(commands.contains(" -i " + ethernet + " -p tcp -d 10.191.0.1 -j REDIRECT --to-ports "
+                        + fixture.tethering.pathVarsLazy.get().getITPDHttpProxyPort()));
+                assertEquals(hotspotOn, commands.contains(" -i " + fixture.address.getName() + " "));
+                assertEquals(hotspotOn, commands.contains("scope link table 63"));
+                assertTrue(commands.contains(fixture.tethering.getClearHotspotTtlRules()));
+            }
+        }
+    }
+
     @Test public void activeDeviceUsbReachesRootRulesAndExplicitStopRemovesThem() throws Exception {
         String expectedInterface = InstrumentationRegistry.getArguments().getString("expectedUsbInterface");
         String expectedAddress = InstrumentationRegistry.getArguments().getString("expectedUsbAddress");
         assumeNotNull(expectedInterface, expectedAddress);
         try (Fixture fixture = new Fixture()) {
-            InternetSharingChecker checker = new InternetSharingChecker(new LocalNetworkRepository(fixture.base));
-            checker.setTetherInterfaceName(Collections.singletonList(expectedInterface));
-            fixture.tethering.internetSharingChecker = () -> checker;
+            InternetSharingInteractor checker = interactor(new AndroidInternetSharingDataSource(fixture.base));
+            checker.setTetherInterfaceNames(Collections.singletonList(expectedInterface));
+            fixture.tethering.internetSharingInteractor = checker;
             fixture.status.setFixTTL(true);
             String commands = String.join("\n", fixture.tethering.activateTethering(false));
-            assertTrue("The active device USB tether was not detected", checker.isUsbTetherOn());
-            assertEquals(expectedInterface, checker.getUsbModemInterfaceName());
+            assertTrue("The active device USB tether was not detected", checker.getTetheringState().getUsbTetherOn());
+            assertEquals(expectedInterface, checker.getTetheringState().getUsbModemInterfaceName());
             assertTrue(Collections.list(NetworkInterface.getByName(expectedInterface).getInetAddresses())
                     .stream().anyMatch(address -> expectedAddress.equals(address.getHostAddress())));
             assertTrue(commands.contains(" -i " + expectedInterface + " -d "
-                    + checker.getUsbModemAddressesRange() + " -j ACCEPT"));
-            assertTrue(commands.contains("ip route add " + checker.getUsbModemAddressesRange()
+                    + checker.getTetheringState().getUsbModemAddressesRange() + " -j ACCEPT"));
+            assertTrue(commands.contains("ip route add " + checker.getTetheringState().getUsbModemAddressesRange()
                     + " dev " + expectedInterface + " scope link table 62"));
-            checker.setTetherInterfaceName(Collections.emptyList());
+            checker.setTetherInterfaceNames(Collections.emptyList());
             commands = String.join("\n", fixture.tethering.activateTethering(false));
-            assertFalse("Explicit USB stop must override the still-present interface", checker.isUsbTetherOn());
+            assertFalse("Explicit USB stop must override the still-present interface", checker.getTetheringState().getUsbTetherOn());
             assertFalse(commands.contains(" -i " + expectedInterface + " "));
             assertFalse(commands.contains("table 62"));
         }
@@ -250,12 +307,11 @@ public final class TetheringDiscoveryTest {
         try (Fixture fixture = new Fixture()) {
             fixture.status.setFixTTL(true);
             LocalIpv4Interface[] hotspot = {new LocalIpv4Interface("ap9", "172.20.5.1", 23)};
-            fixture.tethering.internetSharingChecker = () -> new InternetSharingChecker(new LocalNetworkRepository(fixture.context)) {
-                @Override public void updateData() {}
-                @Override public boolean isApOn() { return fixture.hotspotOn; }
-                @Override public String getWifiAPInterfaceName() { return hotspot[0].getName(); }
-                @Override public String getWifiAPAddressesRange() { return hotspot[0].getSubnet(); }
-            };
+            fixture.tethering.internetSharingInteractor = overrideState(interactor(new AndroidInternetSharingDataSource(fixture.context)), state ->
+                    new TetheringState(fixture.hotspotOn ? hotspot[0] : null,
+                            state.getUsbTetherOn(), state.getEthernetOn(), hotspot[0].getSubnet(),
+                            state.getUsbModemAddressesRange(), state.getVpnInterfaceName(),
+                            hotspot[0].getName(), state.getUsbModemInterfaceName(), state.getEthernetInterfaceName()));
             for (LocalIpv4Interface address : new LocalIpv4Interface[]{hotspot[0],
                     new LocalIpv4Interface("ap9", "172.20.8.17", 28),
                     new LocalIpv4Interface("ap10", "10.20.7.1", 16)}) {

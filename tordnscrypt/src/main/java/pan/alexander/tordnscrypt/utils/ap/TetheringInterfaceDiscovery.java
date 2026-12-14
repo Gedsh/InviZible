@@ -38,10 +38,11 @@ import java.net.SocketException;
 import java.util.Enumeration;
 import java.util.List;
 
-import javax.inject.Inject;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalNetworkState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalIpv4Interface;
 
 
-public class InternetSharingChecker {
+class TetheringInterfaceDiscovery {
 
     private static final String NO_INTERFACE = "";
 
@@ -59,17 +60,16 @@ public class InternetSharingChecker {
     private String usbModemInterfaceName = STANDARD_USB_MODEM_INTERFACE_NAME;
     private String ethernetInterfaceName = STANDARD_ETHERNET_INTERFACE_NAME;
 
-    private final LocalNetworkRepository localNetworks;
+    private final AndroidInternetSharingDataSource localNetworks;
     private LocalIpv4Interface hotspotInterface;
 
-    @Inject
-    public InternetSharingChecker(LocalNetworkRepository localNetworks) {
+    public TetheringInterfaceDiscovery(AndroidInternetSharingDataSource localNetworks) {
         this.localNetworks = localNetworks;
     }
 
     public void updateData() {
 
-        LocalNetworkState localState = localNetworks.getState();
+        LocalNetworkState localState = localNetworks.getLocalNetworkState();
         LocalIpv4Interface hotspot = localState.getHotspot();
         hotspotInterface = hotspot;
         apIsOn = hotspot != null;
@@ -238,10 +238,6 @@ public class InternetSharingChecker {
         }
     }
 
-    public int checkApOn() {
-        return localNetworks.getState().getHotspotState();
-    }
-
     public boolean isApOn() {
         return apIsOn;
     }
@@ -282,27 +278,20 @@ public class InternetSharingChecker {
         return ethernetInterfaceName;
     }
 
-    public void setTetherInterfaceName(List<String> interfaceNames) {
-
+    public static void setTetherInterfaceNames(List<String> interfaceNames) {
         if (interfaceNames == null) {
             usbModemInterfaceNameFromReceiver = null;
             return;
         }
-
-        boolean found = false;
-        outer: for (String interfaceName: interfaceNames) {
-            for (String interfaceNameUsb : STANDARD_USB_INTERFACE_TETHER_NAMES) {
-                if (interfaceName.matches(interfaceNameUsb.replace("+", "\\d+"))) {
+        for (String interfaceName : interfaceNames) {
+            for (String pattern : STANDARD_USB_INTERFACE_TETHER_NAMES) {
+                if (interfaceName.matches(pattern.replace("+", "\\d+"))) {
                     usbModemInterfaceNameFromReceiver = interfaceName;
-                    found = true;
-                    break outer;
+                    return;
                 }
             }
         }
-        if (!found) {
-            usbTetherOn = false;
-            usbModemInterfaceNameFromReceiver = NO_INTERFACE;
-        }
+        usbModemInterfaceNameFromReceiver = NO_INTERFACE;
     }
 
     public static void resetTetherInterfaceNames() {

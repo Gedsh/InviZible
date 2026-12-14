@@ -49,7 +49,7 @@ import pan.alexander.tordnscrypt.arp.ArpScanner;
 import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractor;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.settings.PathVars;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage;
 import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
@@ -140,6 +140,8 @@ public class ModulesService extends Service {
     public Lazy<InstalledAppNamesStorage> installedAppNamesStorage;
     @Inject
     public Lazy<PortChecker> portChecker;
+    @Inject
+    InternetSharingInteractor internetSharing;
 
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
 
@@ -949,7 +951,7 @@ public class ModulesService extends Service {
             handler.get().removeCallbacksAndMessages(null);
         }
 
-        InternetSharingChecker.resetTetherInterfaceNames();
+        internetSharing.resetTetherInterfaceNames();
 
         serviceIsRunning = false;
 

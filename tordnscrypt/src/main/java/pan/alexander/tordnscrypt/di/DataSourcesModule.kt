@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.di
@@ -34,6 +34,11 @@ import pan.alexander.tordnscrypt.data.dnscrypt_servers.ServersPingDataSource
 import pan.alexander.tordnscrypt.data.dnscrypt_servers.ServersPingDataSourceImpl
 import pan.alexander.tordnscrypt.data.preferences.PreferenceDataSource
 import pan.alexander.tordnscrypt.data.preferences.PreferenceDataSourceImpl
+
+import pan.alexander.tordnscrypt.data.internet_sharing.InternetSharingDataSource
+import pan.alexander.tordnscrypt.data.internet_sharing.HotspotControlDataSource
+import pan.alexander.tordnscrypt.utils.ap.AndroidInternetSharingDataSource
+import pan.alexander.tordnscrypt.utils.ap.ApManager
 
 @Module
 abstract class DataSourcesModule {
@@ -81,4 +86,14 @@ abstract class DataSourcesModule {
     abstract fun provideDnsCryptRelaysPingDataSource(
         dnsCryptRelaysPingDataSource: RelaysPingDataSourceImpl
     ): RelaysPingDataSource
+
+    @Binds
+    abstract fun provideInternetSharingDataSource(
+        source: AndroidInternetSharingDataSource
+    ): InternetSharingDataSource
+
+    @Binds
+    abstract fun provideHotspotControlDataSource(
+        source: ApManager
+    ): HotspotControlDataSource
 }

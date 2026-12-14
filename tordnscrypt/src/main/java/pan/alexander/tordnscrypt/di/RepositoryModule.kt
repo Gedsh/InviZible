@@ -44,6 +44,9 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.domain.resources.ResourceRepository
 import pan.alexander.tordnscrypt.domain.tor_ips.SiteAddressesRepository
 
+import pan.alexander.tordnscrypt.data.internet_sharing.InternetSharingRepositoryImpl
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingRepository
+
 @Module
 abstract class RepositoryModule {
 
@@ -97,4 +100,9 @@ abstract class RepositoryModule {
     abstract fun provideSiteAddressesRepository(
         repository: SiteAddressesRepositoryImpl
     ): SiteAddressesRepository
+
+    @Binds
+    abstract fun provideInternetSharingRepository(
+        repository: InternetSharingRepositoryImpl
+    ): InternetSharingRepository
 }

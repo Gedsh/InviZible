@@ -1,4 +1,24 @@
-`LocalNetworkRepositoryTest` covers hotspot/Wi-Fi address priority, both legacy
+Internet sharing uses platform-independent domain models, a repository contract
+and an interactor for hotspot-first address selection. The data repository combines
+discovery and hotspot-control ports; Android broadcasts, network/interface APIs,
+compatibility handling and hotspot reservations stay in `utils/ap`. Consumers
+receive immutable routing snapshots instead of retaining mutable discovery helpers.
+The shared platform observation retains one set of registrations without polling.
+Confirmed tethered interfaces also supply actual IPv4 addresses and prefixes for
+root-firewall DNS reply exceptions. Legacy active-interface broadcasts and API 36
+typed callbacks identify downstreams; an Ethernet upstream or guessed subnet is
+not sufficient. Stopping the hotspot retains independently active USB tethering.
+`IptablesFirewallTetheringTest` covers the existing DNS UID exception and scoped
+TCP/UDP source-port-53 replies, restricted to established connections, the actual
+downstream source address, destination subnet and output interface. These rules
+precede LAN/app filtering and disappear on the next rebuild after tethering stops.
+The optional `expectedHotspotAddress` and `expectedUpstreamInterface` arguments
+check live discovery and report the scoped rules for a separate root integration
+check. TTL fixing is not required; DNSCrypt interception remains unchanged.
+`InternetSharingInteractorTest` covers address priority without a guessed fallback,
+active hotspots without IPv4, listener identity, independent routing snapshots,
+USB metadata reset and hotspot-request acceptance without assuming completion.
+`AndroidInternetSharingDataSourceTest` covers both legacy
 tethering broadcast formats, typed hotspot interfaces, stale-state removal,
 actual IPv4 subnet prefixes, translated sharing summaries and shared observation
 cleanup, including callbacks arriving after observation ends. A device check
@@ -8,30 +28,45 @@ Local-only hotspot evidence is retained separately from the modern tethered-inte
 list; regressions cover both event orders, combined interfaces, shutdown and reset.
 Pass `-e expectedWifiAddress <device-wifi-ip>` to compare Wi-Fi discovery against
 an independently observed device address while a VPN is running.
+Pass `-e expectedEthernetAddress <device-ethernet-ip>` to check both snapshot and
+observed Ethernet discovery, and `-e expectedSharingAddress <selected-ip>` to check
+the selected address with or without active observation.
 With hotspot enabled, pass `-e expectedHotspotAddress <hotspot-ip>` to verify its
 discovery through active observation and its priority over the Wi-Fi address.
-The repository uses public tethering callbacks on API 36+, legacy system broadcasts
-on older releases and physical Wi-Fi link information. Unknown hotspot interfaces
+The platform source uses public tethering callbacks on API 36+, legacy system broadcasts
+on older releases and physical Wi-Fi/Ethernet link information. Unknown hotspot interfaces
 are not guessed from address ranges. The Tor/I2P summary keeps its existing text,
-uses hotspot IPv4 before Wi-Fi IPv4 and displays `10.1.10.1` when neither is known.
+uses hotspot IPv4, then Wi-Fi IPv4, then Ethernet IPv4, and displays `10.1.10.1`
+when none is known. Wi-Fi and Ethernet share one network callback; no polling is added.
 That display fallback is never used as evidence for tethering routing rules.
+Station Wi-Fi discovery excludes Android's `LOCAL_NETWORK` links on API 35+,
+including hotspot networks exposed with the Wi-Fi transport. Snapshots and live
+capability callbacks share this classification; ordinary Wi-Fi without Internet
+remains eligible. `LocalNetworkLinksTest` covers both event orders, Wi-Fi/Ethernet classification,
+changes without new link properties, unchanged-capability notification suppression,
+network loss and cleanup. Cold hotspot discovery continues to use tethering
+evidence, without discarding it merely because Android exposes the hotspot as Wi-Fi.
 Real proxy access from a second Wi-Fi/hotspot client is a separate integration check.
-`ModulesReceiverSharingTest` checks that a changed hotspot subnet refreshes root
-routing rules even while the hotspot stays on, unchanged information does not
-request another update, and cancellation cannot publish a false hotspot-off state.
+`ModulesReceiverSharingTest` checks that changes to confirmed downstream interfaces,
+IPv4 addresses or prefixes refresh root routing and DNS reply rules even while
+tethering stays on. Unchanged interface sets do not request another update, and
+cancellation cannot publish a false hotspot-off state.
 Unregistration cancels delayed checks and rejects late callbacks and discovery
 results, including after observation restarts; a fresh check can still update rules.
 Sharing cleanup also precedes other receiver cleanup, so failed network-callback
 unregistration cannot retain a sharing observer or allow a delayed rule update.
 USB regressions cover array and legacy list broadcasts, start/stop rule-update
-requests and hotspot callbacks retaining the current USB interface metadata.
+requests, address changes without toggling tethering, snapshot reset after
+observation restarts and hotspot callbacks retaining the current USB interface metadata.
 `TetheringDiscoveryTest` passes confirmed hotspot broadcasts and real interface
-addresses through the repository, sharing checker and root command generator.
+addresses through the platform source, data repository, domain interactor and root command generator.
 It checks Tor/I2P redirects, local-subnet exemptions, DHCP/DNS forwarding, TTL
 policy routing and hotspot shutdown without executing firewall commands. It
 restores module state and static tethering data after each test. The optional
 `expectedHotspotAddress` argument also checks actual device hotspot discovery
 through root rule generation; without it, that live-state test is skipped.
+Simulated hotspot interfaces do not also act as Ethernet in the fixture;
+separate Ethernet Tor/I2P rules remain present after hotspot shutdown.
 USB rule coverage checks Tor/I2P redirects and TTL routing with hotspot both on
 and off. With USB tethering enabled, pass `-e expectedUsbInterface <usb-interface>`
 and `-e expectedUsbAddress <device-usb-ip>` to exercise real USB discovery through

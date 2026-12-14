@@ -62,7 +62,7 @@ import pan.alexander.tordnscrypt.modules.ModulesStatusBroadcaster;
 import pan.alexander.tordnscrypt.proxy.ProxyFragment;
 import pan.alexander.tordnscrypt.proxy.ProxyHelper;
 import pan.alexander.tordnscrypt.utils.Utils;
-import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
 import kotlinx.coroutines.Job;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.integrity.Verifier;
@@ -136,7 +136,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
     @Inject
     public AppSessionStore sessionStore;
     @Inject
-    public LocalNetworkRepository localNetworks;
+    public InternetSharingInteractor internetSharing;
     private Job sharingSummaryTask;
     private long sharingSummaryVersion;
     private final Runnable sharingAddressChanged = this::refreshSharingSummaries;
@@ -329,7 +329,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
         itpdConfPath = pathVars.get().getItpdConfPath();
         itpdTunnelsPath = pathVars.get().getItpdTunnelsPath();
 
-        localNetworks.addListener(sharingAddressChanged);
+        internetSharing.addListener(sharingAddressChanged);
 
         executor.submit("PreferencesCommonFragment verifier", () -> {
             Verifier verifier = verifierLazy.get();
@@ -859,7 +859,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
         final long version = ++sharingSummaryVersion;
         if (sharingSummaryTask != null) sharingSummaryTask.cancel(null);
         sharingSummaryTask = executor.submit("Sharing address", () -> {
-            String detected = localNetworks.getState().getSharingAddress();
+            String detected = internetSharing.getSharingAddress();
             String address = detected == null ? STANDARD_VPN_ADDRESS : detected;
             handler.get().post(() -> {
                 if (!isResumed() || version != sharingSummaryVersion) return;
@@ -879,7 +879,7 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
     @Override
     public void onPause() {
         sharingSummaryVersion++;
-        localNetworks.removeListener(sharingAddressChanged);
+        internetSharing.removeListener(sharingAddressChanged);
         if (sharingSummaryTask != null) sharingSummaryTask.cancel(null);
         sharingSummaryTask = null;
         super.onPause();

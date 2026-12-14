@@ -35,7 +35,11 @@ import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
 import androidx.core.content.ContextCompat
-import pan.alexander.tordnscrypt.utils.enums.AccessPointState
+import pan.alexander.tordnscrypt.data.internet_sharing.InternetSharingDataSource
+import pan.alexander.tordnscrypt.domain.internet_sharing.HotspotState
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalNetworkState
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalIpv4Interface
+import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState
 import pan.alexander.tordnscrypt.utils.logger.Logger.logw
 import java.net.Inet4Address
 import java.net.NetworkInterface
@@ -45,13 +49,15 @@ import javax.inject.Singleton
 
 /** Shares event registration between the visible UI and root-mode tethering consumers. */
 @Singleton
-class LocalNetworkRepository @Inject constructor(context: Context) {
+class AndroidInternetSharingDataSource @Inject constructor(
+    context: Context
+) : InternetSharingDataSource {
     private val context = context.applicationContext
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val handler = Handler(Looper.getMainLooper())
     private val lock = Any()
     private val listeners = linkedSetOf<Runnable>()
-    private val wifiLinks = linkedMapOf<Network, LinkProperties>()
+    private val links = LocalNetworkLinks()
     private val tethering = HotspotInterfaces()
     private var session: Any? = null
     private var receiver: BroadcastReceiver? = null
@@ -64,39 +70,62 @@ class LocalNetworkRepository @Inject constructor(context: Context) {
         }
     }
 
-    fun addListener(listener: Runnable) = synchronized(lock) {
+    override fun addListener(listener: Runnable) = synchronized(lock) {
         if (listeners.add(listener) && listeners.size == 1) start()
         handler.removeCallbacks(changed)
         handler.post(changed)
         Unit
     }
 
-    fun removeListener(listener: Runnable) = synchronized(lock) {
+    override fun removeListener(listener: Runnable) = synchronized(lock) {
         listeners.remove(listener)
         if (listeners.isEmpty()) stop()
     }
 
-    fun getState(): LocalNetworkState = synchronized(lock) {
+    override fun getLocalNetworkState(): LocalNetworkState = synchronized(lock) {
         // Synchronous consumers also work before the service or settings starts observing.
         if (session == null) {
             tethering.clear()
             readStickyBroadcasts()
-            readWifiLinks()
+            readNetworkLinks()
         }
         val interfaces = readInterfaces()
-        val wifiNames = wifiLinks.values.mapNotNull { it.interfaceName }.toSet()
+        val stationLinks = links.wifiLinks
+        val wifiNames = stationLinks.mapNotNull { it.interfaceName }.toSet()
         val hotspotNames = tethering.hotspotNames(wifiNames)
         val hotspot = interfaces.firstOrNull { it.name in hotspotNames }
-        val wifi = wifiLinks.values.asSequence().flatMap { link ->
+        val wifi = stationLinks.asSequence().flatMap { link ->
             interfaces.asSequence().filter { it.name == link.interfaceName }
         }.firstOrNull()
-        LocalNetworkState(tethering.state(wifiNames), hotspot, wifi)
+        val ethernet = links.ethernetLinks.asSequence().flatMap { link ->
+            interfaces.asSequence().filter { it.name == link.interfaceName }
+        }.firstOrNull()
+        val tetheredNames = tethering.tetheredNames(wifiNames)
+        LocalNetworkState(tethering.state(wifiNames), hotspot, wifi, ethernet,
+            interfaces.filter { it.name in tetheredNames })
+    }
+
+    override fun getTetheringState(): TetheringState {
+        val discovery = TetheringInterfaceDiscovery(this)
+        discovery.updateData()
+        return TetheringState(discovery.hotspotInterface, discovery.isUsbTetherOn,
+            discovery.isEthernetOn, discovery.wifiAPAddressesRange, discovery.usbModemAddressesRange,
+            discovery.vpnInterfaceName, discovery.wifiAPInterfaceName,
+            discovery.usbModemInterfaceName, discovery.ethernetInterfaceName)
+    }
+
+    override fun setTetherInterfaceNames(names: List<String>?) {
+        TetheringInterfaceDiscovery.setTetherInterfaceNames(names)
+    }
+
+    override fun resetTetherInterfaceNames() {
+        TetheringInterfaceDiscovery.resetTetherInterfaceNames()
     }
 
     private fun start() {
         tethering.clear()
         readStickyBroadcasts()
-        readWifiLinks()
+        readNetworkLinks()
         val token = Any()
         session = token
         val broadcastReceiver = object : BroadcastReceiver() {
@@ -111,34 +140,47 @@ class LocalNetworkRepository @Inject constructor(context: Context) {
             }, ContextCompat.RECEIVER_EXPORTED)
             receiver = broadcastReceiver
         } catch (e: Exception) {
-            logw("LocalNetworkRepository register tethering receiver", e)
+            logw("AndroidInternetSharingDataSource register tethering receiver", e)
         }
         val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                synchronized(lock) {
+                    if (session === token && links.updateCapabilities(network, capabilities)) {
+                        handler.removeCallbacks(changed)
+                        handler.post(changed)
+                    }
+                }
+            }
+
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) = update(token) {
-                wifiLinks[network] = properties
+                links[network] = properties
             }
 
             override fun onLost(network: Network) = update(token) {
-                wifiLinks.remove(network)
+                links.remove(network)
             }
         }
         try {
             connectivity.registerNetworkCallback(NetworkRequest.Builder()
                 .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
                 .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                 .build(), callback)
             networkCallback = callback
         } catch (e: Exception) {
-            logw("LocalNetworkRepository register Wi-Fi callback", e)
+            logw("AndroidInternetSharingDataSource register local-network callback", e)
         }
         if (Build.VERSION.SDK_INT >= 36) {
             try {
-                tetheringObservation = TetheringApi36.observe(context, { handler.post(it) }) { names ->
-                    update(token) { tethering.confirmedNames = names }
+                tetheringObservation = TetheringApi36.observe(context, { handler.post(it) }) { wifi, all ->
+                    update(token) {
+                        tethering.confirmedNames = wifi
+                        tethering.confirmedTetheredNames = all
+                    }
                 }
             } catch (e: Exception) {
-                logw("LocalNetworkRepository register tethering callback", e)
+                logw("AndroidInternetSharingDataSource register tethering callback", e)
             }
         }
     }
@@ -156,42 +198,44 @@ class LocalNetworkRepository @Inject constructor(context: Context) {
         handler.removeCallbacks(changed)
         receiver?.let {
             try { context.unregisterReceiver(it) }
-            catch (e: Exception) { logw("LocalNetworkRepository unregister receiver", e) }
+            catch (e: Exception) { logw("AndroidInternetSharingDataSource unregister receiver", e) }
         }
         receiver = null
         networkCallback?.let {
             try { connectivity.unregisterNetworkCallback(it) }
-            catch (e: Exception) { logw("LocalNetworkRepository unregister Wi-Fi callback", e) }
+            catch (e: Exception) { logw("AndroidInternetSharingDataSource unregister local-network callback", e) }
         }
         networkCallback = null
         try { tetheringObservation?.close() }
-        catch (e: Exception) { logw("LocalNetworkRepository unregister tethering callback", e) }
+        catch (e: Exception) { logw("AndroidInternetSharingDataSource unregister tethering callback", e) }
         tetheringObservation = null
-        wifiLinks.clear()
+        links.clear()
         tethering.clear()
     }
 
     private fun readStickyBroadcasts() {
         for (action in listOf(ACTION_AP_STATE_CHANGED, ACTION_TETHER_STATE_CHANGED)) {
             try { context.registerReceiver(null, IntentFilter(action))?.let(tethering::read) }
-            catch (e: Exception) { logw("LocalNetworkRepository read tethering state", e) }
+            catch (e: Exception) { logw("AndroidInternetSharingDataSource read tethering state", e) }
         }
     }
 
     @Suppress("DEPRECATION") // One snapshot, not polling; callbacks maintain it while observed.
-    private fun readWifiLinks() {
-        wifiLinks.clear()
+    private fun readNetworkLinks() {
+        links.clear()
         try {
             for (network in connectivity.allNetworks) {
                 val caps = connectivity.getNetworkCapabilities(network) ?: continue
-                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                if ((caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
                     && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                     && caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)) {
-                    connectivity.getLinkProperties(network)?.let { wifiLinks[network] = it }
+                    links.updateCapabilities(network, caps)
+                    connectivity.getLinkProperties(network)?.let { links[network] = it }
                 }
             }
         } catch (e: Exception) {
-            logw("LocalNetworkRepository read Wi-Fi links", e)
+            logw("AndroidInternetSharingDataSource read local-network links", e)
         }
     }
 
@@ -206,18 +250,18 @@ class LocalNetworkRepository @Inject constructor(context: Context) {
                 } else null
             } }.sortedWith(compareBy({ it.name }, { it.address })).toList()
     } catch (e: Exception) {
-        logw("LocalNetworkRepository read interface addresses", e)
+        logw("AndroidInternetSharingDataSource read interface addresses", e)
         emptyList()
     }
 
     @RequiresApi(36)
     private object TetheringApi36 {
-        fun observe(context: Context, executor: Executor, changed: (Set<String>) -> Unit): AutoCloseable {
+        fun observe(context: Context, executor: Executor, changed: (Set<String>, Set<String>) -> Unit): AutoCloseable {
             val manager = context.getSystemService(TetheringManager::class.java)
             val callback = object : TetheringManager.TetheringEventCallback {
                 override fun onTetheredInterfacesChanged(interfaces: Set<TetheringInterface>) {
                     changed(interfaces.filter { it.type == TetheringManager.TETHERING_WIFI }
-                        .map { it.getInterface() }.toSet())
+                        .map { it.getInterface() }.toSet(), interfaces.map { it.getInterface() }.toSet())
                 }
             }
             manager.registerTetheringEventCallback(executor, callback)
@@ -234,24 +278,26 @@ class LocalNetworkRepository @Inject constructor(context: Context) {
 /** Legacy broadcasts confirm activity; interface-name patterns only classify their active list. */
 internal class HotspotInterfaces {
     var confirmedNames: Set<String>? = null
+    var confirmedTetheredNames: Set<String>? = null
     private var activeNames: Set<String>? = null
     private var localOnlyNames = emptySet<String>()
-    private var apState = AccessPointState.STATE_UNKNOWN
+    private var apState = HotspotState.UNKNOWN
     private var apInterface: String? = null
     private val wifiName = Regex("(?:wlan|swlan|tiwlan|ra|ap|softap)\\d+")
 
     fun clear() {
         confirmedNames = null
+        confirmedTetheredNames = null
         activeNames = null
         localOnlyNames = emptySet()
-        apState = AccessPointState.STATE_UNKNOWN
+        apState = HotspotState.UNKNOWN
         apInterface = null
     }
 
     @Suppress("DEPRECATION") // Broadcast extras use both String[] and ArrayList<String> across releases.
     fun read(intent: Intent) {
         when (intent.action) {
-            LocalNetworkRepository.ACTION_TETHER_STATE_CHANGED -> {
+            AndroidInternetSharingDataSource.ACTION_TETHER_STATE_CHANGED -> {
                 val extras = intent.extras ?: return
                 val key = when {
                     extras.containsKey("tetherArray") -> "tetherArray"
@@ -272,27 +318,35 @@ internal class HotspotInterfaces {
                 }
                 activeNames = activeNames?.plus(localOnlyNames)
                 if (activeNames?.isEmpty() == true) {
-                    apState = AccessPointState.STATE_OFF
+                    apState = HotspotState.OFF
                     apInterface = null
-                } else if (activeNames.orEmpty().any(wifiName::matches) && apState == AccessPointState.STATE_OFF) {
-                    apState = AccessPointState.STATE_UNKNOWN
+                } else if (activeNames.orEmpty().any(wifiName::matches) && apState == HotspotState.OFF) {
+                    apState = HotspotState.UNKNOWN
                 }
             }
-            LocalNetworkRepository.ACTION_AP_STATE_CHANGED -> {
+            AndroidInternetSharingDataSource.ACTION_AP_STATE_CHANGED -> {
+                val previousApInterface = apInterface
                 apState = when (intent.getIntExtra("wifi_state", -1)) {
-                    13 -> AccessPointState.STATE_ON
-                    11, 14 -> AccessPointState.STATE_OFF
-                    else -> AccessPointState.STATE_UNKNOWN
+                    13 -> HotspotState.ON
+                    11, 14 -> HotspotState.OFF
+                    else -> HotspotState.UNKNOWN
                 }
-                apInterface = if (apState == AccessPointState.STATE_ON)
+                apInterface = if (apState == HotspotState.ON)
                     intent.getStringExtra("android.net.wifi.extra.WIFI_AP_INTERFACE_NAME") else null
-                if (apState == AccessPointState.STATE_OFF) {
-                    activeNames = emptySet()
+                if (apState == HotspotState.OFF) {
+                    activeNames = activeNames?.filterNot {
+                        it == previousApInterface || wifiName.matches(it)
+                    }?.toSet()
                     localOnlyNames = emptySet()
                 }
             }
         }
     }
+
+    fun tetheredNames(wifiNames: Set<String>): Set<String> =
+        (confirmedTetheredNames ?: activeNames.orEmpty().filterNot {
+            wifiName.matches(it) || it in wifiNames
+        }.toSet()) + localOnlyNames + hotspotNames(wifiNames)
 
     fun hotspotNames(wifiNames: Set<String>): Set<String> {
         confirmedNames?.let { names ->
@@ -300,17 +354,17 @@ internal class HotspotInterfaces {
                 it == apInterface || wifiName.matches(it) && it !in wifiNames
             }
         }
-        if (apState == AccessPointState.STATE_OFF) return emptySet()
+        if (apState == HotspotState.OFF) return emptySet()
         apInterface?.takeIf { it.isNotBlank() }?.let { return setOf(it) }
         return activeNames.orEmpty().filter { wifiName.matches(it) && it !in wifiNames }.toSet()
     }
 
-    fun state(wifiNames: Set<String>): Int {
+    fun state(wifiNames: Set<String>): HotspotState {
         if (confirmedNames != null) {
-            return if (hotspotNames(wifiNames).isEmpty()) AccessPointState.STATE_OFF else AccessPointState.STATE_ON
+            return if (hotspotNames(wifiNames).isEmpty()) HotspotState.OFF else HotspotState.ON
         }
-        if (apState == AccessPointState.STATE_OFF) return apState
-        if (hotspotNames(wifiNames).isNotEmpty() || apState == AccessPointState.STATE_ON) return AccessPointState.STATE_ON
-        return if (activeNames?.isEmpty() == true) AccessPointState.STATE_OFF else AccessPointState.STATE_UNKNOWN
+        if (apState == HotspotState.OFF) return apState
+        if (hotspotNames(wifiNames).isNotEmpty() || apState == HotspotState.ON) return HotspotState.ON
+        return if (activeNames?.isEmpty() == true) HotspotState.OFF else HotspotState.UNKNOWN
     }
 }

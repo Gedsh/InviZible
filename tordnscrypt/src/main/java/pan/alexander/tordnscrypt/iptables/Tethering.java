@@ -37,7 +37,8 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.Constants;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
+import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
 import pan.alexander.tordnscrypt.vpn.VpnUtils;
 
@@ -58,7 +59,6 @@ import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.TOR_TET
 
 import javax.inject.Inject;
 import javax.inject.Named;
-import javax.inject.Provider;
 
 public class Tethering {
     private final Context context;
@@ -84,7 +84,7 @@ public class Tethering {
     @Inject
     public Lazy<PreferenceRepository> preferenceRepository;
     @Inject
-    public Provider<InternetSharingChecker> internetSharingChecker;
+    public InternetSharingInteractor internetSharingInteractor;
 
     private String iptables = "iptables ";
 
@@ -767,17 +767,16 @@ public class Tethering {
     }
 
     void setInterfaceNames() {
-        InternetSharingChecker checker = internetSharingChecker.get();
-        checker.updateData();
-        apIsOn = checker.isApOn();
-        usbTetherOn = checker.isUsbTetherOn();
-        ethernetOn = checker.isEthernetOn();
-        wifiAPAddressesRange = checker.getWifiAPAddressesRange();
-        usbModemAddressesRange = checker.getUsbModemAddressesRange();
-        vpnInterfaceName = checker.getVpnInterfaceName();
-        wifiAPInterfaceName = checker.getWifiAPInterfaceName();
-        usbModemInterfaceName = checker.getUsbModemInterfaceName();
-        ethernetInterfaceName = checker.getEthernetInterfaceName();
+        TetheringState state = internetSharingInteractor.getTetheringState();
+        apIsOn = state.getHotspot() != null;
+        usbTetherOn = state.getUsbTetherOn();
+        ethernetOn = state.getEthernetOn();
+        wifiAPAddressesRange = state.getWifiAPAddressesRange();
+        usbModemAddressesRange = state.getUsbModemAddressesRange();
+        vpnInterfaceName = state.getVpnInterfaceName();
+        wifiAPInterfaceName = state.getWifiAPInterfaceName();
+        usbModemInterfaceName = state.getUsbModemInterfaceName();
+        ethernetInterfaceName = state.getEthernetInterfaceName();
     }
 
     List<String> fixTTLCommands() {

@@ -63,7 +63,7 @@ import pan.alexander.tordnscrypt.modules.ModulesRunner;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.modules.ModulesStatusBroadcaster;
 import pan.alexander.tordnscrypt.settings.PathVars;
-import pan.alexander.tordnscrypt.utils.ap.ApManager;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNReason;
@@ -86,7 +86,7 @@ public class BootCompleteManager {
     private final Lazy<SharedPreferences> defaultSharedPreferences;
     private final Lazy<Handler> handler;
     private final Lazy<PathVars> pathVars;
-    private final Lazy<ApManager> apManager;
+    private final Lazy<InternetSharingInteractor> internetSharing;
     private final Lazy<ModulesStatusBroadcaster> modulesStatusBroadcaster;
     private final Lazy<UpdateIPsManager> updateIPsManager;
     private Context context;
@@ -99,7 +99,7 @@ public class BootCompleteManager {
             Lazy<PreferenceRepository> preferenceRepository,
             Lazy<Handler> handler,
             Lazy<PathVars> pathVars,
-            Lazy<ApManager> apManager,
+            Lazy<InternetSharingInteractor> internetSharing,
             Lazy<ModulesStatusBroadcaster> modulesStatusBroadcaster,
             Lazy<UpdateIPsManager> updateIPsManager
     ) {
@@ -107,7 +107,7 @@ public class BootCompleteManager {
         this.preferenceRepository = preferenceRepository;
         this.handler = handler;
         this.pathVars = pathVars;
-        this.apManager = apManager;
+        this.internetSharing = internetSharing;
         this.modulesStatusBroadcaster = modulesStatusBroadcaster;
         this.updateIPsManager = updateIPsManager;
     }
@@ -323,7 +323,7 @@ public class BootCompleteManager {
 
         preferences.setBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON, true);
 
-        if (!apManager.get().configApState()) {
+        if (!internetSharing.get().toggleHotspot()) {
             Intent intent_tether = new Intent(Intent.ACTION_MAIN, null);
             intent_tether.addCategory(Intent.CATEGORY_LAUNCHER);
             ComponentName cn = new ComponentName("com.android.settings", "com.android.settings.TetherSettings");

@@ -95,7 +95,6 @@ import java.util.regex.Pattern;
 
 import javax.inject.Inject;
 import javax.inject.Named;
-import javax.inject.Provider;
 
 import dagger.Lazy;
 import kotlinx.coroutines.Job;
@@ -106,9 +105,9 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.vpn.Rule;
 import pan.alexander.tordnscrypt.settings.firewall.FirewallNotification;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
-import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
-import pan.alexander.tordnscrypt.utils.ap.LocalIpv4Interface;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
+import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalIpv4Interface;
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage;
 import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
@@ -141,7 +140,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private final Lazy<PreferenceRepository> preferenceRepository;
     private final Lazy<SharedPreferences> defaultPreferences;
     private final Lazy<ConnectionCheckerInteractor> connectionCheckerInteractor;
-    private final Provider<InternetSharingChecker> internetSharingChecker;
+    private final InternetSharingInteractor internetSharingInteractor;
     private final CoroutineExecutor executor;
     private final Lazy<Handler> handler;
     private final Lazy<TorRestarterReconnector> torRestarterReconnector;
@@ -161,10 +160,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private volatile Job checkTetheringTask;
     private boolean sharingChecksActive;
     private Object sharingCheckToken;
-    @Inject
-    LocalNetworkRepository localNetworks;
     private boolean sharingObserverRegistered;
-    private LocalIpv4Interface lastHotspotInterface;
+    private Set<LocalIpv4Interface> lastTetheredInterfaces = Collections.emptySet();
     private volatile boolean vpnRevoked = false;
     private volatile UsageStatistic usageStatistic;
 
@@ -177,7 +174,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             Lazy<PreferenceRepository> preferenceRepository,
             @Named(DEFAULT_PREFERENCES_NAME) Lazy<SharedPreferences> defaultSharedPreferences,
             Lazy<ConnectionCheckerInteractor> connectionCheckerInteractor,
-            Provider<InternetSharingChecker> internetSharingChecker,
+            InternetSharingInteractor internetSharingInteractor,
             CoroutineExecutor executor,
             Lazy<Handler> handler,
             Lazy<TorRestarterReconnector> torRestarterReconnector,
@@ -187,7 +184,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         this.preferenceRepository = preferenceRepository;
         this.defaultPreferences = defaultSharedPreferences;
         this.connectionCheckerInteractor = connectionCheckerInteractor;
-        this.internetSharingChecker = internetSharingChecker;
+        this.internetSharingInteractor = internetSharingInteractor;
         this.executor = executor;
         this.handler = handler;
         this.torRestarterReconnector = torRestarterReconnector;
@@ -1208,10 +1205,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private void listenConnectionSharingChanges() {
         setSharingChecksActive(isRootMode());
         if (isRootMode() && !sharingObserverRegistered) {
-            localNetworks.addListener(sharingStateChanged);
+            internetSharingInteractor.addListener(sharingStateChanged);
             sharingObserverRegistered = true;
         } else if (!isRootMode() && sharingObserverRegistered) {
-            localNetworks.removeListener(sharingStateChanged);
+            internetSharingInteractor.removeListener(sharingStateChanged);
             sharingObserverRegistered = false;
         }
     }
@@ -1219,7 +1216,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private void unlistenConnectionSharingChanges() {
         setSharingChecksActive(false);
         if (sharingObserverRegistered) {
-            localNetworks.removeListener(sharingStateChanged);
+            internetSharingInteractor.removeListener(sharingStateChanged);
             sharingObserverRegistered = false;
         }
     }
@@ -1238,7 +1235,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 checkTetheringTask.cancel(null);
                 checkTetheringTask = null;
             }
-            lastHotspotInterface = null;
+            lastTetheredInterfaces = Collections.emptySet();
         }
     }
 
@@ -1261,6 +1258,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             boolean wifiAccessPointOn;
             boolean usbTetherOn;
             LocalIpv4Interface hotspot;
+            Set<LocalIpv4Interface> tetheredInterfaces;
             String action = intent.getAction();
 
             try {
@@ -1276,19 +1274,20 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 TimeUnit.SECONDS.sleep(DELAY_BEFORE_CHECKING_INTERNET_SHARING_SEC);
 
-                InternetSharingChecker checker = internetSharingChecker.get();
+                InternetSharingInteractor interactor = internetSharingInteractor;
                 synchronized (this) {
                     if (!sharingChecksActive || sharingCheckToken != token) return null;
                     if (tetherList != null) {
-                        checker.setTetherInterfaceName(tetherList);
+                        interactor.setTetherInterfaceNames(tetherList);
                     } else if (TETHER_STATE_FILTER_ACTION.equals(action)) {
-                        checker.setTetherInterfaceName(null);
+                        interactor.setTetherInterfaceNames(null);
                     }
                 }
-                checker.updateData();
-                wifiAccessPointOn = checker.isApOn();
-                hotspot = checker.getHotspotInterface();
-                usbTetherOn = checker.isUsbTetherOn();
+                TetheringState state = interactor.getTetheringState();
+                hotspot = state.getHotspot();
+                wifiAccessPointOn = hotspot != null;
+                usbTetherOn = state.getUsbTetherOn();
+                tetheredInterfaces = new HashSet<>(interactor.getTetheredIpv4Interfaces());
 
             } catch (InterruptedException ignored) {
                 logi("ModulesReceiver checkInternetSharingState action " + action + " interrupted");
@@ -1304,10 +1303,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 PreferenceRepository preferences = preferenceRepository.get();
 
-                if (wifiAccessPointOn && !java.util.Objects.equals(lastHotspotInterface, hotspot)) {
+                if (!lastTetheredInterfaces.equals(tetheredInterfaces)) {
                     modulesStatus.setIptablesRulesUpdateRequested(context, true);
                 }
-                lastHotspotInterface = hotspot;
+                lastTetheredInterfaces = tetheredInterfaces;
 
                 if (wifiAccessPointOn && !preferences.getBoolPreference(WIFI_ACCESS_POINT_IS_ON)) {
                     preferences.setBoolPreference(WIFI_ACCESS_POINT_IS_ON, true);

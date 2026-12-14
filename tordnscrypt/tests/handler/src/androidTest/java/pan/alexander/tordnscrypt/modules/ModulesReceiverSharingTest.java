@@ -30,9 +30,13 @@ import kotlinx.coroutines.Job;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
-import pan.alexander.tordnscrypt.utils.ap.InternetSharingChecker;
-import pan.alexander.tordnscrypt.utils.ap.LocalIpv4Interface;
-import pan.alexander.tordnscrypt.utils.ap.LocalNetworkRepository;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
+import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingRepository;
+import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalIpv4Interface;
+import pan.alexander.tordnscrypt.domain.internet_sharing.LocalNetworkState;
+import pan.alexander.tordnscrypt.domain.internet_sharing.HotspotState;
+import pan.alexander.tordnscrypt.utils.ap.AndroidInternetSharingDataSource;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import static org.junit.Assert.*;
@@ -74,17 +78,35 @@ public final class ModulesReceiverSharingTest {
         Runnable discovery = () -> {};
         List<String> tetherInterfaces;
         boolean usbOn;
+        List<LocalIpv4Interface> usbInterfaces = Arrays.asList(
+                new LocalIpv4Interface("rndis0", "192.168.42.1", 24));
         LocalIpv4Interface hotspot = new LocalIpv4Interface("ap0", "172.20.5.1", 28);
-        final InternetSharingChecker checker = new InternetSharingChecker(new LocalNetworkRepository(context)) {
-            @Override public void updateData() { discovery.run(); }
-            @Override public boolean isApOn() { return hotspot != null; }
-            @Override public boolean isUsbTetherOn() { return usbOn; }
-            @Override public void setTetherInterfaceName(List<String> interfaces) {
-                tetherInterfaces = interfaces;
-                usbOn = interfaces != null && interfaces.contains("rndis0");
-            }
-            @Override public LocalIpv4Interface getHotspotInterface() { return hotspot; }
-        };
+        AndroidInternetSharingDataSource source;
+        final InternetSharingRepository repository = (InternetSharingRepository) Proxy.newProxyInstance(
+                InternetSharingRepository.class.getClassLoader(), new Class<?>[]{InternetSharingRepository.class},
+                (proxy, method, args) -> {
+                    switch (method.getName()) {
+                        case "getLocalNetworkState":
+                            List<LocalIpv4Interface> downstreams = new ArrayList<>();
+                            if (hotspot != null) downstreams.add(hotspot);
+                            if (usbOn) downstreams.addAll(usbInterfaces);
+                            return new LocalNetworkState(HotspotState.UNKNOWN, hotspot, null,
+                                    null, downstreams);
+                        case "getTetheringState":
+                            discovery.run();
+                            return new TetheringState(hotspot, usbOn, false, "172.20.5.0/28",
+                                    "192.168.42.0/24", "tun0", "ap0", "rndis0", "eth0");
+                        case "setTetherInterfaceNames":
+                            @SuppressWarnings("unchecked") List<String> names = (List<String>) args[0];
+                            tetherInterfaces = names;
+                            usbOn = names != null && names.contains("rndis0");
+                            return null;
+                        case "addListener": source.addListener((Runnable) args[0]); return null;
+                        case "removeListener": source.removeListener((Runnable) args[0]); return null;
+                        default: throw new AssertionError(method.getName());
+                    }
+                });
+        final InternetSharingInteractor interactor = new InternetSharingInteractor(repository);
         final PreferenceRepository preferences = (PreferenceRepository) Proxy.newProxyInstance(
                 PreferenceRepository.class.getClassLoader(), new Class<?>[]{PreferenceRepository.class},
                 (proxy, method, args) -> {
@@ -98,7 +120,7 @@ public final class ModulesReceiverSharingTest {
                     return Unit.INSTANCE;
                 }));
         final ModulesReceiver receiver = new ModulesReceiver(() -> preferences, null, null,
-                () -> checker, executor, null, null, null, null);
+                interactor, executor, null, null, null, null);
         final Method check;
 
         Fixture() throws Exception {
@@ -196,6 +218,39 @@ public final class ModulesReceiverSharingTest {
         }
     }
 
+    @Test(timeout = 35000) public void changedUsbAddressRefreshesRulesWithoutTogglingTethering() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            fixture.hotspot = null;
+            fixture.flags.put(WIFI_ACCESS_POINT_IS_ON, false);
+            fixture.usbOn = true;
+            fixture.flags.put(USB_MODEM_IS_ON, true);
+            fixture.await(fixture.signal());
+            fixture.status.setIptablesRulesUpdateRequested(false);
+            fixture.await(fixture.signal());
+            assertFalse("Unchanged downstreams needlessly refreshed rules",
+                    fixture.status.isIptablesRulesUpdateRequested());
+
+            fixture.usbInterfaces = Arrays.asList(new LocalIpv4Interface("rndis0", "172.20.8.1", 27),
+                    new LocalIpv4Interface("rndis0", "172.20.9.1", 27));
+            fixture.await(fixture.signal());
+            assertTrue("Changed USB address left DNS reply rules stale",
+                    fixture.status.isIptablesRulesUpdateRequested());
+            assertTrue(fixture.flags.get(USB_MODEM_IS_ON));
+
+            fixture.status.setIptablesRulesUpdateRequested(false);
+            java.util.Collections.reverse(fixture.usbInterfaces);
+            fixture.await(fixture.signal());
+            assertFalse("Interface enumeration order needlessly refreshed rules",
+                    fixture.status.isIptablesRulesUpdateRequested());
+
+            fixture.receiver.unregisterReceivers();
+            fixture.startChecks();
+            fixture.await(fixture.signal());
+            assertTrue("Restarted observation retained its previous downstream snapshot",
+                    fixture.status.isIptablesRulesUpdateRequested());
+        }
+    }
+
     @Test(timeout = 15000) public void cancelledCheckDoesNotPublishHotspotOff() throws Exception {
         try (Fixture fixture = new Fixture()) {
             Job job = fixture.signal();
@@ -223,10 +278,8 @@ public final class ModulesReceiverSharingTest {
 
     @Test(timeout = 15000) public void failedNetworkUnregistrationStillReleasesSharing() throws Exception {
         try (Fixture fixture = new Fixture()) {
-            LocalNetworkRepository repository = new LocalNetworkRepository(fixture.context);
-            Field networks = ModulesReceiver.class.getDeclaredField("localNetworks");
-            networks.setAccessible(true);
-            networks.set(fixture.receiver, repository);
+            AndroidInternetSharingDataSource repository = new AndroidInternetSharingDataSource(fixture.context);
+            fixture.source = repository;
             Runnable listener = (Runnable) field(fixture.receiver, "sharingStateChanged");
             Field observing = ModulesReceiver.class.getDeclaredField("sharingObserverRegistered");
             observing.setAccessible(true);
