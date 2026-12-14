@@ -43,11 +43,11 @@
     <string name="message_no_root_used">Du kannst InviZible Pro entweder im lokalen VPN-Modus benutzen, als eigenen Proxy für lokale Applikationen oder lokale VPN-Features im Proxy-Modus nutzen.</string>
     <string name="message_no_root_used_kitkat">Du kannst InviZible Pro entweder als eigenen Proxy für lokale Applikationen oder lokale VPN-Features im Proxy-Modus nutzen.</string>
     <string name="write_file_error">"Fehler beim Speichern der Datei!"</string>
-    <string name="drawer_menu_commonSettings">"Allgemeine Einstellungen"</string>
+    <string name="drawer_menu_commonSettings">Allgemeine Einstellungen</string>
     <string name="drawer_menu_DNSSettings">DNSCrypt-Einstellungen</string>
     <string name="drawer_menu_TorSettings">Tor-Einstellungen</string>
     <string name="drawer_menu_I2PDSettings">I2P-Einstellungen</string>
-    <string name="drawer_menu_fastSettings">"Schnelleinstellungen"</string>
+    <string name="drawer_menu_fastSettings">Schnelleinstellungen</string>
     <string name="drawer_menu_backup">"Sichern &amp; Wiederherstellen"</string>
     <string name="drawer_menu_about">"Über"</string>
     <string name="drawer_menu_help">"Logs"</string>
