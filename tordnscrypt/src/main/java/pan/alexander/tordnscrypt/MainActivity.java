@@ -259,6 +259,7 @@ public class MainActivity extends LangAppCompatActivity
         handleMitmAttackWarning();
 
         registerBroadcastReceiver();
+        invalidateMenu();
 
         if (pathVars.get().getAppVersion().equals("gp")) {
             initBilling();
@@ -581,18 +582,8 @@ public class MainActivity extends LangAppCompatActivity
         }
 
         newIdentityMenuItem.setVisible(modulesStatus.getTorState() != STOPPED
+                && modulesStatus.getTorState() != FAULT
                 && modulesStatus.getTorState() != ModuleState.UNDEFINED);
-    }
-
-    public void showNewTorIdentityIcon(boolean show) {
-
-        if (newIdentityMenuItem == null || modulesStatus == null) {
-            return;
-        }
-
-        newIdentityMenuItem.setVisible(show);
-
-        invalidateMenu();
     }
 
     private void manageFirewallIcon(Menu menu) {

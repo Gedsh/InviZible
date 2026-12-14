@@ -10,6 +10,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.view.Menu;
+import android.view.MenuItem;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.lang.reflect.Proxy;
@@ -24,6 +26,7 @@ import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentPresenter;
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentView;
 import pan.alexander.tordnscrypt.modules.ModulesAux;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
+import pan.alexander.tordnscrypt.MainActivity;
 import pan.alexander.tordnscrypt.tor_fragment.TorFragmentPresenter;
 import pan.alexander.tordnscrypt.tor_fragment.TorFragmentView;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
@@ -34,11 +37,36 @@ import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 public final class PresenterLogRecoveryTest {
     private static final LogDataModel EMPTY = new LogDataModel(false, false, -1, "", 0);
 
-    private static final class TestActivity extends Activity {
+    private static final class TestActivity extends MainActivity {
+        int menuRefreshes;
+        boolean identityVisible;
         TestActivity(Context context) { attachBaseContext(context); }
         @Override public Object getSystemService(String name) { return getBaseContext().getSystemService(name); }
         @Override public ComponentName startService(Intent intent) { return null; }
         @Override public ComponentName startForegroundService(Intent intent) { return null; }
+        @Override public void invalidateMenu() {
+            menuRefreshes++;
+            MenuItem item = (MenuItem) Proxy.newProxyInstance(MenuItem.class.getClassLoader(),
+                    new Class<?>[]{MenuItem.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("setVisible")) {
+                            identityVisible = (Boolean) args[0];
+                            return proxy;
+                        }
+                        throw new AssertionError(method.getName());
+                    });
+            Menu menu = (Menu) Proxy.newProxyInstance(Menu.class.getClassLoader(),
+                    new Class<?>[]{Menu.class}, (proxy, method, args) -> {
+                        if (method.getName().equals("findItem")) return item;
+                        throw new AssertionError(method.getName());
+                    });
+            try {
+                java.lang.reflect.Method prepare = MainActivity.class.getDeclaredMethod("showNewTorIdentityIcon", Menu.class);
+                prepare.setAccessible(true);
+                prepare.invoke(this, menu);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        }
     }
 
     private static final class Fixture implements AutoCloseable {
@@ -56,6 +84,7 @@ public final class PresenterLogRecoveryTest {
         final SharedPreferences preferences;
         int stoppedUpdates;
         int renderedLogs;
+        final TestActivity menuActivity;
 
         Fixture(int kind) {
             this.kind = kind;
@@ -67,8 +96,9 @@ public final class PresenterLogRecoveryTest {
             status.setDnsCryptReady(false); status.setTorReady(false); status.setItpdReady(false);
             ModulesAux.saveDNSCryptStateRunning(false); ModulesAux.saveTorStateRunning(false);
             ModulesAux.saveITPDStateRunning(false);
-            Activity[] activity = new Activity[1];
+            TestActivity[] activity = new TestActivity[1];
             onMain(() -> activity[0] = new TestActivity(context));
+            menuActivity = activity[0];
             if (kind == 0) {
                 DNSCryptFragmentPresenter p = new DNSCryptFragmentPresenter(view(DNSCryptFragmentView.class, activity[0])) {
                     @Override public boolean isDNSCryptInstalled() { return true; }
@@ -235,6 +265,53 @@ public final class PresenterLogRecoveryTest {
                     assertEquals("Presenter " + kind + " did not redraw after " + terminal, 2, f.renderedLogs);
                     f.assertSubscribed();
                 }
+            }
+        }
+    }
+
+    @Test public void torStateChangesRefreshIdentityMenuWithoutBootstrapOrRotation() {
+        try (Fixture f = new Fixture(1)) {
+            f.invoke("onStart");
+            Fixture.onMain(f.menuActivity::invalidateMenu);
+            assertFalse(f.menuActivity.identityVisible);
+            for (ModuleState state : new ModuleState[]{STARTING, RUNNING, RESTARTING, STOPPING, FAULT, STOPPED}) {
+                int previous = f.menuActivity.menuRefreshes;
+                f.state(state);
+                f.emptyUpdate();
+                assertTrue("No menu refresh for " + state, f.menuActivity.menuRefreshes > previous);
+                assertEquals("Identity visibility for " + state,
+                        state != FAULT && state != STOPPED, f.menuActivity.identityVisible);
+                int refreshed = f.menuActivity.menuRefreshes;
+                f.emptyUpdate();
+                assertEquals("Unchanged state needlessly refreshed the menu", refreshed, f.menuActivity.menuRefreshes);
+            }
+        }
+    }
+
+    @Test public void openingReadyTorRefreshesIdentityMenuWithoutBootstrapCallback() {
+        try (Fixture f = new Fixture(1)) {
+            Fixture.onMain(f.menuActivity::invalidateMenu);
+            f.state(RUNNING);
+            f.status.setTorReady(true);
+            int previous = f.menuActivity.menuRefreshes;
+            f.invoke("onStart");
+            assertTrue(f.menuActivity.menuRefreshes > previous);
+            assertTrue(f.menuActivity.identityVisible);
+        }
+    }
+
+    @Test public void identicalTorLogsStillRefreshIdentityMenuWhenStateChanges() {
+        try (Fixture f = new Fixture(1)) {
+            f.invoke("onStart");
+            LogDataModel data = new LogDataModel(false, false, -1, "unchanged log content", 1);
+            f.logUpdate(data);
+            for (ModuleState state : new ModuleState[]{STARTING, RUNNING, FAULT}) {
+                int previous = f.menuActivity.menuRefreshes;
+                f.state(state);
+                f.logUpdate(data);
+                assertTrue("Identical logs hid state change to " + state,
+                        f.menuActivity.menuRefreshes > previous);
+                assertEquals(state != FAULT, f.menuActivity.identityVisible);
             }
         }
     }

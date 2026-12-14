@@ -178,7 +178,12 @@ reading log files, allocating parsers or requesting I2P's HTTP status page.
 The existing parser loop resumes reads when a module starts; no startup broadcasts
 or additional timer is needed. `LogListenerCleanupTest` covers idle reads,
 recovery and inactive-listener cleanup; `PresenterLogRecoveryTest` covers presenter
-subscriptions through stop/recovery and interface closure.
+subscriptions through stop/recovery and interface closure. Tor state transitions
+also refresh the identity menu without depending on a bootstrap-success log or
+screen rotation. Repeated identical logs still process state changes, while stable
+states avoid repeated menu refreshes. Menu visibility uses the activity's single
+state rule: starting, running, stopping and restarting are visible; stopped,
+faulted and uninitialized states are hidden.
 
 Meek-lite bridge import supports both `url=... front=...` and
 `targets=URL|front+front,URL|front` forms, preserving target separators and
