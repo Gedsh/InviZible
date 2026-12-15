@@ -157,19 +157,20 @@ class ConnectionRecordsConverter @Inject constructor(
 
         startReverseLookupQueue()
 
-        rawRecords.forEach { addRecord(it) }
+        val indexes = DnsIndexes()
+        rawRecords.forEach { addRecord(it, indexes) }
 
         return logRecords
     }
 
-    private fun addRecord(rawRecord: ConnectionData) {
+    private fun addRecord(rawRecord: ConnectionData, indexes: DnsIndexes) {
         when (rawRecord) {
-            is DnsRecord -> addDnsRecord(rawRecord)
-            is PacketRecord -> addPacketRecord(rawRecord)
+            is DnsRecord -> addDnsRecord(rawRecord, indexes)
+            is PacketRecord -> addPacketRecord(rawRecord, indexes)
         }
     }
 
-    private fun addDnsRecord(processedDnsRecord: DnsRecord) {
+    private fun addDnsRecord(processedDnsRecord: DnsRecord, indexes: DnsIndexes) {
 
         if (!processedDnsRecord.aName.matches(hostRegex)
             && !processedDnsRecord.qName.matches(hostRegex)
@@ -178,80 +179,76 @@ class ConnectionRecordsConverter @Inject constructor(
             return
         }
 
-        if (logRecords.isEmpty()) {
-            logRecords.add(getDnsLogEntry(processedDnsRecord))
-        } else {
+        var consumed = false
+        val dnsRecordHost = processedDnsRecord.aName.ifEmpty { processedDnsRecord.qName }
+        val dnsRecordBlocked = isDnsBlocked(processedDnsRecord)
+        val dnsRecordBlockedByIPv6 = dnsRecordBlocked && isDnsBlockedByIPv6(processedDnsRecord)
 
-            var consumed = false
+        for (indexed in indexes.matchingNames(dnsRecordHost, processedDnsRecord.cName)) {
+            val logEntry = indexed.entry
 
-            for (i in logRecords.size - 1 downTo 0) {
-
-                val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
-
-                val dnsRecordHost = processedDnsRecord.aName.ifEmpty { processedDnsRecord.qName }
-                val dnsRecordBlocked = isDnsBlocked(processedDnsRecord)
-                val dnsRecordBlockedByIPv6 =
-                    dnsRecordBlocked && isDnsBlockedByIPv6(processedDnsRecord)
-
-                if (logEntry.blocked == dnsRecordBlocked
-                    && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
-                    && logEntry.domainsChain.indexOf(dnsRecordHost) >= 0
-                ) {
-                    if (processedDnsRecord.ip.isNotEmpty()) {
-                        logEntry.ips.add(processedDnsRecord.ip)
-                    }
-                    if (processedDnsRecord.cName.isNotEmpty()
-                        && !logEntry.domainsChain.contains(processedDnsRecord.cName)
-                    ) {
-                        logEntry.domainsChain.add(
-                            logEntry.domainsChain.indexOf(dnsRecordHost) + 1,
-                            processedDnsRecord.cName
-                        )
-                    }
-                    consumed = true
-                } else if (logEntry.blocked == dnsRecordBlocked
-                    && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
-                    && processedDnsRecord.cName.isNotEmpty()
-                    && logEntry.domainsChain.indexOf(processedDnsRecord.cName) >= 0
-                ) {
-                    if (!logEntry.domainsChain.contains(dnsRecordHost)) {
-                        logEntry.domainsChain.add(
-                            logEntry.domainsChain.indexOf(processedDnsRecord.cName),
-                            dnsRecordHost
-                        )
-                    }
-                    consumed = true
+            if (logEntry.blocked == dnsRecordBlocked
+                && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
+                && logEntry.domainsChain.indexOf(dnsRecordHost) >= 0
+            ) {
+                if (processedDnsRecord.ip.isNotEmpty() && logEntry.ips.add(processedDnsRecord.ip)) {
+                    indexes.addAddress(processedDnsRecord.ip, indexed)
                 }
-
-                //Hide blocked DNSs that later resolved successfully
-                if (logEntry.blocked && !logEntry.blockedByIpv6
-                    && logEntry.domainsChain.contains(dnsRecordHost)
-                    && !dnsRecordBlocked
+                if (processedDnsRecord.cName.isNotEmpty()
+                    && !logEntry.domainsChain.contains(processedDnsRecord.cName)
                 ) {
-                    logEntry.visible = false
+                    logEntry.domainsChain.add(
+                        logEntry.domainsChain.indexOf(dnsRecordHost) + 1,
+                        processedDnsRecord.cName
+                    )
+                    indexes.addName(processedDnsRecord.cName, indexed)
                 }
+                consumed = true
+            } else if (logEntry.blocked == dnsRecordBlocked
+                && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
+                && processedDnsRecord.cName.isNotEmpty()
+                && logEntry.domainsChain.indexOf(processedDnsRecord.cName) >= 0
+            ) {
+                if (!logEntry.domainsChain.contains(dnsRecordHost)) {
+                    logEntry.domainsChain.add(
+                        logEntry.domainsChain.indexOf(processedDnsRecord.cName),
+                        dnsRecordHost
+                    )
+                    indexes.addName(dnsRecordHost, indexed)
+                }
+                consumed = true
             }
 
-            if (!consumed) {
-                //Do not add blocked DNSs that were previously resolved successfully
-                val freshEntry = getDnsLogEntry(processedDnsRecord)
-                if (freshEntry.blocked && !freshEntry.blockedByIpv6) {
-                    var found = false
-                    for (i in logRecords.size - 1 downTo 0) {
-                        val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
-                        if (!logEntry.blocked
-                            && logEntry.domainsChain.containsAll(freshEntry.domainsChain)
-                        ) {
-                            found = true
-                            break
-                        }
+            //Hide blocked DNSs that later resolved successfully
+            if (logEntry.blocked && !logEntry.blockedByIpv6
+                && logEntry.domainsChain.contains(dnsRecordHost)
+                && !dnsRecordBlocked
+            ) {
+                logEntry.visible = false
+            }
+        }
+
+        if (!consumed) {
+            //Do not add blocked DNSs that were previously resolved successfully
+            val freshEntry = getDnsLogEntry(processedDnsRecord)
+            if (freshEntry.blocked && !freshEntry.blockedByIpv6) {
+                var found = false
+                for (indexed in indexes.matchingNames(freshEntry.domainsChain.first(), "")) {
+                    val logEntry = indexed.entry
+                    if (!logEntry.blocked
+                        && logEntry.domainsChain.containsAll(freshEntry.domainsChain)
+                    ) {
+                        found = true
+                        break
                     }
-                    if (!found) {
-                        logRecords.add(freshEntry)
-                    }
-                } else {
-                    logRecords.add(freshEntry)
                 }
+                if (!found) {
+                    logRecords.add(freshEntry)
+                    indexes.add(freshEntry)
+                }
+            } else {
+                logRecords.add(freshEntry)
+                indexes.add(freshEntry)
             }
         }
     }
@@ -307,7 +304,7 @@ class ConnectionRecordsConverter @Inject constructor(
                 || dnsRecord.ip == "::"
                 || dnsRecord.ip.contains(":") && blockIPv6
 
-    private fun addPacketRecord(packetRecord: PacketRecord) {
+    private fun addPacketRecord(packetRecord: PacketRecord, indexes: DnsIndexes) {
 
         val packetLogEntry = PacketLogEntry(
             uid = packetRecord.uid,
@@ -323,8 +320,8 @@ class ConnectionRecordsConverter @Inject constructor(
 
         var consumed = false
 
-        for (i in logRecords.size - 1 downTo 0) {
-            val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
+        for (indexed in indexes.matchingAddress(packetRecord.daddr)) {
+            val logEntry = indexed.entry
 
             if (!logEntry.blocked && logEntry.ips.contains(packetRecord.daddr)) {
                 if (packetLogEntry.dnsLogEntry == null
@@ -591,6 +588,65 @@ class ConnectionRecordsConverter @Inject constructor(
     } catch (_: Exception) {
     } finally {
         receiverRegistered = false
+    }
+
+    private class IndexedDnsEntry(val entry: DnsLogEntry, val order: Int)
+
+    private class DnsIndexes {
+        private val names = HashMap<String, MutableList<IndexedDnsEntry>>()
+        private val addresses = HashMap<String, MutableList<IndexedDnsEntry>>()
+        private var nextOrder = 0
+
+        fun add(entry: DnsLogEntry) {
+            val indexed = IndexedDnsEntry(entry, nextOrder++)
+            entry.domainsChain.forEach { addName(it, indexed) }
+            entry.ips.forEach { addAddress(it, indexed) }
+        }
+
+        fun addName(name: String, indexed: IndexedDnsEntry) {
+            addOrdered(names.getOrPut(name) { ArrayList() }, indexed)
+        }
+
+        fun addAddress(address: String, indexed: IndexedDnsEntry) {
+            if (!indexed.entry.blocked) {
+                addOrdered(addresses.getOrPut(address) { ArrayList() }, indexed)
+            }
+        }
+
+        private fun addOrdered(entries: MutableList<IndexedDnsEntry>, indexed: IndexedDnsEntry) {
+            val position = entries.binarySearchBy(indexed.order) { it.order }
+            if (position < 0) {
+                entries.add(-position - 1, indexed)
+            }
+        }
+
+        fun matchingAddress(address: String): List<IndexedDnsEntry> =
+            addresses[address]?.asReversed() ?: emptyList()
+
+        fun matchingNames(host: String, cname: String): List<IndexedDnsEntry> {
+            val hosts = names[host]
+            val aliases = names[cname]
+            if (hosts == null) {
+                return aliases?.asReversed() ?: emptyList()
+            }
+            if (aliases == null || hosts === aliases) {
+                return hosts.asReversed()
+            }
+            return buildList {
+                var hostIndex = hosts.lastIndex
+                var aliasIndex = aliases.lastIndex
+                while (hostIndex >= 0 || aliasIndex >= 0) {
+                    if (aliasIndex < 0 || hostIndex >= 0 && hosts[hostIndex].order > aliases[aliasIndex].order) {
+                        add(hosts[hostIndex--])
+                    } else if (hostIndex < 0 || aliases[aliasIndex].order > hosts[hostIndex].order) {
+                        add(aliases[aliasIndex--])
+                    } else {
+                        add(hosts[hostIndex--])
+                        aliasIndex--
+                    }
+                }
+            }
+        }
     }
 
     private data class ReverseLookupResult(val host: String, val expiresAt: Long)

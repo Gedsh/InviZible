@@ -23,6 +23,8 @@ import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractor
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsRecord
+import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsLogEntry
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketRecord
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketLogEntry
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor
@@ -196,6 +198,131 @@ class ConnectionRecordsConverterTest {
 
     private fun packet(address: String = "93.184.216.34", allowed: Boolean = false) =
         PacketRecord(1, 10123, "10.1.10.1", address, 443, 6, allowed)
+
+    private fun dns(host: String, ip: String = "", cname: String = "", rcode: Int = 0) =
+        DnsRecord(1, host, host, cname, "", rcode, ip)
+
+    @Test fun mergingAliasesAndAddressesPreservesNewestDnsAssociation() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                dns("alpha.example", cname = "shared.example"),
+                dns("beta.example", cname = "other.example"),
+                dns("shared.example", "192.0.2.1", "other.example"),
+                dns("other.example", "192.0.2.2", "final.example"),
+                packet("192.0.2.2"),
+                dns("final.example", "192.0.2.3"),
+                packet("192.0.2.3")
+            ))
+            assertEquals(4, records.size)
+            val alpha = records[0] as DnsLogEntry
+            val beta = records[1] as DnsLogEntry
+            assertEquals(listOf("alpha.example", "shared.example", "other.example", "final.example"), alpha.domainsChain)
+            assertEquals(listOf("beta.example", "shared.example", "other.example", "final.example"), beta.domainsChain)
+            assertEquals(setOf("192.0.2.1", "192.0.2.2", "192.0.2.3"), alpha.ips)
+            assertEquals(setOf("192.0.2.2", "192.0.2.3"), beta.ips)
+            assertTrue(alpha.visible)
+            assertFalse(beta.visible)
+            assertSame(beta, (records[2] as PacketLogEntry).dnsLogEntry)
+            assertSame(beta, (records[3] as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
+    @Test fun sharedAddressesHideEquivalentChainsButKeepDifferentHostnamesVisible() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                dns("alpha.example", "192.0.2.1"),
+                dns("beta.example", "192.0.2.1"),
+                packet("192.0.2.1")
+            ))
+            assertTrue((records[0] as DnsLogEntry).visible)
+            assertFalse((records[1] as DnsLogEntry).visible)
+            assertSame(records[1], (records[2] as PacketLogEntry).dnsLogEntry)
+
+            val equivalent = f.converter.convertRecords(listOf(
+                dns("alpha.example", "192.0.2.1", "shared.example"),
+                dns("beta.example", "192.0.2.1", "other.example"),
+                dns("shared.example", "192.0.2.1", "other.example"),
+                dns("alpha.example", "192.0.2.1", "beta.example"),
+                packet("192.0.2.1")
+            ))
+            assertEquals(3, equivalent.size)
+            val alpha = equivalent[0] as DnsLogEntry
+            val beta = equivalent[1] as DnsLogEntry
+            assertEquals(listOf("alpha.example", "beta.example", "shared.example", "other.example"), alpha.domainsChain)
+            assertEquals(alpha.domainsChain, beta.domainsChain)
+            assertFalse(alpha.visible)
+            assertFalse(beta.visible)
+            assertSame(beta, (equivalent[2] as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
+    @Test fun blockedDnsSuppressionPreservesChainsAndIpv6Failures() {
+        Fixture().use { f ->
+            val records = f.converter.convertRecords(listOf(
+                dns("recovered.example", rcode = 3),
+                dns("recovered.example", "192.0.2.1"),
+                dns("success.example", "192.0.2.2"),
+                dns("success.example", rcode = 3),
+                dns("different.example", cname = "missing.example", rcode = 3),
+                dns("ipv6.example", "::"),
+                dns("ipv6.example", "192.0.2.3")
+            )).map { it as DnsLogEntry }
+            assertEquals(6, records.size)
+            assertTrue(records[0].blocked)
+            assertFalse(records[0].visible)
+            assertFalse(records[1].blocked)
+            assertEquals(listOf("success.example"), records[2].domainsChain)
+            assertFalse(records[2].blocked)
+            assertEquals(listOf("different.example", "missing.example"), records[3].domainsChain)
+            assertTrue(records[3].blocked)
+            assertTrue(records[3].visible)
+            assertTrue(records[4].blockedByIpv6)
+            assertTrue(records[4].visible)
+            assertFalse(records[5].blocked)
+        }
+    }
+
+    @Test fun packetAssociationsRespectChronologyAndDoNotSurviveConversion() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                packet("192.0.2.1"),
+                dns("alpha.example", "192.0.2.1"),
+                packet("192.0.2.1"),
+                dns("alpha.example", "192.0.2.2", "alias.example")
+            ))
+            assertNull((records[0] as PacketLogEntry).dnsLogEntry)
+            val entry = records[1] as DnsLogEntry
+            assertSame(entry, (records[2] as PacketLogEntry).dnsLogEntry)
+            assertEquals(listOf("alpha.example", "alias.example"), entry.domainsChain)
+            assertEquals(setOf("192.0.2.1", "192.0.2.2"), entry.ips)
+            val next = f.converter.convertRecords(listOf(packet("192.0.2.1")))
+            assertNull((next.single() as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
+    @Test fun largeConversionKeepsIndependentDnsAndPacketPairs() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val input = ArrayList<ConnectionData>()
+            repeat(256) { index -> input.add(dns("host$index.example", "192.0.2.$index")) }
+            repeat(256) { index -> input.add(packet("192.0.2.$index")) }
+            repeat(5) { f.converter.convertRecords(input) }
+            val started = SystemClock.elapsedRealtimeNanos()
+            repeat(30) { f.converter.convertRecords(input) }
+            android.util.Log.i("ConverterPerformance", "512 records, 30 conversions ns=${SystemClock.elapsedRealtimeNanos() - started}")
+            val records = f.converter.convertRecords(input)
+            assertEquals(512, records.size)
+            repeat(256) { index ->
+                val entry = records[index] as DnsLogEntry
+                assertEquals(listOf("host$index.example"), entry.domainsChain)
+                assertFalse(entry.visible)
+                assertSame(entry, (records[256 + index] as PacketLogEntry).dnsLogEntry)
+            }
+        }
+    }
 
     @Test fun distinctDestinationPortsSurviveDeduplicationAndConversion() {
         Fixture().use { f ->
