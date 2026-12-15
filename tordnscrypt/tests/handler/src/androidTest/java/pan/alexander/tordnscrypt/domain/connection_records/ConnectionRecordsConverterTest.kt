@@ -202,6 +202,133 @@ class ConnectionRecordsConverterTest {
     private fun dns(host: String, ip: String = "", cname: String = "", rcode: Int = 0) =
         DnsRecord(1, host, host, cname, "", rcode, ip)
 
+    @Test fun queryNameFallbackMergesDuplicateAndDualStackAnswersForTcpAndUdp() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                DnsRecord(10, "query.example", "", "edge.example", "", 0, ""),
+                DnsRecord(20, "edge.example", "edge.example", "", "", 0, "192.0.2.1"),
+                DnsRecord(30, "edge.example", "edge.example", "", "", 0, "2001:db8::1"),
+                DnsRecord(40, "edge.example", "edge.example", "", "", 0, "192.0.2.1"),
+                PacketRecord(50, 10123, "10.1.10.1", "192.0.2.1", 443, 6, true),
+                PacketRecord(60, 10123, "fd00::1", "2001:db8::1", 443, 17, true)
+            ))
+            assertEquals(3, records.size)
+            val entry = records[0] as DnsLogEntry
+            assertEquals(listOf("query.example", "edge.example"), entry.domainsChain)
+            assertEquals(setOf("192.0.2.1", "2001:db8::1"), entry.ips)
+            assertEquals(10L, entry.time)
+            assertFalse(entry.blocked)
+            assertFalse(entry.visible)
+            val tcp = records[1] as PacketLogEntry
+            val udp = records[2] as PacketLogEntry
+            assertSame(entry, tcp.dnsLogEntry)
+            assertSame(entry, udp.dnsLogEntry)
+            assertEquals(50L, tcp.time)
+            assertEquals(60L, udp.time)
+            assertEquals(6, tcp.protocol)
+            assertEquals(17, udp.protocol)
+        }
+    }
+
+    @Test fun distinctQueryAndAnswerNamesRemainInTheCorrelatedChain() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                DnsRecord(10, "query.example", "answer.example", "canonical.example", "", 0, ""),
+                dns("canonical.example", "192.0.2.1"),
+                packet("192.0.2.1")
+            ))
+            assertEquals(2, records.size)
+            val entry = records[0] as DnsLogEntry
+            assertEquals(listOf("query.example", "answer.example", "canonical.example"), entry.domainsChain)
+            assertEquals(setOf("192.0.2.1"), entry.ips)
+            assertEquals(10L, entry.time)
+            assertFalse(entry.blocked)
+            assertSame(entry, (records[1] as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
+    @Test fun blockedResultSuppressionRequiresTheWholeQueryAndAnswerChain() {
+        Fixture().use { f ->
+            val records = f.converter.convertRecords(listOf(
+                DnsRecord(10, "query.example", "answer.example", "canonical.example", "", 0, "192.0.2.1"),
+                DnsRecord(20, "query.example", "answer.example", "canonical.example", "", 3, ""),
+                DnsRecord(30, "query.example", "other.example", "canonical.example", "", 3, "")
+            ))
+            assertEquals(2, records.size)
+            val successful = records[0] as DnsLogEntry
+            val incomplete = records[1] as DnsLogEntry
+            assertFalse(successful.blocked)
+            assertTrue(successful.visible)
+            assertEquals(10L, successful.time)
+            assertEquals(listOf("query.example", "other.example", "canonical.example"), incomplete.domainsChain)
+            assertEquals(30L, incomplete.time)
+            assertTrue(incomplete.blocked)
+            assertTrue(incomplete.visible)
+            assertFalse(incomplete.blockedByIpv6)
+        }
+    }
+
+    @Test fun blockedDnsCannotReplaceSuccessfulPacketAssociation() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            f.flags[FIREWALL_ENABLED] = true
+            val records = f.converter.convertRecords(listOf(
+                dns("success.example", "192.0.2.1"),
+                dns("failed.example", "192.0.2.1", rcode = 3),
+                dns("failed-only.example", "192.0.2.2", rcode = 3),
+                packet("192.0.2.1", allowed = false),
+                packet("192.0.2.2", allowed = true)
+            ))
+            assertEquals(5, records.size)
+            val successful = records[0] as DnsLogEntry
+            val failed = records[1] as DnsLogEntry
+            val failedOnly = records[2] as DnsLogEntry
+            val deniedPacket = records[3] as PacketLogEntry
+            val allowedPacket = records[4] as PacketLogEntry
+            assertSame(successful, deniedPacket.dnsLogEntry)
+            assertTrue(deniedPacket.blocked)
+            assertFalse(successful.visible)
+            assertTrue(failed.blocked)
+            assertTrue(failed.visible)
+            assertTrue(failedOnly.blocked)
+            assertTrue(failedOnly.visible)
+            assertNull(allowedPacket.dnsLogEntry)
+            assertFalse(allowedPacket.blocked)
+        }
+    }
+
+    @Test fun rejectedDnsNamesCannotCreatePacketAssociations() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                DnsRecord(1, "not a hostname", "also invalid", "", "", 0, "192.0.2.1"),
+                dns("valid.example", "192.0.2.2"),
+                packet("192.0.2.1"),
+                packet("192.0.2.2")
+            ))
+            assertEquals(3, records.size)
+            val entry = records[0] as DnsLogEntry
+            assertEquals(listOf("valid.example"), entry.domainsChain)
+            assertEquals(setOf("192.0.2.2"), entry.ips)
+            assertNull((records[1] as PacketLogEntry).dnsLogEntry)
+            assertSame(entry, (records[2] as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
+    @Test fun emptyBatchClearsPreviousConvertedRecordsAndAssociations() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val first = f.converter.convertRecords(listOf(dns("first.example", "192.0.2.1"), packet("192.0.2.1")))
+            assertSame(first[0], (first[1] as PacketLogEntry).dnsLogEntry)
+            assertTrue(f.converter.convertRecords(emptyList()).isEmpty())
+            val next = f.converter.convertRecords(listOf(packet("192.0.2.1")))
+            assertEquals(1, next.size)
+            assertNull((next.single() as PacketLogEntry).dnsLogEntry)
+        }
+    }
+
     @Test fun mergingAliasesAndAddressesPreservesNewestDnsAssociation() {
         Fixture().use { f ->
             f.networkMetered(true)

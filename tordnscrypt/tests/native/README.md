@@ -257,6 +257,15 @@ IPv6 failures, chronological association, conversion isolation and a 512-record
 batch. The large-batch test reports elapsed conversion time without a timing
 assertion, allowing comparison with the previous implementation on the same phone.
 
+Synthetic sequences in `ConnectionRecordsConverterTest` also pin query-name
+fallback, distinct query/answer/CNAME ordering, duplicate-answer deduplication,
+dual-stack TCP/UDP association and original timestamps. Blocked-result suppression
+must match the full chain; blocked DNS entries cannot replace successful packet
+associations, and packet policy remains independent of DNS success. Rejected DNS
+names cannot supply associations, and an empty batch clears earlier output.
+These cases use controlled records and a paused reverse-lookup worker without
+external DNS requests or production correlation changes.
+
 The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
 retains at most 512 results shared by positive and negative entries. Successful
 results expire after 15 minutes; empty, address-only and failed results suppress
