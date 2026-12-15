@@ -230,6 +230,12 @@ two cellular networks and the IMS-only case. Converter tests
 verify cached metering changes and repeated conversions without connectivity queries.
 They do not change actual Wi-Fi/mobile connectivity.
 
+Packet-record identity includes the destination port in both equality and hashing.
+The converter regression keeps TCP and UDP services on ports 443 and 993 distinct
+through map deduplication and conversion, while repeated traffic to the same service
+still replaces its previous timestamp. VPN and NFLOG collection share this identity;
+their existing record limits remain unchanged.
+
 The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
 retains at most 512 results shared by positive and negative entries. Successful
 results expire after 15 minutes; empty, address-only and failed results suppress

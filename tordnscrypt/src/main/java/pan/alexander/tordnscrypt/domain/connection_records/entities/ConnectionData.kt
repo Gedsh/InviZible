@@ -89,6 +89,9 @@ class PacketRecord(
         if (uid != other.uid) return false
         if (saddr != other.saddr) return false
         if (daddr != other.daddr) return false
+        if (dport != other.dport) {
+            return false
+        }
         if (protocol != other.protocol) return false
         return allowed == other.allowed
     }
@@ -97,6 +100,7 @@ class PacketRecord(
         var result = uid
         result = 31 * result + saddr.hashCode()
         result = 31 * result + daddr.hashCode()
+        result = 31 * result + dport.hashCode()
         result = 31 * result + protocol.hashCode()
         result = 31 * result + allowed.hashCode()
         return result

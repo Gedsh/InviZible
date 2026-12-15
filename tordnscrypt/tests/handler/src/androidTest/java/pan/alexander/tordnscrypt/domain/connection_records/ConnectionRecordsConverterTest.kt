@@ -197,6 +197,26 @@ class ConnectionRecordsConverterTest {
     private fun packet(address: String = "93.184.216.34", allowed: Boolean = false) =
         PacketRecord(1, 10123, "10.1.10.1", address, 443, 6, allowed)
 
+    @Test fun distinctDestinationPortsSurviveDeduplicationAndConversion() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            for (protocol in listOf(6, 17)) {
+                val records = LinkedHashMap<PacketRecord, Long>()
+                for ((time, port) in listOf(443, 993, 443).withIndex()) {
+                    val record = PacketRecord(time.toLong(), 10123, "10.1.10.1",
+                        "93.184.216.34", port, protocol, true)
+                    records.remove(record)
+                    records[record] = time.toLong()
+                }
+                val converted = f.converter.convertRecords(records.keys.toList())
+                    .map { it as PacketLogEntry }
+                assertEquals(listOf(993, 443), converted.map { it.dport })
+                assertEquals(listOf(1L, 2L), converted.map { it.time })
+                assertTrue(converted.all { it.protocol == protocol })
+            }
+        }
+    }
+
     @Test fun firewallSettingChangesApplyWithoutRecreatingConverter() {
         Fixture().use { f ->
             assertFalse(f.converter.convertRecords(listOf(packet())).single().blocked)
