@@ -72,7 +72,8 @@ import javax.inject.Inject
 
 private const val REVERSE_LOOKUP_QUEUE_CAPACITY = 32
 private const val IP_TO_HOST_ADDRESS_MAP_SIZE = LINES_IN_DNS_QUERY_RAW_RECORDS
-private const val DNS_REVERSE_LOOKUP_SUFFIX = ".in-addr.arpa"
+private const val DNS_REVERSE_LOOKUP_IPV4_SUFFIX = ".in-addr.arpa"
+private const val DNS_REVERSE_LOOKUP_IPV6_SUFFIX = ".ip6.arpa"
 private const val REVERSE_LOOKUP_SUCCESS_TTL_MS = 15 * 60_000L
 private const val REVERSE_LOOKUP_FAILURE_TTL_MS = 30_000L
 
@@ -388,7 +389,8 @@ class ConnectionRecordsConverter @Inject constructor(
         modulesStatus.mode == OperationMode.ROOT_MODE
 
     private fun isPointerRecord(dnsQueryRawRecord: DnsRecord) =
-        dnsQueryRawRecord.aName.endsWith(DNS_REVERSE_LOOKUP_SUFFIX)
+        dnsQueryRawRecord.aName.endsWith(DNS_REVERSE_LOOKUP_IPV4_SUFFIX)
+                || dnsQueryRawRecord.aName.endsWith(DNS_REVERSE_LOOKUP_IPV6_SUFFIX)
 
     private fun getReverseLookup(ip: String, now: Long): String? = synchronized(ipToHostAddressMap) {
         val result = ipToHostAddressMap[ip]

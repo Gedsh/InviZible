@@ -239,6 +239,33 @@ class ConnectionRecordsConverterTest {
         }
     }
 
+    @Test fun ipv4AndIpv6PointerRecordsWithoutAddressesAreNotMarkedBlocked() {
+        Fixture().use { f ->
+            for (name in listOf("4.3.2.1.in-addr.arpa", "1." + "0.".repeat(31) + "ip6.arpa")) {
+                val record = DnsRecord(1, name, name, "", "", 0, "")
+                assertFalse(f.converter.convertRecords(listOf(record)).single().blocked)
+                val failed = DnsRecord(1, name, name, "", "", 3, "")
+                assertTrue(f.converter.convertRecords(listOf(failed)).single().blocked)
+            }
+            for (name in listOf("example.com", "notip6.arpa", "notin-addr.arpa")) {
+                val record = DnsRecord(1, name, name, "", "", 0, "")
+                assertTrue(f.converter.convertRecords(listOf(record)).single().blocked)
+            }
+        }
+    }
+
+    @Test fun rootModeHidesBothIpv4AndIpv6PointerRecords() {
+        Fixture().use { f ->
+            ModulesStatus.getInstance().mode = OperationMode.ROOT_MODE
+            for (name in listOf("4.3.2.1.in-addr.arpa", "1." + "0.".repeat(31) + "ip6.arpa")) {
+                val record = DnsRecord(1, name, name, "", "", 0, "")
+                assertTrue(f.converter.convertRecords(listOf(record)).isEmpty())
+            }
+            val ordinary = DnsRecord(1, "example.com", "example.com", "", "", 0, "192.0.2.1")
+            assertFalse(f.converter.convertRecords(listOf(ordinary)).single().blocked)
+        }
+    }
+
     @Test fun cachedMeteringChangesApplyWithoutQueriesDuringConversion() {
         Fixture().use { f ->
             f.networkAvailable(true)

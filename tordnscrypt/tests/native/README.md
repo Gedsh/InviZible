@@ -236,6 +236,12 @@ through map deduplication and conversion, while repeated traffic to the same ser
 still replaces its previous timestamp. VPN and NFLOG collection share this identity;
 their existing record limits remain unchanged.
 
+PTR recognition covers both `.in-addr.arpa` and `.ip6.arpa`. Converter regressions
+verify that successful address-free PTR records are not marked blocked in VPN mode,
+DNS errors remain blocked, and root mode hides both reverse-DNS families while
+retaining ordinary DNS records. Similar names without the suffix boundary remain
+ordinary records.
+
 The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
 retains at most 512 results shared by positive and negative entries. Successful
 results expire after 15 minutes; empty, address-only and failed results suppress
