@@ -231,14 +231,25 @@ verify cached metering changes and repeated conversions without connectivity que
 They do not change actual Wi-Fi/mobile connectivity.
 
 The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
-retains at most 512 names. Failed or empty lookups do not evict successful entries.
-Stopping clears pending lookups and cancels the worker; a replacement starts on a
+retains at most 512 results shared by positive and negative entries. Successful
+results expire after 15 minutes; empty, address-only and failed results suppress
+retries for 30 seconds without adding a hostname to the displayed record. These
+are fixed cache lifetimes because the reverse resolver does not expose PTR TTLs.
+Expiry uses monotonic time, sampled once per conversion and at lookup completion;
+reads do not extend lifetimes. Entries expire on access without timers or scans.
+Queued and in-progress addresses remain deduplicated through completion. A full
+queue does not retain a pending marker for a rejected address; metering changes and
+stopping remove only queued markers, preserving the in-progress address until its
+worker releases it. Stopping also cancels the worker; a replacement starts on a
 subsequent conversion after that worker finishes. Cache contents survive stopping.
 Cancellation is checked after resolution so a resolver that swallows interruption
 cannot publish a late result or continue consuming the queue. Converter regressions
 exercise concurrent conversion/cache updates through capacity, cache reuse after
 restart, idle and in-flight cancellation, non-overlapping workers, parent-scope
-cancellation and recovery after an unexpected worker failure. Resolver responses are
+cancellation and restart after cancellation. Regressions also cover positive and
+negative expiry boundaries with controlled timestamps, retry suppression after
+exceptions and empty results, queue overflow, and in-flight deduplication while
+metering clears queued work. Resolver responses are
 controlled; these tests do not send external DNS requests.
 
 `NetworkCheckerTest.liveServiceOnlyCellularNetworksAreExcludedFromSelection` uses

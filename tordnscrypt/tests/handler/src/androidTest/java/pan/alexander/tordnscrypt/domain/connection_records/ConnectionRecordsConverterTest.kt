@@ -2,10 +2,12 @@ package pan.alexander.tordnscrypt.domain.connection_records
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dagger.Lazy
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -140,9 +142,29 @@ class ConnectionRecordsConverterTest {
             }.get(converter)
 
         @Suppress("UNCHECKED_CAST")
-        private fun cache(): Map<String, String> = field("ipToHostAddressMap") as Map<String, String>
+        private fun cache(): Map<String, Any> = field("ipToHostAddressMap") as Map<String, Any>
 
-        fun cachedHost(ip: String): String? = cache()[ip]
+        fun cachedHost(ip: String): String? = cache()[ip]?.let { result ->
+            result.javaClass.getDeclaredField("host").apply { isAccessible = true }.get(result) as String
+        }
+
+        fun expiresAt(ip: String): Long = cache().getValue(ip).let { result ->
+            result.javaClass.getDeclaredField("expiresAt").apply { isAccessible = true }.getLong(result)
+        }
+
+        fun lookup(ip: String, now: Long): String? = ConnectionRecordsConverter::class.java
+            .getDeclaredMethod("getReverseLookup", String::class.java, Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }.invoke(converter, ip, now) as String?
+
+        @Suppress("UNCHECKED_CAST")
+        fun pendingLookups(): Set<String> = synchronized(cache()) {
+            (field("pendingReverseLookups") as Set<String>).toSet()
+        }
+
+        fun stopWorker() {
+            converter.onStop()
+            runBlocking { withTimeout(5_000) { worker().join() } }
+        }
 
         fun cacheSize(): Int = cache().size
 
@@ -256,7 +278,7 @@ class ConnectionRecordsConverterTest {
         }
     }
 
-    @Test fun failedLookupsDoNotEvictSuccessfulCachedNames() {
+    @Test fun negativeResultsShareTheCacheBoundAndSuppressRepeatedFailures() {
         val calls = AtomicInteger()
         val attempts = CountDownLatch(2)
         Fixture(Dispatchers.IO) { ip ->
@@ -280,13 +302,15 @@ class ConnectionRecordsConverterTest {
             }
             f.converter.convertRecords(listOf(packet("8.8.4.4"), packet("8.8.8.8")))
             assertTrue(attempts.await(5, TimeUnit.SECONDS))
-            f.converter.onStop()
-            runBlocking { withTimeout(5_000) { f.worker().join() } }
+            f.awaitHost("8.8.4.4")
+            f.awaitHost("8.8.8.8")
+            repeat(10) { f.converter.convertRecords(listOf(packet("8.8.4.4"), packet("8.8.8.8"))) }
+            f.stopWorker()
             assertEquals(LINES_IN_DNS_QUERY_RAW_RECORDS + 2, calls.get())
             assertEquals(LINES_IN_DNS_QUERY_RAW_RECORDS, f.cacheSize())
-            assertNotNull(f.cachedHost("9.1.0.0"))
-            assertNull(f.cachedHost("8.8.4.4"))
-            assertNull(f.cachedHost("8.8.8.8"))
+            assertNull(f.cachedHost("9.1.0.0"))
+            assertEquals("", f.cachedHost("8.8.4.4"))
+            assertEquals("", f.cachedHost("8.8.8.8"))
         }
     }
 
@@ -352,17 +376,19 @@ class ConnectionRecordsConverterTest {
                 f.awaitHost("8.8.4.4")
                 assertNotSame(old, f.worker())
                 assertEquals(1, maximumActive.get())
+                f.converter.convertRecords(listOf(packet()))
+                f.awaitHost("93.184.216.34")
             } finally {
                 release.countDown()
             }
         }
     }
 
-    @Test fun failedWorkerCanRestartOnNextConversion() {
+    @Test fun cancelledWorkerCanRestartOnNextConversion() {
         val calls = AtomicInteger()
         Fixture(Dispatchers.IO) {
             if (calls.incrementAndGet() == 1) {
-                throw IllegalStateException("Injected worker failure")
+                throw CancellationException("Injected resolver cancellation")
             }
             "resolved.example"
         }.use { f ->
@@ -373,6 +399,104 @@ class ConnectionRecordsConverterTest {
             f.awaitHost("93.184.216.34")
             assertNotSame(old, f.worker())
             assertEquals("resolved.example", f.cachedHost("93.184.216.34"))
+        }
+    }
+
+    @Test fun cacheLifetimesExpireWithoutBeingExtendedByReads() {
+        for (answer in listOf("resolved.example", "")) {
+            val before = SystemClock.elapsedRealtime()
+            Fixture(Dispatchers.IO) { answer }.use { f ->
+                val ip = "8.8.8.8"
+                f.converter.convertRecords(listOf(packet(ip)))
+                f.awaitHost(ip)
+                f.stopWorker()
+                val ttl = if (answer.isEmpty()) { 30_000L } else { 900_000L }
+                val expiry = f.expiresAt(ip)
+                assertTrue(expiry >= before + ttl)
+                assertTrue(expiry <= SystemClock.elapsedRealtime() + ttl)
+                assertEquals(answer, f.lookup(ip, expiry - 2))
+                assertEquals(answer, f.lookup(ip, expiry - 1))
+                assertTrue(f.queuedLookups().isEmpty())
+                assertNull(f.lookup(ip, expiry))
+                assertEquals(listOf(ip), f.queuedLookups())
+                assertEquals(setOf(ip), f.pendingLookups())
+            }
+        }
+    }
+
+    @Test fun unexpectedErrorsAndAddressOnlyAnswersAreNegativeCached() {
+        val calls = AtomicInteger()
+        Fixture(Dispatchers.IO) { ip ->
+            calls.incrementAndGet()
+            if (ip == "8.8.8.8") {
+                throw IllegalStateException("Injected resolver error")
+            }
+            ip
+        }.use { f ->
+            for (ip in listOf("8.8.8.8", "8.8.4.4")) {
+                f.converter.convertRecords(listOf(packet(ip)))
+                f.awaitHost(ip)
+                assertEquals("", f.cachedHost(ip))
+            }
+            repeat(10) {
+                val records = f.converter.convertRecords(listOf(packet("8.8.8.8"), packet("8.8.4.4")))
+                assertTrue(records.all { (it as PacketLogEntry).reverseDns == null })
+            }
+            f.stopWorker()
+            assertEquals(2, calls.get())
+        }
+    }
+
+    @Test fun queueOverflowAndStopReleasePendingAddresses() {
+        Fixture().use { f ->
+            val packets = (0..32).map { packet("9.1.0.$it") }
+            f.converter.convertRecords(packets)
+            assertEquals(32, f.queuedLookups().size)
+            assertEquals(32, f.pendingLookups().size)
+            assertFalse(f.pendingLookups().contains("9.1.0.32"))
+            f.converter.onStop()
+            assertTrue(f.pendingLookups().isEmpty())
+            f.converter.convertRecords(listOf(packet("9.1.0.32")))
+            assertEquals(listOf("9.1.0.32"), f.queuedLookups())
+            assertEquals(setOf("9.1.0.32"), f.pendingLookups())
+        }
+    }
+
+    @Test fun inFlightAddressStaysDeduplicatedWhenMeteringClearsQueue() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val calls = AtomicInteger()
+        Fixture(Dispatchers.IO) { ip ->
+            calls.incrementAndGet()
+            if (ip == "8.8.8.8") {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            "host-$ip.example"
+        }.use { f ->
+            try {
+                f.converter.convertRecords(listOf(packet("8.8.8.8")))
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                repeat(10) { f.converter.convertRecords(listOf(packet("8.8.8.8"))) }
+                assertTrue(f.queuedLookups().isEmpty())
+                assertEquals(setOf("8.8.8.8"), f.pendingLookups())
+                f.converter.convertRecords(listOf(packet("8.8.4.4")))
+                f.networkMetered(true)
+                f.converter.convertRecords(emptyList())
+                assertTrue(f.queuedLookups().isEmpty())
+                assertEquals(setOf("8.8.8.8"), f.pendingLookups())
+                f.networkMetered(false)
+                f.converter.convertRecords(listOf(packet("8.8.8.8"), packet("8.8.4.4")))
+                assertEquals(listOf("8.8.4.4"), f.queuedLookups())
+                release.countDown()
+                f.awaitHost("8.8.8.8")
+                f.awaitHost("8.8.4.4")
+                f.stopWorker()
+                assertEquals(2, calls.get())
+                assertTrue(f.pendingLookups().isEmpty())
+            } finally {
+                release.countDown()
+            }
         }
     }
 

@@ -24,6 +24,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
+import android.os.SystemClock
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.CancellationException
@@ -72,6 +73,8 @@ import javax.inject.Inject
 private const val REVERSE_LOOKUP_QUEUE_CAPACITY = 32
 private const val IP_TO_HOST_ADDRESS_MAP_SIZE = LINES_IN_DNS_QUERY_RAW_RECORDS
 private const val DNS_REVERSE_LOOKUP_SUFFIX = ".in-addr.arpa"
+private const val REVERSE_LOOKUP_SUCCESS_TTL_MS = 15 * 60_000L
+private const val REVERSE_LOOKUP_FAILURE_TTL_MS = 30_000L
 
 class ConnectionRecordsConverter @Inject constructor(
     private val context: Context,
@@ -104,13 +107,15 @@ class ConnectionRecordsConverter @Inject constructor(
 
     private val logRecords = ArrayList<ConnectionLogEntry>()
     private val reverseLookupQueue = ArrayBlockingQueue<String>(REVERSE_LOOKUP_QUEUE_CAPACITY, true)
+    private val pendingReverseLookups = HashSet<String>()
     private val ipToHostAddressMap = Collections.synchronizedMap(
-        object : LinkedHashMap<String, String>(16, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+        object : LinkedHashMap<String, ReverseLookupResult>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ReverseLookupResult>?): Boolean =
                 size > IP_TO_HOST_ADDRESS_MAP_SIZE
         }
     )
     private var task: Job? = null
+    private var conversionTime = 0L
 
     private var firewallEnabled = isFirewallEnabled()
 
@@ -144,6 +149,7 @@ class ConnectionRecordsConverter @Inject constructor(
     fun convertRecords(rawRecords: List<ConnectionData>): List<ConnectionLogEntry> {
 
         updateRuntimeState()
+        conversionTime = SystemClock.elapsedRealtime()
         registerIptablesReceiver()
 
         logRecords.clear()
@@ -337,10 +343,8 @@ class ConnectionRecordsConverter @Inject constructor(
             logRecords.add(packetLogEntry)
         } else if (vpnDNS == null || !vpnDNS.contains(packetRecord.daddr) || !packetRecord.allowed) {
             if (!meteredNetwork && packetRecord.daddr.isNotEmpty() && !isIpInLanRange(packetRecord.daddr)) {
-                val host = ipToHostAddressMap[packetRecord.daddr]
-                if (host == null) {
-                    makeReverseLookup(packetRecord.daddr)
-                } else if (host != packetRecord.daddr) {
+                val host = getReverseLookup(packetRecord.daddr, conversionTime)
+                if (!host.isNullOrEmpty() && host != packetRecord.daddr) {
                     packetLogEntry.reverseDns = host
                 }
             }
@@ -386,9 +390,23 @@ class ConnectionRecordsConverter @Inject constructor(
     private fun isPointerRecord(dnsQueryRawRecord: DnsRecord) =
         dnsQueryRawRecord.aName.endsWith(DNS_REVERSE_LOOKUP_SUFFIX)
 
-    private fun makeReverseLookup(ip: String) {
-        if (!reverseLookupQueue.contains(ip)) {
-            reverseLookupQueue.offer(ip)
+    private fun getReverseLookup(ip: String, now: Long): String? = synchronized(ipToHostAddressMap) {
+        val result = ipToHostAddressMap[ip]
+        if (result != null && now < result.expiresAt) {
+            result.host
+        } else {
+            ipToHostAddressMap.remove(ip)
+            if (pendingReverseLookups.add(ip) && !reverseLookupQueue.offer(ip)) {
+                pendingReverseLookups.remove(ip)
+            }
+            null
+        }
+    }
+
+    private fun clearQueuedReverseLookups() = synchronized(ipToHostAddressMap) {
+        while (true) {
+            val ip = reverseLookupQueue.poll() ?: break
+            pendingReverseLookups.remove(ip)
         }
     }
 
@@ -406,20 +424,36 @@ class ConnectionRecordsConverter @Inject constructor(
                 runInterruptible {
                     while (isActive) {
                         val ip = reverseLookupQueue.take()
-                        ensureActive()
-                        if (modulesStatus.isNetworkMetered) {
-                            continue
-                        }
+                        try {
+                            ensureActive()
+                            if (modulesStatus.isNetworkMetered) {
+                                continue
+                            }
 
-                        val host = try {
-                            dnsInteractor.get().reverseResolve(ip)
-                        } catch (_: IOException) {
-                            ""
-                        }
+                            val host = try {
+                                dnsInteractor.get().reverseResolve(ip).takeUnless { it == ip } ?: ""
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: InterruptedException) {
+                                throw e
+                            } catch (_: IOException) {
+                                ""
+                            } catch (e: Exception) {
+                                loge("ConnectionRecordsConverter reverse lookup", e)
+                                ""
+                            }
 
-                        ensureActive()
-                        if (host.isNotEmpty()) {
-                            ipToHostAddressMap[ip] = host
+                            ensureActive()
+                            val ttl = if (host.isEmpty()) {
+                                REVERSE_LOOKUP_FAILURE_TTL_MS
+                            } else {
+                                REVERSE_LOOKUP_SUCCESS_TTL_MS
+                            }
+                            ipToHostAddressMap[ip] = ReverseLookupResult(host, SystemClock.elapsedRealtime() + ttl)
+                        } finally {
+                            synchronized(ipToHostAddressMap) {
+                                pendingReverseLookups.remove(ip)
+                            }
                         }
                     }
                 }
@@ -435,7 +469,7 @@ class ConnectionRecordsConverter @Inject constructor(
     @Synchronized
     fun onStop() {
         task?.cancel()
-        reverseLookupQueue.clear()
+        clearQueuedReverseLookups()
 
         unregisterIptablesReceiver()
     }
@@ -504,7 +538,7 @@ class ConnectionRecordsConverter @Inject constructor(
         allThroughTor = isRouteAllThroughTor()
 
         if (meteredNetwork) {
-            reverseLookupQueue.clear()
+            clearQueuedReverseLookups()
         }
     }
 
@@ -557,4 +591,5 @@ class ConnectionRecordsConverter @Inject constructor(
         receiverRegistered = false
     }
 
+    private data class ReverseLookupResult(val host: String, val expiresAt: Long)
 }
