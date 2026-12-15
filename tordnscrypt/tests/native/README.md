@@ -230,6 +230,17 @@ two cellular networks and the IMS-only case. Converter tests
 verify cached metering changes and repeated conversions without connectivity queries.
 They do not change actual Wi-Fi/mobile connectivity.
 
+The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
+retains at most 512 names. Failed or empty lookups do not evict successful entries.
+Stopping clears pending lookups and cancels the worker; a replacement starts on a
+subsequent conversion after that worker finishes. Cache contents survive stopping.
+Cancellation is checked after resolution so a resolver that swallows interruption
+cannot publish a late result or continue consuming the queue. Converter regressions
+exercise concurrent conversion/cache updates through capacity, cache reuse after
+restart, idle and in-flight cancellation, non-overlapping workers, parent-scope
+cancellation and recovery after an unexpected worker failure. Resolver responses are
+controlled; these tests do not send external DNS requests.
+
 `NetworkCheckerTest.liveServiceOnlyCellularNetworksAreExcludedFromSelection` uses
 argument `liveServiceOnlyCellular=true` to check actual service-only carrier networks
 against transport classification and VPN network selection. It skips when none are

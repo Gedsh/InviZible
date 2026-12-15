@@ -26,7 +26,13 @@ import android.content.IntentFilter
 import android.content.SharedPreferences
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionProtocol.TCP
@@ -58,6 +64,7 @@ import pan.alexander.tordnscrypt.vpn.VpnUtils.isIpInLanRange
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPN.LINES_IN_DNS_QUERY_RAW_RECORDS
 import pan.alexander.tordnscrypt.vpn.service.VpnBuilder
 import java.io.IOException
+import java.util.Collections
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ConcurrentSkipListSet
 import javax.inject.Inject
@@ -97,7 +104,12 @@ class ConnectionRecordsConverter @Inject constructor(
 
     private val logRecords = ArrayList<ConnectionLogEntry>()
     private val reverseLookupQueue = ArrayBlockingQueue<String>(REVERSE_LOOKUP_QUEUE_CAPACITY, true)
-    private val ipToHostAddressMap = mutableMapOf<IpToTime, String>()
+    private val ipToHostAddressMap = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(16, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+                size > IP_TO_HOST_ADDRESS_MAP_SIZE
+        }
+    )
     private var task: Job? = null
 
     private var firewallEnabled = isFirewallEnabled()
@@ -325,7 +337,7 @@ class ConnectionRecordsConverter @Inject constructor(
             logRecords.add(packetLogEntry)
         } else if (vpnDNS == null || !vpnDNS.contains(packetRecord.daddr) || !packetRecord.allowed) {
             if (!meteredNetwork && packetRecord.daddr.isNotEmpty() && !isIpInLanRange(packetRecord.daddr)) {
-                val host = ipToHostAddressMap[IpToTime(packetRecord.daddr)]
+                val host = ipToHostAddressMap[packetRecord.daddr]
                 if (host == null) {
                     makeReverseLookup(packetRecord.daddr)
                 } else if (host != packetRecord.daddr) {
@@ -380,41 +392,39 @@ class ConnectionRecordsConverter @Inject constructor(
         }
     }
 
+    @Synchronized
     private fun startReverseLookupQueue() {
 
         if (task?.isCompleted == false) {
             return
         }
 
-        task = executor.submit("ConnectionRecordsConverter startReverseLookupQueue") {
+        task = executor.baseCoroutineScope.launch(
+            CoroutineName("ConnectionRecordsConverter startReverseLookupQueue") + executor.coroutineExceptionHandler
+        ) {
             try {
+                runInterruptible {
+                    while (isActive) {
+                        val ip = reverseLookupQueue.take()
+                        ensureActive()
+                        if (modulesStatus.isNetworkMetered) {
+                            continue
+                        }
 
-                while (!Thread.currentThread().isInterrupted) {
-                    val ip = reverseLookupQueue.take()
-                    if (modulesStatus.isNetworkMetered) {
-                        continue
-                    }
+                        val host = try {
+                            dnsInteractor.get().reverseResolve(ip)
+                        } catch (_: IOException) {
+                            ""
+                        }
 
-                    val host = try {
-                        dnsInteractor.get().reverseResolve(ip)
-                    } catch (_: IOException) {
-                        ""
-                    }
-
-                    if (ipToHostAddressMap.size >= IP_TO_HOST_ADDRESS_MAP_SIZE) {
-
-                        ipToHostAddressMap.keys.sortedBy { it.time }.let {
-                            for (i in 0..it.size / 3) {
-                                ipToHostAddressMap.remove(it[i])
-                            }
+                        ensureActive()
+                        if (host.isNotEmpty()) {
+                            ipToHostAddressMap[ip] = host
                         }
                     }
-
-                    if (host.isNotEmpty()) {
-                        ipToHostAddressMap[IpToTime(ip, System.currentTimeMillis())] = host
-                    }
                 }
-
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: InterruptedException) {
             } catch (e: Exception) {
                 loge("DNSQueryLogRecordsConverter reverse lookup exception", e)
@@ -422,13 +432,10 @@ class ConnectionRecordsConverter @Inject constructor(
         }
     }
 
+    @Synchronized
     fun onStop() {
-        task?.let {
-            if (!it.isCompleted) {
-                it.cancel()
-                task = null
-            }
-        }
+        task?.cancel()
+        reverseLookupQueue.clear()
 
         unregisterIptablesReceiver()
     }
@@ -550,21 +557,4 @@ class ConnectionRecordsConverter @Inject constructor(
         receiverRegistered = false
     }
 
-    private class IpToTime(
-        val ip: String,
-        val time: Long = 0
-    ) {
-        override fun equals(other: Any?): Boolean {
-            if (this === other) return true
-            if (javaClass != other?.javaClass) return false
-
-            other as IpToTime
-
-            return ip == other.ip
-        }
-
-        override fun hashCode(): Int {
-            return ip.hashCode()
-        }
-    }
 }
