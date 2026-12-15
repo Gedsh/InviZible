@@ -14,6 +14,7 @@
 ## Implementation
 
 - Do not introduce `goto`.
+- Use braces for all `if` and `else` branches in new or modified Java and Kotlin code, including single-statement branches.
 - Preserve commented-out diagnostic logging and leave unused declarations unless their removal is requested.
 - Preserve behavior unless a behavior change is requested or necessary to fix the agreed finding. Explain any intentional change.
 - Consider JNI callers and native code together: ownership, reference lifetimes, exceptions, shutdown ordering, and retry behavior can cross the language boundary.

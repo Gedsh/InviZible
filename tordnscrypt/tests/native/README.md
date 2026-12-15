@@ -185,6 +185,80 @@ states avoid repeated menu refreshes. Menu visibility uses the activity's single
 state rule: starting, running, stopping and restarting are visible; stopped,
 faulted and uninitialized states are hidden.
 
+`ConnectionRecordsConverterTest` covers runtime firewall/IPv6 settings, late VPN
+DNS initialization without recreating the converter or receiving root-command
+broadcasts. Settings refresh once per existing conversion batch; root UID-rule
+preparation remains separate. In VPN mode, existing connectivity callbacks cache each physical
+network's capabilities and publish the selected transport's metering in `ModulesStatus`;
+conversion never queries Android connectivity services. VPN capabilities cannot
+override physical-network metering. Root mode instead follows the app's actual
+default network, including another VPN when it applies to InviZible. Default-network
+callbacks supply metering on Android 8+, where initial capabilities are guaranteed;
+Android 6–7 and callback-registration failures use a connectivity-broadcast fallback.
+On Android 6–7, that query uses `isActiveNetworkMetered()` when the default network
+is known: VPN capabilities on those releases can omit `NOT_METERED` even over
+unmetered Wi-Fi. Missing capabilities still produce the conservative metered result.
+Physical callbacks cannot overwrite root
+metering. The fallback queries metering only on connectivity events, respecting the
+default VPN in root mode and selecting a physical network in InviZible VPN mode.
+Unknown connectivity and network loss are treated as metered. Pending reverse
+lookups are dropped on the next conversion, and the worker checks shared metering
+before starting each lookup. An already running lookup retains its existing timeout.
+Network regressions cover metered LTE alongside an unmetered VPN, preferred Wi-Fi,
+secondary LTE capability updates, return to LTE and network loss. Validation is
+evaluated per network, so another cellular network cannot invalidate the primary
+connection. IMS-only cellular networks are excluded on Android 8+, matching the
+existing VPN network-selection rule. Regressions cover independent validation for
+two cellular networks and the IMS-only case. Converter tests
+verify cached metering changes and repeated conversions without connectivity queries.
+They do not change actual Wi-Fi/mobile connectivity.
+
+`ModulesReceiverMeteringTest` covers root default-VPN metering changes, exclusion
+from another VPN, handover and loss, late events after replacement or shutdown,
+mode changes, real default-callback registration/cleanup and the broadcast fallback.
+On Android 6–7, a live-network regression verifies initial metering delivery through
+the real connectivity broadcast and repeated receiver registration/cleanup against
+Android's metering API, independently of the production query. A separate regression
+requires a covering VPN without `NOT_METERED` over an unmetered connection and checks
+that the production query returns unmetered; it skips when those conditions are absent.
+VPN scenarios use controlled callback payloads; they do not start another VPN app.
+The opt-in `liveWifiCellularHandoverUpdatesMetering` test requires instrumentation
+argument `liveMeteringHandover=true`. It reports `wifi_ready`, `cellular_ready` and
+`wifi_restored` while checking the real default network and cached metering. Switch
+Wi-Fi off after the first stage and back on after the second. Each stage allows
+three minutes; the test itself does not change network settings. Start on unmetered
+Wi-Fi with working metered cellular data and no VPN covering the test app. Restore
+Wi-Fi even if a stage fails.
+On Android 8+, an independent default-network callback observes the system events
+and capabilities used for comparison. This also works with VPN lockdown enabled:
+lockdown can hide the synchronous active-network query while callbacks still report
+the selected network. These checks validate metering, not Internet access through
+lockdown. Android 6–7 use the active-network query for network identity and
+`isActiveNetworkMetered()` for metering comparison.
+The opt-in `liveNetworkLossAndRecoveryUpdatesMetering` test uses argument
+`liveMeteringNetworkLoss=true`. After `wifi_ready`, enable airplane mode with Wi-Fi
+off. It reports `network_lost` only after the default network disappears and cached
+metering becomes conservative. Disable airplane mode and restore Wi-Fi to complete
+`wifi_restored`. The same three-minute stage deadlines and no-VPN requirement apply.
+The Android 8+ opt-in `ModulesReceiverLinkPropertiesTest.liveVpnModeMeteringFollowsPhysicalNetworks`
+test uses `liveVpnMetering=true` with the main-profile InviZible VPN running. It
+registers the production physical-network callback in the isolated fixture, using
+real Wi-Fi/cellular events while intercepting service commands and disabling module
+restarts in that fixture. It checks Wi-Fi, cellular, return to Wi-Fi, network loss
+and recovery against Android's physical-network capabilities and cached metering.
+Online stages require a VPN as the test app's actual default network. Status reports
+include whether that VPN advertises itself as unmetered. Each stage allows three
+minutes; switches remain manual and the installed VPN is not stopped by the test.
+The opt-in `ModulesReceiverMeteringTest.liveDefaultNetworkFollowsVpnInclusion`
+test uses `liveVpnInclusion=true` with the installed InviZible app as VPN provider
+and the isolated test package as a root-mode metering consumer. On Wi-Fi, exclude
+the test package entirely from the VPN after `vpn_included`, then include it again
+after `vpn_excluded`. Each stage checks both the applicable network's identity
+(VPN versus direct Wi-Fi) and matching cached metering. Equal metering values are
+valid when the VPN inherits Wi-Fi's metering; a VPN marked metered also exercises
+the differing-value case. The test does not require root access or alter the VPN
+configuration itself. Each stage allows three minutes.
+
 Meek-lite bridge import supports both `url=... front=...` and
 `targets=URL|front+front,URL|front` forms, preserving target separators and
 rejecting empty front names. URLs must explicitly use HTTPS. Parameter order is

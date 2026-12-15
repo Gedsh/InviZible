@@ -149,6 +149,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
     private Context context;
     private volatile Object commonNetworkCallback;
+    private volatile ConnectivityManager.NetworkCallback defaultMeteringCallback;
+    private volatile BroadcastReceiver defaultMeteringReceiver;
     private volatile BroadcastReceiver vpnConnectivityReceiver;
     private volatile FirewallNotification firewallNotificationReceiver;
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
@@ -334,6 +336,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     void unregisterReceivers() {
 
         unlistenConnectionSharingChanges();
+        unlistenDefaultNetworkMetering();
 
         if (context == null) {
             return;
@@ -377,6 +380,117 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         } catch (Exception e) {
             logw("ModulesReceiver registerConnectivityChanges", e);
             listenConnectivityChanges();
+        }
+        if (isRootMode()) {
+            listenDefaultNetworkMetering();
+        }
+    }
+
+    private void listenDefaultNetworkMetering() {
+        modulesStatus.setNetworkMetered(true);
+        if (!tryRegisterDefaultMeteringCallback()) {
+            registerDefaultMeteringReceiver();
+        }
+    }
+
+    private boolean tryRegisterDefaultMeteringCallback() {
+        ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+        if (cm == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            return false;
+        }
+        ConnectivityManager.NetworkCallback callback = createDefaultMeteringCallback();
+        defaultMeteringCallback = callback;
+        try {
+            cm.registerDefaultNetworkCallback(callback);
+            return true;
+        } catch (Exception e) {
+            defaultMeteringCallback = null;
+            logw("ModulesReceiver register default metering callback", e);
+            return false;
+        }
+    }
+
+    private void registerDefaultMeteringReceiver() {
+        BroadcastReceiver receiver = new BroadcastReceiver() {
+            @Override public synchronized void onReceive(Context context, Intent intent) {
+                if (defaultMeteringReceiver == this && isRootMode()) {
+                    modulesStatus.setNetworkMetered(NetworkChecker.isMeteredNetwork(context));
+                }
+            }
+        };
+        defaultMeteringReceiver = receiver;
+        try {
+            context.registerReceiver(receiver, new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION));
+        } catch (Exception e) {
+            defaultMeteringReceiver = null;
+            logw("ModulesReceiver register default metering receiver", e);
+        }
+    }
+
+    private ConnectivityManager.NetworkCallback createDefaultMeteringCallback() {
+        return new ConnectivityManager.NetworkCallback() {
+            private Network currentNetwork;
+
+            private boolean isActive() {
+                return defaultMeteringCallback == this && isRootMode();
+            }
+
+            @Override public synchronized void onAvailable(@NonNull Network network) {
+                if (isActive() && !network.equals(currentNetwork)) {
+                    currentNetwork = network;
+                    modulesStatus.setNetworkMetered(true);
+                }
+            }
+
+            @Override public synchronized void onCapabilitiesChanged(
+                    @NonNull Network network, @NonNull NetworkCapabilities capabilities) {
+                if (isActive() && network.equals(currentNetwork)) {
+                    modulesStatus.setNetworkMetered(
+                            !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+                }
+            }
+
+            @Override public synchronized void onLost(@NonNull Network network) {
+                if (isActive() && network.equals(currentNetwork)) {
+                    currentNetwork = null;
+                    modulesStatus.setNetworkMetered(true);
+                }
+            }
+        };
+    }
+
+    private void unlistenDefaultNetworkMetering() {
+        ConnectivityManager.NetworkCallback callback = defaultMeteringCallback;
+        BroadcastReceiver receiver = defaultMeteringReceiver;
+        if (callback != null) {
+            synchronized (callback) {
+                defaultMeteringCallback = null;
+            }
+        }
+        if (receiver != null) {
+            synchronized (receiver) {
+                defaultMeteringReceiver = null;
+            }
+        }
+        if (callback != null) {
+            try {
+                ConnectivityManager cm = (ConnectivityManager) context.getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) {
+                    cm.unregisterNetworkCallback(callback);
+                }
+            } catch (Exception e) {
+                logw("ModulesReceiver unregister default metering callback", e);
+            }
+        }
+        if (receiver != null) {
+            try {
+                context.unregisterReceiver(receiver);
+            } catch (Exception e) {
+                logw("ModulesReceiver unregister default metering receiver", e);
+            }
+        }
+        if (callback != null || receiver != null) {
+            modulesStatus.setNetworkMetered(true);
         }
     }
 
@@ -478,6 +592,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             private Object restartTask;
             private volatile int activeNetwork = 0;
             private final Map<Network, Integer> networks = new HashMap<>();
+            private final Map<Network, NetworkCapabilities> capabilitiesByNetwork = new HashMap<>();
             private volatile int savedSignalStrength = 0;
 
             @Override
@@ -544,6 +659,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 }
 
                 networks.put(network, networkId);
+                if (!isRootMode()) {
+                    updateNetworkMetering();
+                }
             }
 
             @Override
@@ -599,6 +717,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 networkToDns.put(networkId, dns);
 
                 networks.put(network, networkId);
+                if (!isRootMode()) {
+                    updateNetworkMetering();
+                }
 
                 if (networkId == activeNetwork
                         && (legacyLinkChanged || !same(lastDns, dns) || !lastNat64.equals(nat64)
@@ -660,6 +781,39 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     probeNetwork = network;
                     connectionCheckerInteractor.get().onNetworkChanged();
                 }
+            }
+
+            private void updateNetworkMetering() {
+                boolean metered = true;
+                boolean selectedValidated = false;
+                int selectedTransport = UNKNOWN_NETWORK_HASH;
+                for (Map.Entry<Network, Integer> entry : networks.entrySet()) {
+                    int transport = entry.getValue();
+                    if (transport == UNKNOWN_NETWORK_HASH) {
+                        continue;
+                    }
+                    NetworkCapabilities capabilities = capabilitiesByNetwork.get(entry.getKey());
+                    if (capabilities != null
+                            && capabilities.hasTransport(TRANSPORT_CELLULAR)
+                            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                        continue;
+                    }
+                    boolean networkValidated = capabilities != null
+                            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
+                    boolean networkMetered = capabilities == null
+                            || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
+                    // Match the VPN's validated-first Ethernet/Wi-Fi/cellular preference.
+                    if (networkValidated && !selectedValidated
+                            || networkValidated == selectedValidated && transport < selectedTransport) {
+                        selectedValidated = networkValidated;
+                        selectedTransport = transport;
+                        metered = networkMetered;
+                    } else if (networkValidated == selectedValidated && transport == selectedTransport) {
+                        metered |= networkMetered;
+                    }
+                }
+                modulesStatus.setNetworkMetered(metered);
             }
 
             private String getNat64Prefix(LinkProperties linkProperties) {
@@ -834,7 +988,11 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     }
                 }
 
+                capabilitiesByNetwork.put(network, networkCapabilities);
                 networks.put(network, networkId);
+                if (!isRootMode()) {
+                    updateNetworkMetering();
+                }
 
             }
 
@@ -849,6 +1007,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 logi("ModulesReceiver lost network=" + network + " connected=false");
 
                 legacyLinks.remove(network);
+                capabilitiesByNetwork.remove(network);
                 if (network.equals(lastRecoveredNetwork)) {
                     lastRecoveredNetwork = null;
                     lastRecoveredLinks = null;
@@ -868,6 +1027,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     savedSignalStrength = 0;
                 }
                 setNetworkAvailable(connected);
+                if (!isRootMode()) {
+                    updateNetworkMetering();
+                }
 
                 if (network.equals(probeNetwork)) {
                     updateProbeNetwork(null);
@@ -1146,6 +1308,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         logi("ModulesReceiver connectivityStateChanged received " + intent);
 
         Object network = intent.getParcelableExtra(ConnectivityManager.EXTRA_NETWORK_INFO);
+
+        if (!isRootMode()) {
+            modulesStatus.setNetworkMetered(NetworkChecker.isMeteredNetwork(context));
+        }
 
         if (isVpnMode()) {
             // Filter VPN connectivity changes
@@ -1557,6 +1723,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     private void setNetworkAvailable(boolean available) {
+        if (!available && !isRootMode()) {
+            modulesStatus.setNetworkMetered(true);
+        }
         connectionCheckerInteractor.get().setNetworkConnectionResult(available);
     }
 

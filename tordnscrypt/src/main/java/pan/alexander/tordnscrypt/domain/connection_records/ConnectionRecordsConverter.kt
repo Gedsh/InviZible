@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_records
@@ -24,7 +24,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.SharedPreferences
-import android.os.Build
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
 import kotlinx.coroutines.Job
@@ -85,7 +84,7 @@ class ConnectionRecordsConverter @Inject constructor(
     private var blockIPv6: Boolean = isBlockIPv6()
 
     @Volatile
-    private var meteredNetwork = isMeteredNetwork()
+    private var meteredNetwork = modulesStatus.isNetworkMetered
 
     @Volatile
     private var vpnDNS = VpnBuilder.vpnDnsSet
@@ -122,7 +121,7 @@ class ConnectionRecordsConverter @Inject constructor(
         if (isRootMode()) {
             executor.submit("ConnectionRecordsConverter init") {
                 try {
-                    updateVars()
+                    updateRootFirewallRules()
                 } catch (e: Exception) {
                     loge("ConnectionRecordsConverter init", e, true)
                 }
@@ -132,6 +131,7 @@ class ConnectionRecordsConverter @Inject constructor(
 
     fun convertRecords(rawRecords: List<ConnectionData>): List<ConnectionLogEntry> {
 
+        updateRuntimeState()
         registerIptablesReceiver()
 
         logRecords.clear()
@@ -167,19 +167,12 @@ class ConnectionRecordsConverter @Inject constructor(
 
             for (i in logRecords.size - 1 downTo 0) {
 
-                val logEntry = if (logRecords[i] is DnsLogEntry) {
-                    logRecords[i]
-                } else {
-                    continue
-                } as DnsLogEntry
+                val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
 
                 val dnsRecordHost = processedDnsRecord.aName.ifEmpty { processedDnsRecord.qName }
                 val dnsRecordBlocked = isDnsBlocked(processedDnsRecord)
-                val dnsRecordBlockedByIPv6 = if (dnsRecordBlocked) {
-                    isDnsBlockedByIPv6(processedDnsRecord)
-                } else {
-                    false
-                }
+                val dnsRecordBlockedByIPv6 =
+                    dnsRecordBlocked && isDnsBlockedByIPv6(processedDnsRecord)
 
                 if (logEntry.blocked == dnsRecordBlocked
                     && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
@@ -226,11 +219,7 @@ class ConnectionRecordsConverter @Inject constructor(
                 if (freshEntry.blocked && !freshEntry.blockedByIpv6) {
                     var found = false
                     for (i in logRecords.size - 1 downTo 0) {
-                        val logEntry = if (logRecords[i] is DnsLogEntry) {
-                            logRecords[i]
-                        } else {
-                            continue
-                        } as DnsLogEntry
+                        val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
                         if (!logEntry.blocked
                             && logEntry.domainsChain.containsAll(freshEntry.domainsChain)
                         ) {
@@ -316,11 +305,7 @@ class ConnectionRecordsConverter @Inject constructor(
         var consumed = false
 
         for (i in logRecords.size - 1 downTo 0) {
-            val logEntry = if (logRecords[i] is DnsLogEntry) {
-                logRecords[i]
-            } else {
-                continue
-            } as DnsLogEntry
+            val logEntry = (logRecords[i] as? DnsLogEntry ?: continue)
 
             if (!logEntry.blocked && logEntry.ips.contains(packetRecord.daddr)) {
                 if (packetLogEntry.dnsLogEntry == null
@@ -353,37 +338,29 @@ class ConnectionRecordsConverter @Inject constructor(
 
     private fun isUidBlocked(packetRecord: PacketRecord) =
         if (isRootMode() || isFixTTL()) {
-            if (firewallEnabled) {
-                if (compatibilityMode && packetRecord.uid == SPECIAL_UID_KERNEL
+            firewallEnabled && !(compatibilityMode && packetRecord.uid == SPECIAL_UID_KERNEL
                     || isFixTTL() && packetRecord.uid == SPECIAL_UID_KERNEL
                     || packetRecord.uid == SPECIAL_UID_KERNEL
                     && appsSpecialAllowed.contains(SPECIAL_UID_KERNEL)
                     || appsSpecialAllowed.contains(SPECIAL_UID_CONNECTIVITY_CHECK)
                     && connectivityCheckManager.getConnectivityCheckIps()
-                        .contains(packetRecord.daddr)
+                .contains(packetRecord.daddr)
                     || appsSpecialAllowed.contains(SPECIAL_UID_NTP)
-                    && packetRecord.uid == 1000 && packetRecord.dport == SPECIAL_PORT_NTP
-                ) {
-                    false
-                } else if (isIpInLanRange(packetRecord.daddr)) {
-                    !appsLanAllowed.contains(packetRecord.uid)
-                } else {
-                    if (isTorRunning() && packetRecord.protocol != TCP) {
-                        if (appsAllowed.contains(packetRecord.uid)) {
-                            if (allThroughTor) {
-                                !appsBypassTor.contains(packetRecord.uid)
-                            } else {
-                                appsThroughTor.contains(packetRecord.uid)
-                            }
-                        } else {
-                            true
-                        }
-                    } else {
-                        !appsAllowed.contains(packetRecord.uid)
-                    }
-                }
+                    && packetRecord.uid == 1000 && packetRecord.dport == SPECIAL_PORT_NTP) && if (isIpInLanRange(
+                    packetRecord.daddr
+                )
+            ) {
+                !appsLanAllowed.contains(packetRecord.uid)
             } else {
-                false
+                if (isTorRunning() && packetRecord.protocol != TCP) {
+                    !appsAllowed.contains(packetRecord.uid) || if (allThroughTor) {
+                        !appsBypassTor.contains(packetRecord.uid)
+                    } else {
+                        appsThroughTor.contains(packetRecord.uid)
+                    }
+                } else {
+                    !appsAllowed.contains(packetRecord.uid)
+                }
             }
         } else if (firewallEnabled) {
             !packetRecord.allowed
@@ -414,10 +391,13 @@ class ConnectionRecordsConverter @Inject constructor(
 
                 while (!Thread.currentThread().isInterrupted) {
                     val ip = reverseLookupQueue.take()
+                    if (modulesStatus.isNetworkMetered) {
+                        continue
+                    }
 
                     val host = try {
                         dnsInteractor.get().reverseResolve(ip)
-                    } catch (e: IOException) {
+                    } catch (_: IOException) {
                         ""
                     }
 
@@ -435,7 +415,7 @@ class ConnectionRecordsConverter @Inject constructor(
                     }
                 }
 
-            } catch (ignored: InterruptedException) {
+            } catch (_: InterruptedException) {
             } catch (e: Exception) {
                 loge("DNSQueryLogRecordsConverter reverse lookup exception", e)
             }
@@ -459,13 +439,12 @@ class ConnectionRecordsConverter @Inject constructor(
         modulesStatus.isFixTTL && modulesStatus.mode == OperationMode.ROOT_MODE
                 && !modulesStatus.isUseModulesWithRoot
 
-    private fun isCompatibilityMode() = (sharedPreferences.getBoolean(COMPATIBILITY_MODE, false)
-            || Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP)
-            && modulesStatus.mode == OperationMode.VPN_MODE
+    private fun isCompatibilityMode() = sharedPreferences.getBoolean(
+        COMPATIBILITY_MODE,
+        false
+    ) && modulesStatus.mode == OperationMode.VPN_MODE
 
     private fun isBlockIPv6() = sharedPreferences.getBoolean(DNSCRYPT_BLOCK_IPv6, false)
-
-    private fun isMeteredNetwork() = NetworkChecker.isMeteredNetwork(context)
 
     private fun isRouteAllThroughTor() = sharedPreferences.getBoolean(ALL_THROUGH_TOR, true)
 
@@ -489,7 +468,7 @@ class ConnectionRecordsConverter @Inject constructor(
 
                     executor.submit("ConnectionRecordsConverter iptablesReceiver") {
                         try {
-                            updateVars()
+                            updateRootFirewallRules()
                         } catch (e: Exception) {
                             loge("ConnectionRecordsConverter iptablesReceiver", e, true)
                         } finally {
@@ -509,14 +488,21 @@ class ConnectionRecordsConverter @Inject constructor(
         }
     }
 
-    private fun updateVars() {
-
-        iptablesFirewall.get().prepareUidAllowed(NetworkChecker.isVpnActive(context))
+    private fun updateRuntimeState() {
         blockIPv6 = isBlockIPv6()
-        meteredNetwork = isMeteredNetwork()
+        meteredNetwork = modulesStatus.isNetworkMetered
         vpnDNS = VpnBuilder.vpnDnsSet
         firewallEnabled = isFirewallEnabled()
         compatibilityMode = isCompatibilityMode()
+        allThroughTor = isRouteAllThroughTor()
+
+        if (meteredNetwork) {
+            reverseLookupQueue.clear()
+        }
+    }
+
+    private fun updateRootFirewallRules() {
+        iptablesFirewall.get().prepareUidAllowed(NetworkChecker.isVpnActive(context))
 
         val networkAvailable = NetworkChecker.isNetworkAvailable(context)
         appsAllowed.apply {
@@ -538,14 +524,17 @@ class ConnectionRecordsConverter @Inject constructor(
             }
         }
 
-        allThroughTor = isRouteAllThroughTor()
         appsThroughTor.apply {
             clear()
-            addAll(preferenceRepository.getStringSetPreference(UNLOCK_APPS).map { it.toLong().toInt() })
+            addAll(
+                preferenceRepository.getStringSetPreference(UNLOCK_APPS)
+                    .map { it.toLong().toInt() })
         }
         appsBypassTor.apply {
             clear()
-            addAll(preferenceRepository.getStringSetPreference(CLEARNET_APPS).map { it.toLong().toInt() })
+            addAll(
+                preferenceRepository.getStringSetPreference(CLEARNET_APPS)
+                    .map { it.toLong().toInt() })
         }
     }
 
@@ -556,7 +545,7 @@ class ConnectionRecordsConverter @Inject constructor(
         } else {
             Unit
         }
-    } catch (ignored: Exception) {
+    } catch (_: Exception) {
     } finally {
         receiverRegistered = false
     }
@@ -571,9 +560,7 @@ class ConnectionRecordsConverter @Inject constructor(
 
             other as IpToTime
 
-            if (ip != other.ip) return false
-
-            return true
+            return ip == other.ip
         }
 
         override fun hashCode(): Int {
