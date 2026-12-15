@@ -180,11 +180,12 @@ class ConnectionRecordsConverter @Inject constructor(
         }
 
         var consumed = false
+        val queryName = processedDnsRecord.qName.ifEmpty { processedDnsRecord.aName }
         val dnsRecordHost = processedDnsRecord.aName.ifEmpty { processedDnsRecord.qName }
         val dnsRecordBlocked = isDnsBlocked(processedDnsRecord)
         val dnsRecordBlockedByIPv6 = dnsRecordBlocked && isDnsBlockedByIPv6(processedDnsRecord)
 
-        for (indexed in indexes.matchingNames(dnsRecordHost, processedDnsRecord.cName)) {
+        for (indexed in indexes.matchingQuery(queryName)) {
             val logEntry = indexed.entry
 
             if (logEntry.blocked == dnsRecordBlocked
@@ -201,7 +202,6 @@ class ConnectionRecordsConverter @Inject constructor(
                         logEntry.domainsChain.indexOf(dnsRecordHost) + 1,
                         processedDnsRecord.cName
                     )
-                    indexes.addName(processedDnsRecord.cName, indexed)
                 }
                 consumed = true
             } else if (logEntry.blocked == dnsRecordBlocked
@@ -214,7 +214,6 @@ class ConnectionRecordsConverter @Inject constructor(
                         logEntry.domainsChain.indexOf(processedDnsRecord.cName),
                         dnsRecordHost
                     )
-                    indexes.addName(dnsRecordHost, indexed)
                 }
                 consumed = true
             }
@@ -233,7 +232,7 @@ class ConnectionRecordsConverter @Inject constructor(
             val freshEntry = getDnsLogEntry(processedDnsRecord)
             if (freshEntry.blocked && !freshEntry.blockedByIpv6) {
                 var found = false
-                for (indexed in indexes.matchingNames(freshEntry.domainsChain.first(), "")) {
+                for (indexed in indexes.matchingQuery(queryName)) {
                     val logEntry = indexed.entry
                     if (!logEntry.blocked
                         && logEntry.domainsChain.containsAll(freshEntry.domainsChain)
@@ -244,11 +243,11 @@ class ConnectionRecordsConverter @Inject constructor(
                 }
                 if (!found) {
                     logRecords.add(freshEntry)
-                    indexes.add(freshEntry)
+                    indexes.add(queryName, freshEntry)
                 }
             } else {
                 logRecords.add(freshEntry)
-                indexes.add(freshEntry)
+                indexes.add(queryName, freshEntry)
             }
         }
     }
@@ -593,18 +592,14 @@ class ConnectionRecordsConverter @Inject constructor(
     private class IndexedDnsEntry(val entry: DnsLogEntry, val order: Int)
 
     private class DnsIndexes {
-        private val names = HashMap<String, MutableList<IndexedDnsEntry>>()
+        private val queries = HashMap<String, MutableList<IndexedDnsEntry>>()
         private val addresses = HashMap<String, MutableList<IndexedDnsEntry>>()
         private var nextOrder = 0
 
-        fun add(entry: DnsLogEntry) {
+        fun add(queryName: String, entry: DnsLogEntry) {
             val indexed = IndexedDnsEntry(entry, nextOrder++)
-            entry.domainsChain.forEach { addName(it, indexed) }
+            queries.getOrPut(queryName) { ArrayList() }.add(indexed)
             entry.ips.forEach { addAddress(it, indexed) }
-        }
-
-        fun addName(name: String, indexed: IndexedDnsEntry) {
-            addOrdered(names.getOrPut(name) { ArrayList() }, indexed)
         }
 
         fun addAddress(address: String, indexed: IndexedDnsEntry) {
@@ -623,30 +618,8 @@ class ConnectionRecordsConverter @Inject constructor(
         fun matchingAddress(address: String): List<IndexedDnsEntry> =
             addresses[address]?.asReversed() ?: emptyList()
 
-        fun matchingNames(host: String, cname: String): List<IndexedDnsEntry> {
-            val hosts = names[host]
-            val aliases = names[cname]
-            if (hosts == null) {
-                return aliases?.asReversed() ?: emptyList()
-            }
-            if (aliases == null || hosts === aliases) {
-                return hosts.asReversed()
-            }
-            return buildList {
-                var hostIndex = hosts.lastIndex
-                var aliasIndex = aliases.lastIndex
-                while (hostIndex >= 0 || aliasIndex >= 0) {
-                    if (aliasIndex < 0 || hostIndex >= 0 && hosts[hostIndex].order > aliases[aliasIndex].order) {
-                        add(hosts[hostIndex--])
-                    } else if (hostIndex < 0 || aliases[aliasIndex].order > hosts[hostIndex].order) {
-                        add(aliases[aliasIndex--])
-                    } else {
-                        add(hosts[hostIndex--])
-                        aliasIndex--
-                    }
-                }
-            }
-        }
+        fun matchingQuery(queryName: String): List<IndexedDnsEntry> =
+            queries[queryName]?.asReversed() ?: emptyList()
     }
 
     private data class ReverseLookupResult(val host: String, val expiresAt: Long)

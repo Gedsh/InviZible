@@ -199,17 +199,76 @@ class ConnectionRecordsConverterTest {
     private fun packet(address: String = "93.184.216.34", allowed: Boolean = false) =
         PacketRecord(1, 10123, "10.1.10.1", address, 443, 6, allowed)
 
-    private fun dns(host: String, ip: String = "", cname: String = "", rcode: Int = 0) =
-        DnsRecord(1, host, host, cname, "", rcode, ip)
+    private fun dns(host: String, ip: String = "", cname: String = "", rcode: Int = 0, query: String = host) =
+        DnsRecord(1, query, host, cname, "", rcode, ip)
+
+    @Test fun separateQueriesSharingCnameKeepTheirOwnChainsAndAddresses() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                dns("alpha.example", cname = "shared.cdn.example"),
+                dns("beta.example", cname = "shared.cdn.example"),
+                dns("shared.cdn.example", "192.0.2.1", query = "alpha.example"),
+                dns("shared.cdn.example", "2001:db8::2", query = "beta.example"),
+                packet("192.0.2.1"),
+                packet("2001:db8::2")
+            ))
+            assertEquals(4, records.size)
+            val alpha = records[0] as DnsLogEntry
+            val beta = records[1] as DnsLogEntry
+            assertEquals(listOf("alpha.example", "shared.cdn.example"), alpha.domainsChain)
+            assertEquals(listOf("beta.example", "shared.cdn.example"), beta.domainsChain)
+            assertEquals(setOf("192.0.2.1"), alpha.ips)
+            assertEquals(setOf("2001:db8::2"), beta.ips)
+            assertSame(alpha, (records[2] as PacketLogEntry).dnsLogEntry)
+            assertSame(beta, (records[3] as PacketLogEntry).dnsLogEntry)
+            assertFalse(alpha.visible)
+            assertFalse(beta.visible)
+        }
+    }
+
+    @Test fun missingQueryNamesUseAnswerOwnerWithoutJoiningSharedAliases() {
+        Fixture().use { f ->
+            val records = f.converter.convertRecords(listOf(
+                dns("alpha.example", "192.0.2.1", "shared.cdn.example", query = ""),
+                dns("beta.example", "192.0.2.2", "shared.cdn.example", query = ""),
+                dns("alpha.example", "192.0.2.3", query = "")
+            ))
+            assertEquals(2, records.size)
+            val alpha = records[0] as DnsLogEntry
+            val beta = records[1] as DnsLogEntry
+            assertEquals(listOf("alpha.example", "shared.cdn.example"), alpha.domainsChain)
+            assertEquals(listOf("beta.example", "shared.cdn.example"), beta.domainsChain)
+            assertEquals(setOf("192.0.2.1", "192.0.2.3"), alpha.ips)
+            assertEquals(setOf("192.0.2.2"), beta.ips)
+        }
+    }
+
+    @Test fun answerBeforeAliasesStillBuildsTheOriginalQueryChain() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val records = f.converter.convertRecords(listOf(
+                dns("final.example", "192.0.2.1", query = "query.example"),
+                dns("query.example", cname = "middle.example"),
+                dns("middle.example", cname = "final.example", query = "query.example"),
+                packet("192.0.2.1")
+            ))
+            assertEquals(2, records.size)
+            val entry = records[0] as DnsLogEntry
+            assertEquals(listOf("query.example", "middle.example", "final.example"), entry.domainsChain)
+            assertEquals(setOf("192.0.2.1"), entry.ips)
+            assertSame(entry, (records[1] as PacketLogEntry).dnsLogEntry)
+        }
+    }
 
     @Test fun queryNameFallbackMergesDuplicateAndDualStackAnswersForTcpAndUdp() {
         Fixture().use { f ->
             f.networkMetered(true)
             val records = f.converter.convertRecords(listOf(
                 DnsRecord(10, "query.example", "", "edge.example", "", 0, ""),
-                DnsRecord(20, "edge.example", "edge.example", "", "", 0, "192.0.2.1"),
-                DnsRecord(30, "edge.example", "edge.example", "", "", 0, "2001:db8::1"),
-                DnsRecord(40, "edge.example", "edge.example", "", "", 0, "192.0.2.1"),
+                DnsRecord(20, "query.example", "edge.example", "", "", 0, "192.0.2.1"),
+                DnsRecord(30, "query.example", "edge.example", "", "", 0, "2001:db8::1"),
+                DnsRecord(40, "query.example", "edge.example", "", "", 0, "192.0.2.1"),
                 PacketRecord(50, 10123, "10.1.10.1", "192.0.2.1", 443, 6, true),
                 PacketRecord(60, 10123, "fd00::1", "2001:db8::1", 443, 17, true)
             ))
@@ -236,7 +295,7 @@ class ConnectionRecordsConverterTest {
             f.networkMetered(true)
             val records = f.converter.convertRecords(listOf(
                 DnsRecord(10, "query.example", "answer.example", "canonical.example", "", 0, ""),
-                dns("canonical.example", "192.0.2.1"),
+                dns("canonical.example", "192.0.2.1", query = "query.example"),
                 packet("192.0.2.1")
             ))
             assertEquals(2, records.size)
@@ -335,10 +394,13 @@ class ConnectionRecordsConverterTest {
             val records = f.converter.convertRecords(listOf(
                 dns("alpha.example", cname = "shared.example"),
                 dns("beta.example", cname = "other.example"),
-                dns("shared.example", "192.0.2.1", "other.example"),
-                dns("other.example", "192.0.2.2", "final.example"),
+                dns("shared.example", "192.0.2.1", "other.example", query = "alpha.example"),
+                dns("beta.example", cname = "shared.example"),
+                dns("other.example", "192.0.2.2", "final.example", query = "alpha.example"),
+                dns("other.example", "192.0.2.2", "final.example", query = "beta.example"),
                 packet("192.0.2.2"),
-                dns("final.example", "192.0.2.3"),
+                dns("final.example", "192.0.2.3", query = "alpha.example"),
+                dns("final.example", "192.0.2.3", query = "beta.example"),
                 packet("192.0.2.3")
             ))
             assertEquals(4, records.size)
@@ -355,7 +417,7 @@ class ConnectionRecordsConverterTest {
         }
     }
 
-    @Test fun sharedAddressesHideEquivalentChainsButKeepDifferentHostnamesVisible() {
+    @Test fun sharedAddressesKeepDifferentQueriesVisible() {
         Fixture().use { f ->
             f.networkMetered(true)
             val records = f.converter.convertRecords(listOf(
@@ -367,21 +429,6 @@ class ConnectionRecordsConverterTest {
             assertFalse((records[1] as DnsLogEntry).visible)
             assertSame(records[1], (records[2] as PacketLogEntry).dnsLogEntry)
 
-            val equivalent = f.converter.convertRecords(listOf(
-                dns("alpha.example", "192.0.2.1", "shared.example"),
-                dns("beta.example", "192.0.2.1", "other.example"),
-                dns("shared.example", "192.0.2.1", "other.example"),
-                dns("alpha.example", "192.0.2.1", "beta.example"),
-                packet("192.0.2.1")
-            ))
-            assertEquals(3, equivalent.size)
-            val alpha = equivalent[0] as DnsLogEntry
-            val beta = equivalent[1] as DnsLogEntry
-            assertEquals(listOf("alpha.example", "beta.example", "shared.example", "other.example"), alpha.domainsChain)
-            assertEquals(alpha.domainsChain, beta.domainsChain)
-            assertFalse(alpha.visible)
-            assertFalse(beta.visible)
-            assertSame(beta, (equivalent[2] as PacketLogEntry).dnsLogEntry)
         }
     }
 

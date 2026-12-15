@@ -242,18 +242,24 @@ DNS errors remain blocked, and root mode hides both reverse-DNS families while
 retaining ordinary DNS records. Similar names without the suffix boundary remain
 ordinary records.
 
-Each conversion builds temporary hostname and IP indexes over its DNS entries.
-DNS merging visits entries containing the hostname or CNAME; packet association
-visits successful entries containing the destination IP. Buckets preserve newest
-entry order, including aliases and addresses added to older entries. Suppression
-of a blocked result searches entries containing its first hostname and still
-requires the full chain to match. Entries retain their original output positions
+Each conversion builds temporary query-name and IP indexes over its DNS entries.
+DNS merging and blocked-result suppression visit only entries from the original
+query, using the answer owner when the query name is absent. Shared CNAME targets
+never join unrelated queries into a false chain or copy their addresses into each
+other's entries. Genuine CNAME and address records retain their original query name
+throughout a response, including answers received before aliases. Suppression still
+requires the full chain to match. Records for the same query still share a group;
+individual DNS transactions are not distinguished. Packet association visits
+successful entries containing the destination IP and retains newest-entry order,
+including addresses
+added to older entries. Entries retain their original output positions
 and shared references, so later merges remain visible to already associated packets.
 Indexes are discarded after conversion, with no persistent cache or timer.
-Cost still depends on the number of matching chains; shared aliases and IPs can
-require visiting multiple entries. Regressions cover multi-entry alias merges,
-shared IPs, converging equivalent chains, blocked-result suppression,
-IPv6 failures, chronological association, conversion isolation and a 512-record
+Cost still depends on the number of matching entries; one query or shared IP can
+require visiting multiple entries. Regressions cover query-scoped alias merges,
+separate queries sharing CNAME targets, missing-query fallback, shared IPs,
+blocked-result suppression, IPv6 failures, chronological association,
+conversion isolation and a 512-record
 batch. The large-batch test reports elapsed conversion time without a timing
 assertion, allowing comparison with the previous implementation on the same phone.
 
