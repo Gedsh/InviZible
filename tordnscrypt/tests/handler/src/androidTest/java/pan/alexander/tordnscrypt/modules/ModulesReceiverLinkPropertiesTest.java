@@ -453,17 +453,108 @@ public final class ModulesReceiverLinkPropertiesTest {
     }
 
     @Test public void imsOnlyCellularNetworkDoesNotEnableReverseLookups() throws Exception {
-        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.O);
         try (Fixture fixture = new Fixture(false, null)) {
             Network ims = network(60007);
             NetworkCapabilities imsCapabilities = capabilities(new NetworkRequest.Builder()
                     .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
                     .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
                     .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
             fixture.run(() -> fixture.callback.onCapabilitiesChanged(ims, imsCapabilities));
             assertTrue(fixture.status.isNetworkMetered());
+            assertFalse(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onAvailable(ims));
+            fixture.run(() -> fixture.callback.onLinkPropertiesChanged(ims, new LinkProperties()));
+            assertFalse(fixture.networkAvailable);
+            assertTrue(fixture.commands.isEmpty());
+            assertEquals(0, fixture.networkChanges);
+            assertTrue(((Map<?, ?>) field(fixture.callback, "networks")).isEmpty());
             fixture.run(() -> fixture.callback.onLost(ims));
             assertTrue(fixture.status.isNetworkMetered());
+            assertTrue(((Map<?, ?>) field(fixture.callback, "capabilitiesByNetwork")).isEmpty());
+        }
+    }
+
+    @Test public void cellularInternetLossAndRecoveryReconcileConnectivity() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            NetworkCapabilities internet = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            NetworkCapabilities ims = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, internet));
+            assertTrue(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, ims));
+            assertFalse(fixture.networkAvailable);
+            assertTrue(((Map<?, ?>) field(fixture.callback, "networks")).isEmpty());
+            int commandsAfterLoss = fixture.commands.size();
+            fixture.run(() -> fixture.callback.onLinkPropertiesChanged(fixture.network, new LinkProperties()));
+            assertFalse(fixture.networkAvailable);
+            assertEquals(commandsAfterLoss, fixture.commands.size());
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, internet));
+            assertTrue(fixture.networkAvailable);
+            assertTrue(fixture.commands.size() > commandsAfterLoss);
+            assertEquals(1, ((Map<?, ?>) field(fixture.callback, "networks")).size());
+        }
+    }
+
+    @Test public void imsChangesDoNotDisturbWifiOrKeepCellularConnected() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            Network imsNetwork = network(60008);
+            NetworkCapabilities wifi = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            NetworkCapabilities ims = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+                    .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, wifi));
+            assertTrue(fixture.networkAvailable);
+            int changes = fixture.networkChanges;
+            int commands = fixture.commands.size();
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(imsNetwork, ims));
+            fixture.run(() -> fixture.callback.onAvailable(imsNetwork));
+            assertTrue(fixture.networkAvailable);
+            assertFalse(fixture.status.isNetworkMetered());
+            assertEquals(changes, fixture.networkChanges);
+            assertEquals(commands, fixture.commands.size());
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertFalse(fixture.networkAvailable);
+            assertTrue(fixture.status.isNetworkMetered());
+        }
+    }
+
+    @Test public void cellularWithoutInternetFlagRemainsAvailableAcrossCallbacks() throws Exception {
+        int[] roles = {-1, NetworkCapabilities.NET_CAPABILITY_DUN, NetworkCapabilities.NET_CAPABILITY_FOTA};
+        for (int role : roles) {
+            try (Fixture fixture = new Fixture(false, null)) {
+                NetworkRequest.Builder builder = new NetworkRequest.Builder()
+                        .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                        .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+                if (role >= 0) {
+                    builder.addCapability(role);
+                }
+                if (role == NetworkCapabilities.NET_CAPABILITY_DUN) {
+                    builder.addCapability(NetworkCapabilities.NET_CAPABILITY_IMS);
+                }
+                NetworkCapabilities cellular = capabilities(builder);
+                fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, cellular));
+                assertTrue(fixture.networkAvailable);
+                fixture.run(() -> fixture.callback.onAvailable(fixture.network));
+                fixture.run(() -> fixture.callback.onLinkPropertiesChanged(fixture.network, new LinkProperties()));
+                assertTrue(fixture.networkAvailable);
+                assertEquals(1, ((Map<?, ?>) field(fixture.callback, "networks")).size());
+                Network wifi = network(60009);
+                fixture.run(() -> fixture.callback.onCapabilitiesChanged(wifi,
+                        capabilities(NetworkCapabilities.TRANSPORT_WIFI)));
+                fixture.run(() -> fixture.callback.onLost(wifi));
+                assertTrue("Cellular network must remain available for role " + role, fixture.networkAvailable);
+                fixture.run(() -> fixture.callback.onLost(fixture.network));
+                assertFalse(fixture.networkAvailable);
+            }
         }
     }
 
@@ -546,7 +637,11 @@ public final class ModulesReceiverLinkPropertiesTest {
     }
 
     private static NetworkCapabilities capabilities(int transport) {
-        return capabilities(new NetworkRequest.Builder().addTransportType(transport));
+        NetworkRequest.Builder builder = new NetworkRequest.Builder().addTransportType(transport);
+        if (transport == NetworkCapabilities.TRANSPORT_CELLULAR) {
+            builder.addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
+        }
+        return capabilities(builder);
     }
 
     @SuppressWarnings("deprecation")

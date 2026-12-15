@@ -64,7 +64,8 @@ object NetworkChecker {
                         return true
                     }
                 }
-                return connectivityManager.activeNetworkInfo?.isConnected ?: false
+                return !isServiceOnlyCellularNetwork(capabilities)
+                        && connectivityManager.activeNetworkInfo?.isConnected == true
             } ?: (connectivityManager?.let { it.activeNetworkInfo?.isConnected ?: false } ?: true)
         } catch (e: Exception) {
             loge("NetworkChecker isNetworkAvailable", e)
@@ -74,7 +75,7 @@ object NetworkChecker {
     private fun hasActiveTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
                 (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                        && isCellularInternetMayBeAvailable(capabilities)
+                        && !isServiceOnlyCellularNetwork(capabilities)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
 
@@ -101,7 +102,11 @@ object NetworkChecker {
                         return true
                     }
                 }
-                return connectivityManager.activeNetworkInfo?.type == ConnectivityManager.TYPE_MOBILE
+                val activeCapabilities = connectivityManager.getNetworkCapabilities(
+                    connectivityManager.activeNetwork
+                )
+                return !isServiceOnlyCellularNetwork(activeCapabilities)
+                        && connectivityManager.activeNetworkInfo?.type == ConnectivityManager.TYPE_MOBILE
             } ?: (connectivityManager?.activeNetworkInfo?.type == ConnectivityManager.TYPE_MOBILE)
         } catch (e: java.lang.Exception) {
             loge("NetworkChecker isCellularActive", e)
@@ -111,7 +116,7 @@ object NetworkChecker {
     private fun hasCellularTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                && isCellularInternetMayBeAvailable(capabilities)
+                && !isServiceOnlyCellularNetwork(capabilities)
 
 
     @JvmStatic
@@ -125,7 +130,9 @@ object NetworkChecker {
                 )
             }
 
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && capabilities != null) {
+            if (isServiceOnlyCellularNetwork(capabilities)) {
+                false
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && capabilities != null) {
                 hasRoamingTransport(capabilities)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && connectivityManager != null) {
                 connectivityManager.allNetworks.let {
@@ -144,10 +151,12 @@ object NetworkChecker {
             } else {
                 connectivityManager?.activeNetworkInfo?.let {
                     it.type == ConnectivityManager.TYPE_MOBILE && it.isRoaming
-                } ?: run {
+                } ?: if (isCellularActive(context, true)) {
                     val telephonyManager =
                         context.getSystemService(Context.TELEPHONY_SERVICE) as? TelephonyManager
                     telephonyManager?.isNetworkRoaming ?: false
+                } else {
+                    false
                 }
             }
         } catch (e: Exception) {
@@ -160,7 +169,7 @@ object NetworkChecker {
     private fun hasRoamingTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
                 capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                && isCellularInternetMayBeAvailable(capabilities)
+                && !isServiceOnlyCellularNetwork(capabilities)
                 && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
 
     @JvmStatic
@@ -383,7 +392,7 @@ object NetworkChecker {
                                 networks[2] = network
 
                             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                    && isCellularInternetMayBeAvailable(capabilities) ->
+                                    && !isServiceOnlyCellularNetwork(capabilities) ->
                                 networks[3] = network
                         }
                     } else if (capabilities != null
@@ -397,7 +406,7 @@ object NetworkChecker {
                                 networks[5] = network
 
                             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                    && isCellularInternetMayBeAvailable(capabilities) ->
+                                    && !isServiceOnlyCellularNetwork(capabilities) ->
                                 networks[6] = network
                         }
                     }
@@ -405,7 +414,9 @@ object NetworkChecker {
 
                 if (networks.isEmpty()) {
                     connectivityManager.activeNetwork?.let {
-                        networks[1] = it
+                        if (!isServiceOnlyCellularNetwork(connectivityManager.getNetworkCapabilities(it))) {
+                            networks[1] = it
+                        }
                     }
                 }
             }
@@ -417,9 +428,21 @@ object NetworkChecker {
         return networks.values.toTypedArray()
     }
 
-    //This is required because the cellular interface may only be available for ims
-    private fun isCellularInternetMayBeAvailable(capabilities: NetworkCapabilities): Boolean {
-        return Build.VERSION.SDK_INT < Build.VERSION_CODES.O || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    @JvmStatic
+    fun isServiceOnlyCellularNetwork(capabilities: NetworkCapabilities?): Boolean {
+        if (capabilities == null
+            || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+            || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_DUN)
+            || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_ENTERPRISE)
+        ) {
+            return false
+        }
+        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_EIMS)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_MMS)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_SUPL)
     }
 
     @JvmStatic

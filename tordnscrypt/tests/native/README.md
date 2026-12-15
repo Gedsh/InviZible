@@ -207,11 +207,35 @@ before starting each lookup. An already running lookup retains its existing time
 Network regressions cover metered LTE alongside an unmetered VPN, preferred Wi-Fi,
 secondary LTE capability updates, return to LTE and network loss. Validation is
 evaluated per network, so another cellular network cannot invalidate the primary
-connection. IMS-only cellular networks are excluded on Android 8+, matching the
-existing VPN network-selection rule. Regressions cover independent validation for
+connection. Cellular networks explicitly advertising IMS, emergency IMS, MMS or SUPL
+without `INTERNET` are treated as service-only on every supported Android version.
+`INTERNET`, DUN and enterprise roles override this exclusion, even on a network
+also advertising a service role. Missing `INTERNET` alone never excludes cellular
+networks with unknown or other purposes, so availability and cellular/roaming policy
+classification remain available. The shared check applies to `NetworkChecker`
+classification, roaming, network-selection fallbacks and physical callbacks. Becoming
+service-only removes a tracked cellular network through normal loss handling;
+becoming eligible again restores availability.
+Excluded networks cannot trigger further link-property work or keep connectivity
+available after the last usable network disappears. Wi-Fi and Ethernet retain LAN
+support without `INTERNET`; eligible cellular networks do not require `VALIDATED`.
+Unknown capabilities retain existing recovery
+behavior until Android supplies them. The legacy SIM-roaming fallback requires usable
+cellular data. `NetworkCheckerTest` covers transport classification, service roles,
+override roles, unknown-network and roaming eligibility, and that roaming gate;
+callback regressions cover IMS-only delivery, coexistence with Wi-Fi, capability loss,
+recovery, excluded-cache cleanup and continued cellular availability without `INTERNET`
+across availability, link-property and handover events. Regressions also cover independent validation for
 two cellular networks and the IMS-only case. Converter tests
 verify cached metering changes and repeated conversions without connectivity queries.
 They do not change actual Wi-Fi/mobile connectivity.
+
+`NetworkCheckerTest.liveServiceOnlyCellularNetworksAreExcludedFromSelection` uses
+argument `liveServiceOnlyCellular=true` to check actual service-only carrier networks
+against transport classification and VPN network selection. It skips when none are
+visible to the test app, including restricted IMS networks hidden by Android.
+The enterprise override regression runs on Android 12+ with controlled capabilities;
+it does not require an enterprise subscription.
 
 `ModulesReceiverMeteringTest` covers root default-VPN metering changes, exclusion
 from another VPN, handover and loss, late events after replacement or shutdown,

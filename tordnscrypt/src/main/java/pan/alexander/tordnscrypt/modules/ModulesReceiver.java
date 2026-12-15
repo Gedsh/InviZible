@@ -26,7 +26,7 @@ import static pan.alexander.tordnscrypt.di.SharedPreferencesModule.DEFAULT_PREFE
 import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX_NO_BOUNDS;
 import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker.getActiveNetworkHash;
 import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker.isActiveNetwork;
-import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker.isVpnNetwork;
+import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker.isServiceOnlyCellularNetwork;
 import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker.networkToId;
 import static pan.alexander.tordnscrypt.utils.connectionchecker.NetworkCheckerKt.UNKNOWN_NETWORK_HASH;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING;
@@ -600,8 +600,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 Boolean lastConnected = connected;
 
-                if (isVpnNetwork(cm, network)) {
-                    logi("ModulesReceiver available VPN network=" + network + " connected=" + lastConnected);
+                if (isExcludedNetwork(network)) {
+                    logi("ModulesReceiver available excluded network=" + network + " connected=" + lastConnected);
                     return;
                 } else {
                     logi("ModulesReceiver available network=" + network + " connected=" + lastConnected);
@@ -669,7 +669,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
                 logi("ModulesReceiver changed link properties=" + linkProperties);
 
-                if (isVpnNetwork(cm, network)) {
+                if (isExcludedNetwork(network)) {
                     return;
                 }
 
@@ -776,6 +776,19 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 return current == UNKNOWN_NETWORK_HASH && cached != null ? cached : current;
             }
 
+            private boolean isExcludedNetwork(Network network) {
+                NetworkCapabilities capabilities = capabilitiesByNetwork.get(network);
+                if (capabilities == null && cm != null) {
+                    capabilities = cm.getNetworkCapabilities(network);
+                    if (capabilities != null) {
+                        capabilitiesByNetwork.put(network, capabilities);
+                    }
+                }
+                return capabilities != null
+                        && (!capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                        || isServiceOnlyCellularNetwork(capabilities));
+            }
+
             private void updateProbeNetwork(@Nullable Network network) {
                 if (!Objects.equals(network, probeNetwork)) {
                     probeNetwork = network;
@@ -793,10 +806,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                         continue;
                     }
                     NetworkCapabilities capabilities = capabilitiesByNetwork.get(entry.getKey());
-                    if (capabilities != null
-                            && capabilities.hasTransport(TRANSPORT_CELLULAR)
-                            && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                            && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    if (isServiceOnlyCellularNetwork(capabilities)) {
                         continue;
                     }
                     boolean networkValidated = capabilities != null
@@ -906,6 +916,18 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     return;
                 }
 
+                if (isServiceOnlyCellularNetwork(networkCapabilities)) {
+                    if (networks.containsKey(network)) {
+                        onLost(network);
+                    }
+                    capabilitiesByNetwork.put(network, networkCapabilities);
+                    return;
+                }
+                NetworkCapabilities previousCapabilities = capabilitiesByNetwork.put(network, networkCapabilities);
+                if (isServiceOnlyCellularNetwork(previousCapabilities)) {
+                    onAvailable(network);
+                }
+
                 int networkId = networkToId(networkCapabilities);
                 Integer cachedId = networks.get(network);
                 if (networkId == UNKNOWN_NETWORK_HASH && cachedId != null) networkId = cachedId;
@@ -988,7 +1010,6 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                     }
                 }
 
-                capabilitiesByNetwork.put(network, networkCapabilities);
                 networks.put(network, networkId);
                 if (!isRootMode()) {
                     updateNetworkMetering();
@@ -999,6 +1020,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             @Override
             public void onLost(@NonNull Network network) {
 
+                capabilitiesByNetwork.remove(network);
                 Integer lostId = networks.remove(network);
                 if (lostId == null) {
                     logi("ModulesReceiver lost untracked network=" + network);
@@ -1007,7 +1029,6 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 logi("ModulesReceiver lost network=" + network + " connected=false");
 
                 legacyLinks.remove(network);
-                capabilitiesByNetwork.remove(network);
                 if (network.equals(lastRecoveredNetwork)) {
                     lastRecoveredNetwork = null;
                     lastRecoveredLinks = null;
