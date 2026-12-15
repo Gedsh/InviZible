@@ -19,7 +19,6 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class NetworkCheckerTest {
-    @SuppressWarnings("deprecation")
     private static NetworkCapabilities capabilities(int transport, boolean internet, int... roles) {
         NetworkRequest.Builder builder = new NetworkRequest.Builder().addTransportType(transport);
         if (internet) {
@@ -28,6 +27,11 @@ public final class NetworkCheckerTest {
         for (int role : roles) {
             builder.addCapability(role);
         }
+        return capabilities(builder);
+    }
+
+    @SuppressWarnings("deprecation")
+    private static NetworkCapabilities capabilities(NetworkRequest.Builder builder) {
         Parcel parcel = Parcel.obtain();
         try {
             builder.build().writeToParcel(parcel, 0);
@@ -131,6 +135,45 @@ public final class NetworkCheckerTest {
         };
         assertFalse(NetworkChecker.isRoaming(context));
         assertEquals(0, telephonyQueries[0]);
+    }
+
+    @Test public void satelliteInternetUsesMobilePolicyWithoutCellularTransport() throws Exception {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        NetworkCapabilities satellite = capabilities(NetworkCapabilities.TRANSPORT_SATELLITE, true);
+        assertFalse(satellite.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR));
+        assertTrue(matches("hasActiveTransport", satellite));
+        assertTrue(matches("hasCellularTransport", satellite));
+        assertTrue(matches("hasRoamingTransport", satellite));
+        NetworkCapabilities notRoaming = capabilities(NetworkCapabilities.TRANSPORT_SATELLITE, true,
+                NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING);
+        assertFalse(matches("hasRoamingTransport", notRoaming));
+        NetworkCapabilities vpn = capabilities(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN));
+        assertFalse(matches("hasActiveTransport", vpn));
+        assertFalse(matches("hasCellularTransport", vpn));
+    }
+
+    @Test public void satelliteTransportHasIndependentPriorityAfterCellular() {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        int satellite = NetworkChecker.networkToId(capabilities(NetworkCapabilities.TRANSPORT_SATELLITE, true));
+        int cellular = NetworkChecker.networkToId(capabilities(NetworkCapabilities.TRANSPORT_CELLULAR, true));
+        assertTrue(satellite > cellular);
+        assertTrue(satellite < NetworkCheckerKt.UNKNOWN_NETWORK_HASH);
+    }
+
+    @Test public void satelliteServiceOnlyNetworksCannotSupplyInternet() throws Exception {
+        org.junit.Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        NetworkCapabilities service = capabilities(NetworkCapabilities.TRANSPORT_SATELLITE, false,
+                NetworkCapabilities.NET_CAPABILITY_MMS);
+        assertTrue(NetworkChecker.isServiceOnlyCellularNetwork(service));
+        assertFalse(matches("hasActiveTransport", service));
+        assertFalse(matches("hasCellularTransport", service));
+        NetworkCapabilities internet = capabilities(NetworkCapabilities.TRANSPORT_SATELLITE, true,
+                NetworkCapabilities.NET_CAPABILITY_MMS);
+        assertTrue(matches("hasActiveTransport", internet));
+        assertTrue(matches("hasCellularTransport", internet));
     }
 
     @Test public void liveServiceOnlyCellularNetworksAreExcludedFromSelection() throws Exception {

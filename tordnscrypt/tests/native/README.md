@@ -237,6 +237,17 @@ visible to the test app, including restricted IMS networks hidden by Android.
 The enterprise override regression runs on Android 12+ with controlled capabilities;
 it does not require an enterprise subscription.
 
+On Android 15+, satellite-only transport participates in physical network callbacks,
+connectivity detection and VPN network selection. Satellite uses the existing mobile
+data and roaming firewall policies, with roaming and metering taken from network
+capabilities. Within each validation tier, selection prefers Ethernet, Wi-Fi,
+terrestrial cellular, then satellite. Satellite and cellular have separate transport
+IDs so their cached properties and validation do not overwrite each other. Explicit
+service-only filtering also applies to satellite networks. Controlled regressions
+cover satellite-only classification, roaming, VPN exclusion, independent transport
+priority, metering, Wi-Fi handover and service-only loss/recovery. They do not prove
+connectivity through a real satellite provider.
+
 `ModulesReceiverMeteringTest` covers root default-VPN metering changes, exclusion
 from another VPN, handover and loss, late events after replacement or shutdown,
 mode changes, real default-callback registration/cleanup and the broadcast fallback.

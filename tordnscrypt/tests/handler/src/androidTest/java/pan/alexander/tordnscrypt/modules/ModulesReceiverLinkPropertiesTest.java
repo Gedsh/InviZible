@@ -452,6 +452,83 @@ public final class ModulesReceiverLinkPropertiesTest {
         }
     }
 
+    @Test public void satelliteMeteringFollowsCapabilitiesAndPreservesWifiPreference() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        try (Fixture fixture = new Fixture(false, null)) {
+            NetworkCapabilities satellite = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, satellite));
+            assertTrue(fixture.networkAvailable);
+            assertFalse(fixture.status.isNetworkMetered());
+            NetworkCapabilities meteredSatellite = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, meteredSatellite));
+            assertTrue(fixture.status.isNetworkMetered());
+            Network wifi = network(60010);
+            NetworkCapabilities wifiCapabilities = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(wifi, wifiCapabilities));
+            assertFalse(fixture.status.isNetworkMetered());
+            fixture.run(() -> fixture.callback.onLost(wifi));
+            assertTrue(fixture.networkAvailable);
+            assertTrue(fixture.status.isNetworkMetered());
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertFalse(fixture.networkAvailable);
+        }
+    }
+
+    @Test public void satelliteCannotOverwriteCellularValidationOrMetering() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        try (Fixture fixture = new Fixture(false, null)) {
+            NetworkCapabilities cellular = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_CELLULAR)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED));
+            NetworkCapabilities satellite = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+            Network other = network(60011);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, cellular));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(other, satellite));
+            assertTrue(fixture.status.isNetworkMetered());
+            fixture.run(() -> fixture.callback.onLost(other));
+            assertTrue(fixture.networkAvailable);
+            assertTrue(fixture.status.isNetworkMetered());
+            assertTrue(((java.util.Set<?>) field(fixture.callback, "validated"))
+                    .contains(NetworkChecker.networkToId(cellular)));
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertFalse(fixture.networkAvailable);
+        }
+    }
+
+    @Test public void satelliteServiceLossAndRecoveryReconcileConnectivity() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM);
+        try (Fixture fixture = new Fixture(false, null)) {
+            NetworkCapabilities internet = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_MMS)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
+            NetworkCapabilities service = capabilities(new NetworkRequest.Builder()
+                    .addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE)
+                    .addCapability(NetworkCapabilities.NET_CAPABILITY_MMS));
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, internet));
+            assertTrue(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, service));
+            assertFalse(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onAvailable(fixture.network));
+            assertFalse(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onCapabilitiesChanged(fixture.network, internet));
+            assertTrue(fixture.networkAvailable);
+            fixture.run(() -> fixture.callback.onLost(fixture.network));
+            assertFalse(fixture.networkAvailable);
+        }
+    }
+
     @Test public void imsOnlyCellularNetworkDoesNotEnableReverseLookups() throws Exception {
         try (Fixture fixture = new Fixture(false, null)) {
             Network ims = network(60007);

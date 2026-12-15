@@ -552,6 +552,14 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 .addTransportType(TRANSPORT_CELLULAR)
                 .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET);
 
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
+            try {
+                builder.addTransportType(NetworkCapabilities.TRANSPORT_SATELLITE);
+            } catch (IllegalArgumentException e) {
+                logw("ModulesReceiver satellite transport is unavailable");
+            }
+        }
+
         if (isVpnMode()) {
             builder.removeTransportType(NetworkCapabilities.TRANSPORT_VPN);
         } else {
@@ -813,7 +821,7 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                             && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED);
                     boolean networkMetered = capabilities == null
                             || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED);
-                    // Match the VPN's validated-first Ethernet/Wi-Fi/cellular preference.
+                    // Match the VPN's validated-first Ethernet/Wi-Fi/cellular/satellite preference.
                     if (networkValidated && !selectedValidated
                             || networkValidated == selectedValidated && transport < selectedTransport) {
                         selectedValidated = networkValidated;

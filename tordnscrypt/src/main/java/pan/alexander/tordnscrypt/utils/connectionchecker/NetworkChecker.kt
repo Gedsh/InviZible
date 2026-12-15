@@ -37,7 +37,8 @@ private const val DEFAULT_MTU = 1400
 private const val ETHERNET_NETWORK_HASH = 1
 private const val WIFI_NETWORK_HASH = 2
 private const val CELLULAR_NETWORK_HASH = 3
-const val UNKNOWN_NETWORK_HASH = 4
+private const val SATELLITE_NETWORK_HASH = 4
+const val UNKNOWN_NETWORK_HASH = 5
 private val MTU_REGEX = Regex("\\d{4}")
 
 @Suppress("deprecation")
@@ -74,12 +75,13 @@ object NetworkChecker {
 
     private fun hasActiveTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                (hasCellularOrSatelliteTransport(capabilities)
                         && !isServiceOnlyCellularNetwork(capabilities)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
                         || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
 
 
+    // Satellite internet uses the existing mobile-data and roaming policies.
     @JvmStatic
     @JvmOverloads
     fun isCellularActive(context: Context, checkAllNetworks: Boolean = false): Boolean =
@@ -115,9 +117,16 @@ object NetworkChecker {
 
     private fun hasCellularTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                hasCellularOrSatelliteTransport(capabilities)
                 && !isServiceOnlyCellularNetwork(capabilities)
 
+    private fun hasSatelliteTransport(capabilities: NetworkCapabilities): Boolean =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM &&
+                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_SATELLITE)
+
+    private fun hasCellularOrSatelliteTransport(capabilities: NetworkCapabilities): Boolean =
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                || hasSatelliteTransport(capabilities)
 
     @JvmStatic
     fun isRoaming(context: Context): Boolean =
@@ -168,7 +177,7 @@ object NetworkChecker {
     @RequiresApi(Build.VERSION_CODES.P)
     private fun hasRoamingTransport(capabilities: NetworkCapabilities): Boolean =
         capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
-                capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
+                hasCellularOrSatelliteTransport(capabilities)
                 && !isServiceOnlyCellularNetwork(capabilities)
                 && !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING)
 
@@ -381,33 +390,16 @@ object NetworkChecker {
                 for (network in connectivityManager.allNetworks) {
                     val capabilities = connectivityManager.getNetworkCapabilities(network)
                     if (capabilities != null
-                        && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
                         && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    ) {
-                        when {
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
-                                networks[1] = network
-
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
-                                networks[2] = network
-
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                    && !isServiceOnlyCellularNetwork(capabilities) ->
-                                networks[3] = network
-                        }
-                    } else if (capabilities != null
-                        && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-                    ) {
-                        when {
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
-                                networks[4] = network
-
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ->
-                                networks[5] = network
-
-                            capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-                                    && !isServiceOnlyCellularNetwork(capabilities) ->
-                                networks[6] = network
+                        && !isServiceOnlyCellularNetwork(capabilities)) {
+                        val transport = networkToId(capabilities)
+                        if (transport != UNKNOWN_NETWORK_HASH) {
+                            val priority = if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) {
+                                transport
+                            } else {
+                                transport + SATELLITE_NETWORK_HASH
+                            }
+                            networks[priority] = network
                         }
                     }
                 }
@@ -430,19 +422,16 @@ object NetworkChecker {
 
     @JvmStatic
     fun isServiceOnlyCellularNetwork(capabilities: NetworkCapabilities?): Boolean {
-        if (capabilities == null
-            || !capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
-            || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_DUN)
-            || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-            && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_ENTERPRISE)
-        ) {
-            return false
-        }
-        return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
+        return !(capabilities == null
+                || !hasCellularOrSatelliteTransport(capabilities)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_DUN)
+                || Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+                && capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_ENTERPRISE))
+                && (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_IMS)
                 || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_EIMS)
                 || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_MMS)
-                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_SUPL)
+                || capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_SUPL))
     }
 
     @JvmStatic
@@ -519,6 +508,7 @@ object NetworkChecker {
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> ETHERNET_NETWORK_HASH
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> WIFI_NETWORK_HASH
             capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> CELLULAR_NETWORK_HASH
+            hasSatelliteTransport(capabilities) -> SATELLITE_NETWORK_HASH
             else -> UNKNOWN_NETWORK_HASH
         }
 }
