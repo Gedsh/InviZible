@@ -25,7 +25,9 @@ static const char *run_case(const char *id) {
 
     struct context ctx = {.sdk = 29};
     struct arguments args = {.ctx = &ctx, .tun = -1, .fwd53 = 1, .rcode = 3};
-    if (strcmp(id, "tcpSynAckMss") == 0)
+    if (strcmp(id, "ipDnsQuery") == 0)
+        test_ip_dns_query(&args);
+    else if (strcmp(id, "tcpSynAckMss") == 0)
         test_tcp_syn_ack_mss(&args);
     else if (strcmp(id, "tcpProxyFamilies") == 0)
         test_tcp_proxy_families(&args);

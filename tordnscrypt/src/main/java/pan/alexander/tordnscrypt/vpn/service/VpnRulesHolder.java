@@ -68,6 +68,8 @@ import dagger.Lazy;
 import pan.alexander.tordnscrypt.arp.ArpScanner;
 import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractor;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection;
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision;
 import pan.alexander.tordnscrypt.iptables.Tethering;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.settings.PathVars;
@@ -75,6 +77,7 @@ import pan.alexander.tordnscrypt.utils.Constants;
 import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager;
 import pan.alexander.tordnscrypt.utils.connectivitycheck.ConnectivityCheckManager;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
+import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.vpn.Allowed;
 import pan.alexander.tordnscrypt.vpn.Forward;
 import pan.alexander.tordnscrypt.vpn.Packet;
@@ -82,6 +85,12 @@ import pan.alexander.tordnscrypt.vpn.Rule;
 import pan.alexander.tordnscrypt.vpn.VpnUtils;
 
 public class VpnRulesHolder {
+
+    private static final String[] LOCAL_DNS_SUFFIXES = {
+            ".local", ".lan", ".home", ".corp", ".private", ".internal", ".intranet",
+            ".254.169.in-addr.arpa", ".8.e.f.ip6.arpa", ".9.e.f.ip6.arpa",
+            ".a.e.f.ip6.arpa", ".b.e.f.ip6.arpa"
+    };
 
     final ReentrantReadWriteLock lock = new ReentrantReadWriteLock(true);
 
@@ -151,6 +160,8 @@ public class VpnRulesHolder {
         lock.readLock().lock();
 
         VpnPreferenceHolder vpnPreferences = vpn.vpnPreferences;
+        boolean logRouting = vpnPreferences.getConnectionLogsEnabled()
+                && modulesStatus.getMode() == OperationMode.VPN_MODE;
 
         boolean redirectToTor = false;
         if (torIsRunning) {
@@ -168,6 +179,7 @@ public class VpnRulesHolder {
         boolean networkAvailable = connectionCheckerInteractor.get().getNetworkConnectionResult();
 
         packet.allowed = false;
+        RoutingDirection route = RoutingDirection.UNSPECIFIED;
         // https://android.googlesource.com/platform/system/core/+/master/include/private/android_filesystem_config.h
         if ((!vpn.canFilter) && isSupported(packet.protocol)) {
             packet.allowed = true;
@@ -304,15 +316,20 @@ public class VpnRulesHolder {
                     || vpnPreferences.getCompatibilityMode()
                     && isPacketAllowedForCompatibilityMode(packet, fixTTLForPacket)) {
                 allowed = new Allowed();
+                route = RoutingDirection.DIRECT;
             } else if (mapForwardPort.containsKey(packet.dport)) {
                 Forward fwd = mapForwardPort.get(packet.dport);
                 if (fwd != null && networkAvailable) {
+                    route = packet.protocol == 6 || packet.protocol == 17
+                            ? fwd.route : RoutingDirection.DIRECT;
                     allowed = new Allowed(fwd.raddr, fwd.rport);
                     packet.data = "> " + fwd.raddr + "/" + fwd.rport;
                 }
             } else if (mapForwardAddress.containsKey(packet.daddr)) {
                 Forward fwd = mapForwardAddress.get(packet.daddr);
                 if (fwd != null && networkAvailable) {
+                    route = packet.protocol == 6 || packet.protocol == 17
+                            ? fwd.route : RoutingDirection.DIRECT;
                     allowed = new Allowed(fwd.raddr, fwd.rport);
                     packet.data = "> " + fwd.raddr + "/" + fwd.rport;
                 }
@@ -320,8 +337,44 @@ public class VpnRulesHolder {
                 allowed = new Allowed();
                 allowed.udpProxy = packet.protocol == 17 && redirectToProxy && !redirectToTor
                         && packet.uid != vpnPreferences.getOwnUID();
+                if (logRouting) {
+                    if (allowed.udpProxy) {
+                        route = RoutingDirection.PROXY;
+                    } else if (packet.protocol == 6 && packet.dport != PLAINTEXT_DNS_PORT
+                            && !packet.daddr.equals(ITPD_REDIRECT_ADDRESS)
+                            && !packet.daddr.equals(LOOPBACK_ADDRESS)
+                            && !packet.daddr.equals(LOOPBACK_ADDRESS_IPv6)) {
+                        route = redirectToTor ? RoutingDirection.TOR
+                                : redirectToProxy ? RoutingDirection.PROXY : RoutingDirection.DIRECT;
+                    } else {
+                        route = RoutingDirection.DIRECT;
+                    }
+                }
+            }
+
+            if (packet.protocol == 17
+                    && packet.dport == PLAINTEXT_DNS_PORT
+                    && packet.dnsQuery != null
+                    && allowed != null
+                    && allowed.raddr != null
+                    && !allowed.udpProxy) {
+                RoutingDirection exception = routeForHostname(
+                        packet.dnsQuery,
+                        torIsRunning && vpnPreferences.getTorDNSPort() > 0,
+                        vpnPreferences.getLan()
+                );
+                if (exception == RoutingDirection.DIRECT) {
+                    allowed = new Allowed();
+                    route = RoutingDirection.DIRECT;
+                    packet.data = "";
+                } else if (exception == RoutingDirection.TOR) {
+                    allowed.rport = vpnPreferences.getTorDNSPort();
+                    route = RoutingDirection.TOR;
+                    packet.data = "> " + allowed.raddr + "/" + allowed.rport;
+                }
             }
         }
+        boolean packetAllowed = allowed != null;
 
         lock.readLock().unlock();
 
@@ -332,12 +385,36 @@ public class VpnRulesHolder {
                     //Unknown incoming packet or Multicast DNS
                     (packet.uid == -1 || packet.uid == 0 || packet.uid == 1020 || packet.uid == 9999) && packet.sport < packet.dport ? packet.sport : packet.dport,
                     packet.saddr,
-                    packet.allowed,
-                    packet.protocol
+                    logRouting ? packetAllowed : packet.allowed,
+                    packet.protocol,
+                    logRouting && packetAllowed ? route : RoutingDirection.UNSPECIFIED,
+                    logRouting ? (packetAllowed ? RoutingDecision.ALLOWED : RoutingDecision.BLOCKED)
+                            : RoutingDecision.UNSPECIFIED
             );
         }
 
         return allowed;
+    }
+
+    static RoutingDirection routeForHostname(
+            String name,
+            boolean torDnsAvailable,
+            boolean bypassLan
+    ) {
+        if (name.equals("ipv4only.arpa")) {
+            return RoutingDirection.DIRECT;
+        }
+        if (bypassLan) {
+            for (String suffix : LOCAL_DNS_SUFFIXES) {
+                if (name.endsWith(suffix)) {
+                    return RoutingDirection.DIRECT;
+                }
+            }
+        }
+        if (torDnsAvailable && name.endsWith(".onion")) {
+            return RoutingDirection.TOR;
+        }
+        return RoutingDirection.UNSPECIFIED;
     }
 
     private boolean isFixTTLForPacket(Packet packet) {
@@ -524,40 +601,84 @@ public class VpnRulesHolder {
     }
 
     private void forwardDnsToDnsCrypt(int dnsCryptPort, int ownUID) {
-        addForwardPortRule(17, PLAINTEXT_DNS_PORT, LOOPBACK_ADDRESS, dnsCryptPort, ownUID);
-        addForwardPortRule(6, PLAINTEXT_DNS_PORT, LOOPBACK_ADDRESS, dnsCryptPort, ownUID);
+        addForwardPortRule(
+                17,
+                PLAINTEXT_DNS_PORT,
+                LOOPBACK_ADDRESS,
+                dnsCryptPort,
+                ownUID,
+                RoutingDirection.DNSCRYPT
+        );
+        addForwardPortRule(
+                6,
+                PLAINTEXT_DNS_PORT,
+                LOOPBACK_ADDRESS,
+                dnsCryptPort,
+                ownUID,
+                RoutingDirection.DNSCRYPT
+        );
     }
 
     private void forwardDnsToTor(int torDNSPort, int ownUID) {
-        addForwardPortRule(17, PLAINTEXT_DNS_PORT, LOOPBACK_ADDRESS, torDNSPort, ownUID);
-        addForwardPortRule(6, PLAINTEXT_DNS_PORT, LOOPBACK_ADDRESS, torDNSPort, ownUID);
+        addForwardPortRule(
+                17,
+                PLAINTEXT_DNS_PORT,
+                LOOPBACK_ADDRESS,
+                torDNSPort,
+                ownUID,
+                RoutingDirection.TOR
+        );
+        addForwardPortRule(
+                6,
+                PLAINTEXT_DNS_PORT,
+                LOOPBACK_ADDRESS,
+                torDNSPort,
+                ownUID,
+                RoutingDirection.TOR
+        );
     }
 
     private void forwardAddressToITPD(int itpdHttpPort, int ownUID) {
-        addForwardAddressRule(17, ITPD_REDIRECT_ADDRESS, LOOPBACK_ADDRESS, itpdHttpPort, ownUID);
-        addForwardAddressRule(6, ITPD_REDIRECT_ADDRESS, LOOPBACK_ADDRESS, itpdHttpPort, ownUID);
+        addForwardAddressRule(
+                17,
+                ITPD_REDIRECT_ADDRESS,
+                LOOPBACK_ADDRESS,
+                itpdHttpPort,
+                ownUID,
+                RoutingDirection.I2P
+        );
+        addForwardAddressRule(
+                6,
+                ITPD_REDIRECT_ADDRESS,
+                LOOPBACK_ADDRESS,
+                itpdHttpPort,
+                ownUID,
+                RoutingDirection.I2P
+        );
     }
 
     @SuppressWarnings("SameParameterValue")
-    private void addForwardPortRule(int protocol, int dport, String raddr, int rport, int ruid) {
+    private void addForwardPortRule(int protocol, int dport, String raddr, int rport, int ruid, RoutingDirection route) {
         Forward fwd = new Forward();
         fwd.protocol = protocol;
         fwd.dport = dport;
         fwd.raddr = raddr;
         fwd.rport = rport;
         fwd.ruid = ruid;
+        fwd.route = route;
         mapForwardPort.put(fwd.dport, fwd);
         logi("VPN Forward " + fwd);
     }
 
     @SuppressWarnings("SameParameterValue")
-    private void addForwardAddressRule(int protocol, String daddr, String raddr, int rport, int ruid) {
+    private void addForwardAddressRule(int protocol, String daddr, String raddr, int rport, int ruid,  RoutingDirection route) {
         Forward fwd = new Forward();
         fwd.protocol = protocol;
         fwd.daddr = daddr;
         fwd.raddr = raddr;
         fwd.rport = rport;
         fwd.ruid = ruid;
+        fwd.route = route;
         mapForwardAddress.put(fwd.daddr, fwd);
         logi("VPN Forward " + fwd);
     }

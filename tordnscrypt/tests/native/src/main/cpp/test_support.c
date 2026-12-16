@@ -122,6 +122,7 @@ int __wrap_ioctl(int fd, int request, ...) {
 int udp_lookups, uid_lookups, policy_checks, deny_address;
 jint uid_lookup_result, policy_uid;
 char policy_flags[10];
+char policy_dns_query[DNS_QNAME_MAX + 1];
 bool policy_requires_known_uid;
 int tcp_last_allowed;
 struct allowed policy_redirect;
@@ -407,6 +408,24 @@ jboolean __wrap_is_domain_blocked(const struct arguments *args, const char *name
     return block_domain;
 }
 
+#ifdef INVIZIBLE_DNS_QUERY_POLICY
+// Direct UDP fixtures bypass handle_ip(), which normally validates the DNS question.
+jboolean handle_udp(const struct arguments *args,
+                    const uint8_t *pkt, size_t length, const uint8_t *payload,
+                    test_packet_owner owner, struct allowed *redirect, int epoll_fd) {
+    const size_t offset = (size_t) (payload - pkt);
+    if (offset > length || length - offset < sizeof(struct udphdr))
+        return 0;
+    const struct udphdr *udp = (const void *) payload;
+    if (ntohs(udp->dest) == 53) {
+        char qname[DNS_QNAME_MAX + 1];
+        if (!get_dns_query(payload + sizeof(*udp), length - offset - sizeof(*udp), qname))
+            return 0;
+    }
+    return handle_udp_with_lookup(args, pkt, length, payload, owner, redirect, epoll_fd, NULL);
+}
+#endif
+
 jboolean __real_handle_udp(const struct arguments *, const uint8_t *, size_t,
                            const uint8_t *, test_packet_owner, struct allowed *, int);
 jboolean __wrap_handle_udp(const struct arguments *args, const uint8_t *pkt, size_t len,
@@ -444,9 +463,16 @@ jboolean __wrap_handle_icmp(const struct arguments *args, const uint8_t *pkt, si
 jobject __wrap_create_packet(const struct arguments *args, jint version, jint protocol,
                              const char *flags, const char *source, jint sport,
                              const char *dest, jint dport, const char *data, jint uid,
-                             jboolean allowed) {
+                             jboolean allowed
+#ifdef INVIZIBLE_DNS_QUERY_POLICY
+                             , const char *dns_query
+#endif
+                             ) {
     policy_uid = uid;
     snprintf(policy_flags, sizeof(policy_flags), "%s", flags);
+#ifdef INVIZIBLE_DNS_QUERY_POLICY
+    snprintf(policy_dns_query, sizeof(policy_dns_query), "%s", dns_query == NULL ? "" : dns_query);
+#endif
     return NULL;
 }
 
@@ -789,6 +815,7 @@ void reset_test_state(void) {
     uid_lookup_result = own_uid;
     policy_uid = -1;
     policy_flags[0] = 0;
+    policy_dns_query[0] = 0;
     policy_requires_known_uid = false;
     mock_uid_routes = uid_route_tor = uid_route_proxy = false;
     uid_peer_address = NULL;

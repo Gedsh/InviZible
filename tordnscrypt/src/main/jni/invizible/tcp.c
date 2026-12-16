@@ -1231,7 +1231,7 @@ static bool recover_tcp_uid(const struct arguments *args, struct ng_session *s,
     tcp->uid_inferred = false;
     const char *flags = header->fin ? (header->psh ? "APF" : "AF") : (header->psh ? "AP" : "A");
     jobject packet = create_packet(args, tcp->version, IPPROTO_TCP, flags,
-                                   source, ntohs(tcp->source), dest, ntohs(tcp->dest), "", uid, 0);
+                                   source, ntohs(tcp->source), dest, ntohs(tcp->dest), "", uid, 0, NULL);
     struct allowed *redirect = is_address_allowed(args, packet);
     return apply_tcp_uid_policy(args, s, dest, redirect != NULL, redirect, epoll_fd);
 }

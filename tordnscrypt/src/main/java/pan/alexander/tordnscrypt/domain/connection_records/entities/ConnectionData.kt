@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.connection_records.entities
@@ -27,14 +27,15 @@ sealed class ConnectionData(val time: Long) {
     }
 }
 
-class DnsRecord(
+class DnsRecord @JvmOverloads constructor(
     time: Long,
     val qName: String,
     val aName: String,
     val cName: String,
     val hInfo: String,
     val rCode: Int,
-    val ip: String
+    val ip: String,
+    val vpnMode: Boolean = false
 ): ConnectionData(time) {
 
     override fun equals(other: Any?): Boolean {
@@ -49,6 +50,9 @@ class DnsRecord(
         if (hInfo != other.hInfo) return false
         if (rCode != other.rCode) return false
         if (ip != other.ip) return false
+        if (vpnMode != other.vpnMode) {
+            return false
+        }
 
         return true
     }
@@ -60,6 +64,7 @@ class DnsRecord(
         result = 31 * result + hInfo.hashCode()
         result = 31 * result + rCode
         result = 31 * result + ip.hashCode()
+        result = 31 * result + vpnMode.hashCode()
         return result
     }
 
@@ -70,14 +75,16 @@ class DnsRecord(
 
 }
 
-class PacketRecord(
+class PacketRecord @JvmOverloads constructor(
     time: Long,
     val uid: Int,
     val saddr: String,
     val daddr: String,
     val dport: Int,
     val protocol: Int = UNDEFINED,
-    val allowed: Boolean
+    val allowed: Boolean,
+    val direction: RoutingDirection = RoutingDirection.UNSPECIFIED,
+    val decision: RoutingDecision = RoutingDecision.UNSPECIFIED
 ): ConnectionData(time) {
 
     override fun equals(other: Any?): Boolean {
@@ -93,6 +100,9 @@ class PacketRecord(
             return false
         }
         if (protocol != other.protocol) return false
+        if (direction != other.direction || decision != other.decision) {
+            return false
+        }
         return allowed == other.allowed
     }
 
@@ -103,12 +113,12 @@ class PacketRecord(
         result = 31 * result + dport.hashCode()
         result = 31 * result + protocol.hashCode()
         result = 31 * result + allowed.hashCode()
+        result = 31 * result + direction.hashCode()
+        result = 31 * result + decision.hashCode()
         return result
     }
 
     override fun toString(): String {
         return "PacketRecord(time='$time', uid=$uid, saddr='$saddr', daddr='$daddr, protocol='$protocol', allowed='$allowed')"
     }
-
-
 }

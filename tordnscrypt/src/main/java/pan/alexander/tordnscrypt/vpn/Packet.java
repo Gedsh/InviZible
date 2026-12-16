@@ -33,6 +33,7 @@ public class Packet {
     public String daddr;
     public int dport;
     public String data;
+    public String dnsQuery;
     public int uid;
     public boolean allowed;
 

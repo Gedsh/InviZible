@@ -579,6 +579,8 @@ void check_icmp_socket(const struct arguments *args, const struct epoll_event *e
 void check_udp_socket(const struct arguments *args, const struct epoll_event *ev);
 
 int32_t get_qname(const uint8_t *data, size_t datalen, uint16_t off, char *qname);
+#define INVIZIBLE_DNS_QUERY_POLICY 1
+bool get_dns_query(const uint8_t *data, size_t datalen, char *qname);
 
 bool dns_has_multiple_questions(const uint8_t *data, size_t datalen);
 
@@ -655,12 +657,6 @@ void block_udp(const struct arguments *args,
 void block_udp_with_lookup(const struct arguments *args,
                            const uint8_t *pkt, size_t length, const uint8_t *payload,
                            struct packet_owner owner, const struct udp_session_lookup *lookup);
-
-jboolean handle_udp(const struct arguments *args,
-                    const uint8_t *pkt, size_t length,
-                    const uint8_t *payload,
-                    struct packet_owner owner, struct allowed *redirect,
-                    int epoll_fd);
 
 int check_dhcp(const struct arguments *args, struct udp_session *u,
                const uint8_t *data, size_t datalen);
@@ -849,7 +845,8 @@ jobject create_packet(const struct arguments *args,
                       jint dport,
                       const char *data,
                       jint uid,
-                      jboolean is_allowed);
+                      jboolean is_allowed,
+                      const char *dns_query);
 
 void account_usage(const struct arguments *args, jint version, jint protocol,
                    const char *daddr, jint dport, jint uid, jlong sent, jlong received);

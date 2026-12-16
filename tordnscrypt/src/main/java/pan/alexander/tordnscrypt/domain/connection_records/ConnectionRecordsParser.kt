@@ -28,6 +28,8 @@ import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionProtocol
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketLogEntry
 import pan.alexander.tordnscrypt.iptables.Tethering
@@ -183,6 +185,33 @@ class ConnectionRecordsParser @Inject constructor(
                 if (record.blocked && record.blockedByIpv6) {
                     lines.append(" ipv6")
                 }
+            }
+
+            val selectedRoute = if (record !is PacketLogEntry || record.blocked || record.decision == RoutingDecision.BLOCKED
+                || record.decision == RoutingDecision.BLOCKED_OR_FAILED
+            ) {
+                RoutingDirection.UNSPECIFIED
+            } else {
+                record.direction
+            }
+            val route = when (selectedRoute) {
+                RoutingDirection.UNSPECIFIED -> null
+                RoutingDirection.DIRECT -> "direct"
+                RoutingDirection.TOR -> "tor"
+                RoutingDirection.PROXY -> "proxy"
+                RoutingDirection.DNSCRYPT -> "dnscrypt"
+                RoutingDirection.I2P -> "i2p"
+            }
+            if (route != null) {
+                lines.append(" → ").append(route)
+            }
+            val outcome = when (record.decision) {
+                RoutingDecision.UNSPECIFIED, RoutingDecision.ALLOWED -> null
+                RoutingDecision.BLOCKED -> "blocked"
+                RoutingDecision.BLOCKED_OR_FAILED -> "blocked/failed"
+            }
+            if (outcome != null) {
+                lines.append(" → ").append(outcome)
             }
 
             lines.append("</font>")

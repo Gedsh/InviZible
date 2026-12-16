@@ -1,5 +1,42 @@
 #include "test_support.h"
 
+void test_ip_dns_query(const struct arguments *args) {
+#ifndef INVIZIBLE_BASELINE_TESTS
+    capture_packets = 1;
+    for (int version = 4; version <= 6; version += 2) {
+        for (int scenario = 0; scenario < 7; scenario++) {
+            _Alignas(8) uint8_t packet[128] = {0};
+            const uint8_t name[] = "\4site\5onion";
+            size_t dns_length = 12 + sizeof(name) + 4;
+            if (scenario == 4) dns_length--;
+            size_t off = ip_header(packet, version, IPPROTO_UDP, 8 + dns_length,
+                                   version == 4 ? "203.0.113.2" : "2001:db8::2");
+            struct udphdr *udp = (void *) (packet + off);
+            udp->source = htons(12345); udp->dest = htons(53);
+            udp->len = htons(8 + dns_length);
+            uint8_t *dns = packet + off + 8;
+            store16(dns + 4, scenario == 3 ? 2 : 1);
+            memcpy(dns + 12, name, sizeof(name));
+            if (scenario == 1) dns[2] = 0x80;
+            if (scenario == 2) dns[2] = 5 << 3;
+            if (scenario == 5) { dns[12] = 0xc0; dns[13] = 12; }
+            if (scenario == 6) dns[13] = 0xff;
+            packet_checksums(packet, off + 8 + dns_length, off, IPPROTO_UDP);
+            int before = policy_checks, udp_before = udp_calls;
+            handle_ip(args, packet, off + 8 + dns_length, -1, 0, SESSION_MAX);
+            bool malformed = scenario == 4 || scenario == 5;
+            assert(policy_checks == before + !malformed);
+            assert(udp_calls == udp_before + !malformed);
+            if (!malformed)
+                assert(strcmp(policy_dns_query, scenario == 0 ? "site.onion" :
+                              scenario == 6 ? "?ite.onion" : "") == 0);
+            assert(args->ctx->ng_session == NULL && sockets == 0 && allocations == 0);
+        }
+    }
+    capture_packets = 0;
+#endif
+}
+
 void test_proxy_mtu(const struct arguments *args) {
 #if defined(INVIZIBLE_UDP_PROXY) && !defined(INVIZIBLE_BASELINE_TESTS)
     extern char proxy_socks5_addr[], tor_socks5_addr[];

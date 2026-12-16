@@ -1027,6 +1027,7 @@ jfieldID fidSport = NULL;
 jfieldID fidDaddr = NULL;
 jfieldID fidDport = NULL;
 jfieldID fidData = NULL;
+jfieldID fidDnsQuery = NULL;
 jfieldID fidUid = NULL;
 jfieldID fidAllowed = NULL;
 
@@ -1040,7 +1041,8 @@ jobject create_packet(const struct arguments *args,
                       jint dport,
                       const char *data,
                       jint uid,
-                      jboolean is_allowed) {
+                      jboolean is_allowed,
+                      const char *dns_query) {
     JNIEnv *env = args->env;
 
 #ifdef PROFILE_JNI
@@ -1075,6 +1077,7 @@ jobject create_packet(const struct arguments *args,
         fidDaddr = jniGetFieldID(env, clsPacket, "daddr", string);
         fidDport = jniGetFieldID(env, clsPacket, "dport", "I");
         fidData = jniGetFieldID(env, clsPacket, "data", string);
+        fidDnsQuery = jniGetFieldID(env, clsPacket, "dnsQuery", string);
         fidUid = jniGetFieldID(env, clsPacket, "uid", "I");
         fidAllowed = jniGetFieldID(env, clsPacket, "allowed", "Z");
     }
@@ -1095,15 +1098,18 @@ jobject create_packet(const struct arguments *args,
     jstring jsource = jniNewString(env, source);
     jstring jdest = jniNewString(env, dest);
     jstring jdata = jniNewString(env, data);
+    jstring jdns_query = dns_query == NULL ? NULL : jniNewString(env, dns_query);
     ng_add_alloc(jflags, "jflags");
     ng_add_alloc(jsource, "jsource");
     ng_add_alloc(jdest, "jdest");
     ng_add_alloc(jdata, "jdata");
+    ng_add_alloc(jdns_query, "jdns_query");
 
     int complete = fidTime != NULL && fidVersion != NULL && fidProtocol != NULL &&
             fidFlags != NULL && fidSaddr != NULL && fidSport != NULL && fidDaddr != NULL &&
-            fidDport != NULL && fidData != NULL && fidUid != NULL && fidAllowed != NULL &&
-            jflags != NULL && jsource != NULL && jdest != NULL && jdata != NULL;
+            fidDport != NULL && fidData != NULL && fidDnsQuery != NULL && fidUid != NULL && fidAllowed != NULL &&
+            jflags != NULL && jsource != NULL && jdest != NULL && jdata != NULL &&
+            (dns_query == NULL || jdns_query != NULL);
     if (complete) {
         (*env)->SetLongField(env, jpacket, fidTime, t);
         (*env)->SetIntField(env, jpacket, fidVersion, version);
@@ -1114,16 +1120,19 @@ jobject create_packet(const struct arguments *args,
         (*env)->SetObjectField(env, jpacket, fidDaddr, jdest);
         (*env)->SetIntField(env, jpacket, fidDport, dport);
         (*env)->SetObjectField(env, jpacket, fidData, jdata);
+        (*env)->SetObjectField(env, jpacket, fidDnsQuery, jdns_query);
         (*env)->SetIntField(env, jpacket, fidUid, uid);
         (*env)->SetBooleanField(env, jpacket, fidAllowed, is_allowed);
     }
     complete = !jniCheckException(env) && complete;
 
     (*env)->DeleteLocalRef(env, jdata);
+    (*env)->DeleteLocalRef(env, jdns_query);
     (*env)->DeleteLocalRef(env, jdest);
     (*env)->DeleteLocalRef(env, jsource);
     (*env)->DeleteLocalRef(env, jflags);
     ng_delete_alloc(jdata, __FILE__, __LINE__);
+    ng_delete_alloc(jdns_query, __FILE__, __LINE__);
     ng_delete_alloc(jdest, __FILE__, __LINE__);
     ng_delete_alloc(jsource, __FILE__, __LINE__);
     ng_delete_alloc(jflags, __FILE__, __LINE__);

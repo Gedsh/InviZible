@@ -12,6 +12,7 @@ import static org.junit.Assume.assumeTrue;
 /** Regressions for ip.c. */
 @RunWith(AndroidJUnit4.class)
 public final class IpTest extends NativeTestSupport {
+    @Test public void udpDnsPolicyReceivesValidatedQuestionsForBothFamilies() { check("ipDnsQuery"); }
     @Test public void ownerSlotHintsValidateReusedSlotsAndBoundActiveRefreshWork() { check("uidOwnerSlotHint"); }
     @Test public void activityBatchesShareThrottleClockButKeepInferenceAndWritesFresh() { check("uidActivityBatch"); }
     @Test public void normalizedDnsBatchesSkipDuplicateScanAndPreserveCacheState() { check("uidDnsUniqueUpdates"); }

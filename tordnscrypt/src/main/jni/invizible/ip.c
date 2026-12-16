@@ -1014,6 +1014,15 @@ void handle_ip(const struct arguments *args,
     // Check if allowed
     int allowed = 0;
     struct allowed *redirect = NULL;
+    char dns_query[DNS_QNAME_MAX + 1];
+    const char *query = NULL;
+    if (protocol == IPPROTO_UDP && dport == 53) {
+        if (!get_dns_query(payload + sizeof(struct udphdr),
+                           payload_length - sizeof(struct udphdr), dns_query))
+            return;
+        if (*dns_query != 0)
+            query = dns_query;
+    }
     if (protocol == IPPROTO_UDP && dport != 53 && udp_existing && !udp_uid_retry) {
         allowed = 1; // could be a lingering/blocked session
     } else if (protocol == IPPROTO_TCP && !syn) {
@@ -1024,7 +1033,7 @@ void handle_ip(const struct arguments *args,
                     version, protocol, format_log_address(&dest), dport, uid);
     } else {
         jobject objPacket = create_packet(
-                args, version, protocol, flags, format_log_address(&source), sport, format_log_address(&dest), dport, data, uid, 0);
+                args, version, protocol, flags, format_log_address(&source), sport, format_log_address(&dest), dport, data, uid, 0, query);
         redirect = is_address_allowed(args, objPacket);
         allowed = (redirect != NULL);
         if (redirect != NULL && !redirect->udp_proxy && (*redirect->raddr == 0 || redirect->rport == 0))

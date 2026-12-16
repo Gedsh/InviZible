@@ -27,6 +27,8 @@ import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketRecord
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketLogEntry
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsInteractor
 import pan.alexander.tordnscrypt.domain.dns_resolver.DnsResolutionResult
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
@@ -201,6 +203,79 @@ class ConnectionRecordsConverterTest {
 
     private fun dns(host: String, ip: String = "", cname: String = "", rcode: Int = 0, query: String = host) =
         DnsRecord(1, query, host, cname, "", rcode, ip)
+
+    @Test fun capturedRoutesSurviveConversionAndRemainDistinct() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val packets = listOf(RoutingDirection.TOR, RoutingDirection.PROXY, RoutingDirection.DIRECT)
+                .map { PacketRecord(1, 10123, "10.1.10.1", "192.0.2.1", 443, 6, true, it, RoutingDecision.ALLOWED) }
+            assertEquals(3, packets.toSet().size)
+            val records = f.converter.convertRecords(packets).filterIsInstance<PacketLogEntry>()
+            assertEquals(packets.map { it.direction }, records.map { it.direction })
+            assertTrue(records.all { it.decision == RoutingDecision.ALLOWED })
+        }
+    }
+
+    @Test fun successfulVpnAndLegacyDnsRecordsRemainDistinct() {
+        Fixture().use { f ->
+            val records = listOf(true, false).map {
+                DnsRecord(1, "printer.local", "printer.local", "", "", 0, "192.168.1.2", it)
+            }
+            assertEquals(2, records.toSet().size)
+            val entries = f.converter.convertRecords(records).filterIsInstance<DnsLogEntry>()
+            assertEquals(records.map { it.vpnMode }, entries.map { it.vpnMode })
+            assertEquals(listOf(RoutingDecision.ALLOWED, RoutingDecision.UNSPECIFIED),
+                entries.map { it.decision })
+        }
+    }
+
+    @Test fun vpnDnsFailuresHaveAnOutcomeWithoutChangingLegacyDnsRecords() {
+        Fixture().use { f ->
+            val records = f.converter.convertRecords(listOf(
+                DnsRecord(1, "missing.example", "missing.example", "", "", 3, "", true),
+                dns("missing.example", rcode = 3)
+            )).filterIsInstance<DnsLogEntry>()
+            assertEquals(2, records.size)
+            assertEquals(RoutingDecision.BLOCKED_OR_FAILED, records[0].decision)
+            assertEquals(RoutingDecision.UNSPECIFIED, records[1].decision)
+        }
+    }
+
+    @Test fun outcomeIsPartOfPacketIdentityAndExplicitBlockSurvivesConversion() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            val blocked = PacketRecord(1, 10123, "10.1.10.1", "192.0.2.1", 443, 6, false,
+                RoutingDirection.UNSPECIFIED, RoutingDecision.BLOCKED)
+            assertNotEquals(packet("192.0.2.1"), blocked)
+            val entry = f.converter.convertRecords(listOf(blocked)).single() as PacketLogEntry
+            assertTrue(entry.blocked)
+            assertEquals(RoutingDecision.BLOCKED, entry.decision)
+        }
+    }
+
+    @Test fun routeMetadataDoesNotRevealAllowedVpnResolverPackets() {
+        Fixture().use { f ->
+            f.networkMetered(true)
+            VpnBuilder.vpnDnsSet = ConcurrentSkipListSet(listOf("9.9.9.9", "2620:fe::fe"))
+            for (address in VpnBuilder.vpnDnsSet) {
+                for (protocol in listOf(6, 17)) {
+                    for (route in RoutingDirection.entries) {
+                        val packet = PacketRecord(1, 10123, "10.1.10.1", address, 53, protocol, true, route)
+                        assertTrue(f.converter.convertRecords(listOf(packet)).isEmpty())
+                        val blocked = PacketRecord(1, 10123, "10.1.10.1", address, 53, protocol, false,
+                            route, RoutingDecision.BLOCKED)
+                        val entry = f.converter.convertRecords(listOf(blocked)).single() as PacketLogEntry
+                        assertEquals(route, entry.direction)
+                        assertEquals(RoutingDecision.BLOCKED, entry.decision)
+                    }
+                }
+            }
+            val external = PacketRecord(1, 10123, "10.1.10.1", "192.0.2.53", 53, 17, true,
+                RoutingDirection.DIRECT)
+            assertEquals(RoutingDirection.DIRECT,
+                (f.converter.convertRecords(listOf(external)).single() as PacketLogEntry).direction)
+        }
+    }
 
     @Test fun separateQueriesSharingCnameKeepTheirOwnChainsAndAddresses() {
         Fixture().use { f ->

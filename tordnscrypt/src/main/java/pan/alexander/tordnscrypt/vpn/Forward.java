@@ -14,13 +14,14 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.vpn;
 
 import androidx.annotation.Keep;
 import androidx.annotation.NonNull;
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection;
 
 @Keep
 public class Forward {
@@ -30,6 +31,7 @@ public class Forward {
     public String raddr;
     public int rport;
     public int ruid;
+    public RoutingDirection route = RoutingDirection.UNSPECIFIED;
 
     @NonNull
     @Override

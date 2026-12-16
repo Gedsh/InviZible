@@ -286,14 +286,6 @@ void block_udp_with_lookup(const struct arguments *args,
     add_session(args->ctx, s);
 }
 
-jboolean handle_udp(const struct arguments *args,
-                    const uint8_t *pkt, size_t length,
-                    const uint8_t *payload,
-                    struct packet_owner owner, struct allowed *redirect,
-                    const int epoll_fd) {
-    return handle_udp_with_lookup(args, pkt, length, payload, owner, redirect, epoll_fd, NULL);
-}
-
 jboolean handle_udp_with_lookup(const struct arguments *args,
                     const uint8_t *pkt, size_t length,
                     const uint8_t *payload,
@@ -457,58 +449,6 @@ jboolean handle_udp_with_lookup(const struct arguments *args,
 
     if (cur->udp.proxy == NULL || udp_proxy_ready(&cur->udp))
         cur->udp.time = time(NULL); // Handshake traffic must not extend its deadline.
-
-    if (ntohs(udphdr->dest) == 53) {
-        struct dns_header *dns = (struct dns_header *) data;
-        int qcount = ntohs(dns->q_count);
-        if (dns->qr == 0 && dns->opcode == 0 && qcount > 0) {
-            // http://tools.ietf.org/html/rfc1035
-            char qname[DNS_QNAME_MAX + 1];
-            int32_t off = sizeof(struct dns_header);
-
-            off = get_qname(data, datalen, (uint16_t) off, qname);
-            if (off <= 0 || (size_t) off + 4 > datalen) {
-                log_android(ANDROID_LOG_WARN,
-                            "DNS request Q invalid off %d datalen %zu", off, datalen);
-                return 0;
-            }
-            uint16_t qtype = read_net16(data + off);
-            uint16_t qclass = read_net16(data + off + 2);
-            log_android(ANDROID_LOG_INFO,
-                        "DNS question %d qtype %d qclass %d qname %s",
-                        0, qtype, qclass, qname);
-
-            //handle onion websites
-            if (tor_dns_port > 0) {
-                if (redirect != NULL && !redirect->udp_proxy && str_ends_with(qname, ".onion")) {
-                    redirect->rport = tor_dns_port;
-                }
-            }
-
-            if (redirect != NULL && !redirect->udp_proxy) {
-                //https://datatracker.ietf.org/doc/html/rfc7050
-                if (str_equal(qname, "ipv4only.arpa")) {
-                    redirect = NULL;
-                } else if (bypass_lan) {
-                    //https://datatracker.ietf.org/doc/html/rfc6762
-                    if (str_ends_with(qname, ".local")
-                        || str_ends_with(qname, ".lan")
-                        || str_ends_with(qname, ".home")
-                        || str_ends_with(qname, ".corp")
-                        || str_ends_with(qname, ".private")
-                        || str_ends_with(qname, ".internal")
-                        || str_ends_with(qname, ".intranet")
-                        || str_ends_with(qname, ".254.169.in-addr.arpa")
-                        || str_ends_with(qname, ".8.e.f.ip6.arpa")
-                        || str_ends_with(qname, ".9.e.f.ip6.arpa")
-                        || str_ends_with(qname, ".a.e.f.ip6.arpa")
-                        || str_ends_with(qname, ".b.e.f.ip6.arpa")) {
-                        redirect = NULL;
-                    }
-                }
-            }
-        }
-    }
 
     if (cur->udp.proxy != NULL) {
         cur->udp.error_quote_length = 0;

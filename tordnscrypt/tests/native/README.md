@@ -272,6 +272,59 @@ names cannot supply associations, and an empty batch clears earlier output.
 These cases use controlled records and a paused reverse-lookup worker without
 external DNS requests or production correlation changes.
 
+VPN packet observations retain their selected Java routing role (`direct`, `tor`,
+`proxy`, `dnscrypt` or `i2p`) separately from their outcome. A null final `Allowed`
+result marks a recorded VPN packet as `blocked`, including rejection during reload,
+unsupported protocols and forwarding denied because the network is unavailable.
+Rejected packet records store no route and remain red even when current firewall
+settings change. Blocked/unsuccessful entries show their outcome without a routing
+suffix; permitted packet entries append their selected route.
+Routing and outcome display labels are temporarily embedded in the parser.
+Permitted VPN packets and successful VPN DNS observations use `ALLOWED` without
+adding an `allowed` label to the display; legacy/root observations retain
+`UNSPECIFIED` when no routing decision was captured. Domain-only
+unsuccessful VPN DNS observations append `blocked/failed` without the usual resolver
+label. All domain-only entries omit routing labels, including hostname exceptions
+(`.onion`, `ipv4only.arpa` and local names/reverse names), because DNS records do
+not expose the request transport. Packet entries retain their actual selected
+route even when associated with one of these DNS entries. DNS records carry no
+direction metadata and do not perform a separate hostname-route lookup.
+Legacy/root observations
+keep their original format. Routing metadata participates
+in packet identity, so a later observation through another route does not replace
+the earlier one. Forwarding roles are assigned when rules are prepared, independent
+of configured service ports. No connection-success probes are introduced.
+Native UDP DNS question parsing precedes the existing Java policy callback.
+Java applies `.onion`, NAT64-discovery and local-name exceptions to the returned
+forwarding endpoint and logs that same route, including packet-only entries.
+Exceptions retain forwarding, network-availability, Tor DNS and LAN-bypass gates;
+forwarding eligibility is checked at the hostname helper's call sites.
+TCP and external UDP proxy routing remain unchanged. Questions are parsed once
+on the packet path, without another callback, lookup, timer or retained cache.
+Malformed questions are rejected before policy and socket creation; existing
+multi-question FORMERR handling remains in UDP. JNI fault injection covers the
+additional question string and field, including reference cleanup on failure.
+The direct UDP fixture wrapper lives in test support and validates DNS questions
+before calling the production handler; production packets enter through `handle_ip()`.
+The production DNS-policy API marker selects this wrapper and the matching JNI
+packet signature for both current builds and baselines; older baselines retain
+their original UDP entry point and JNI signature.
+Baseline export includes `udp_proxy.c` when present in the selected revision and
+removes a cached copy when switching to an older revision without that source.
+IPv4/IPv6 dispatch tests cover ordinary questions, non-query messages, malformed
+names/fields and binary wire labels. Binary bytes are made safe for JNI without
+changing matches against the ASCII exception names or suffixes.
+
+`UdpProxyPolicyTest`, `ConnectionRecordsConverterTest` and
+`ConnectionRecordsParserTest` cover route precedence, forwarding roles, disabled
+logging, ICMP echo identifier 53 retaining its direct label while TCP/UDP DNS
+keeps its resolver label, final denial outcomes, unavailable-network forwarding rejection and
+recovery, route-aware identity, domain-only outcomes and existing
+log formatting. Allowed packet-only observations to configured VPN DNS servers
+remain hidden, regardless of route metadata; denied observations and other
+resolver addresses retain their existing visibility. Visible port-53 packets do
+not initiate reverse DNS lookups.
+
 The converter's reverse-DNS cache synchronizes reads, writes and LRU eviction and
 retains at most 512 results shared by positive and negative entries. Successful
 results expire after 15 minutes; empty, address-only and failed results suppress

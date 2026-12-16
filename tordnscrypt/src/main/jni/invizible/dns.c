@@ -22,6 +22,31 @@
 
 #include "invizible.h"
 
+// Non-query and multi-question messages keep their existing UDP handling.
+bool get_dns_query(const uint8_t *data, size_t datalen, char *qname) {
+    *qname = 0;
+    if (datalen < sizeof(struct dns_header))
+        return true;
+    const struct dns_header *dns = (const void *) data;
+    if (dns->qr != 0 || dns->opcode != 0 || ntohs(dns->q_count) != 1)
+        return true;
+
+    int32_t off = get_qname(data, datalen, sizeof(struct dns_header), qname);
+    if (off <= 0 || (size_t) off + 4 > datalen) {
+        log_android(ANDROID_LOG_WARN, "DNS request Q invalid off %d datalen %zu", off, datalen);
+        return false;
+    }
+    log_android(ANDROID_LOG_INFO, "DNS question %d qtype %d qclass %d qname %s",
+                0, read_net16(data + off), read_net16(data + off + 2), qname);
+    // Wire labels may contain arbitrary bytes. Keep the JNI string ASCII without
+    // changing matches against the ASCII exception names and suffixes.
+    for (char *c = qname; *c != 0; c++) {
+        if ((unsigned char) *c >= 0x80)
+            *c = '?';
+    }
+    return true;
+}
+
 static int32_t read_qname(const uint8_t *data, const size_t datalen, uint16_t off,
                           char *qname, bool hostname) {
     *qname = 0;
@@ -427,7 +452,7 @@ void parse_dns_response(const struct arguments *args, const struct ng_session *s
             jobject objPacket = create_packet(
                     args, version, s->protocol, "",
                     source, sport, dest, dport,
-                    name, 0, 0);
+                    name, 0, 0, NULL);
 
             log_packet(args, objPacket);*/
         } else

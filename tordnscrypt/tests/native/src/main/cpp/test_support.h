@@ -13,6 +13,12 @@ static inline test_packet_owner test_owner(jint uid) { return uid; }
 #endif
 #include <assert.h>
 
+#ifdef INVIZIBLE_DNS_QUERY_POLICY
+jboolean handle_udp(const struct arguments *args,
+                    const uint8_t *pkt, size_t length, const uint8_t *payload,
+                    test_packet_owner owner, struct allowed *redirect, int epoll_fd);
+#endif
+
 #ifdef INVIZIBLE_COMBINED_TCP_SEGMENTS
 #define TCP_SEGMENT_ALLOCS 1
 #else
@@ -91,6 +97,8 @@ void test_tcp_dns_memory(int kind);
 extern int udp_lookups, uid_lookups, policy_checks, deny_address;
 extern jint uid_lookup_result, policy_uid;
 extern char policy_flags[10];
+extern char policy_dns_query[DNS_QNAME_MAX + 1];
+void test_ip_dns_query(const struct arguments *args);
 extern bool policy_requires_known_uid;
 extern int tcp_last_allowed;
 extern struct allowed policy_redirect;

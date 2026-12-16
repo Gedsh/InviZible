@@ -11,15 +11,24 @@ abstract class ExportNativeBaseline extends DefaultTask {
     @TaskAction void exportSources() {
         def destination = getDestination().get().asFile
         destination.mkdirs()
-        ['invizible.c', 'session.c', 'ip.c', 'tcp.c', 'udp.c', 'icmp.c',
+        ['invizible.c', 'session.c', 'ip.c', 'tcp.c', 'udp.c', 'udp_proxy.c', 'icmp.c',
          'dns.c', 'dhcp.c', 'util.c', 'invizible.h', 'neon2sse.h'].each { name ->
             def output = new ByteArrayOutputStream()
-            execOperations.exec {
+            def result = execOperations.exec {
                 workingDir repository.get().asFile
                 commandLine 'git', 'show', "${revision.get()}:tordnscrypt/src/main/jni/invizible/${name}"
                 standardOutput = output
+                if (name == 'udp_proxy.c') {
+                    ignoreExitValue = true
+                    errorOutput = new ByteArrayOutputStream()
+                }
             }
-            new File(destination, name).bytes = output.toByteArray()
+            def source = new File(destination, name)
+            if (result.exitValue == 0) {
+                source.bytes = output.toByteArray()
+            } else {
+                java.nio.file.Files.deleteIfExists(source.toPath())
+            }
         }
     }
 }

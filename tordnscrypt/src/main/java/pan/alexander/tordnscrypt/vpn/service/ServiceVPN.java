@@ -56,6 +56,8 @@ import pan.alexander.tordnscrypt.arp.DNSRebindProtection;
 import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractor;
 import pan.alexander.tordnscrypt.domain.connection_checker.OnInternetConnectionCheckedListener;
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData;
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection;
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision;
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsRecord;
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketRecord;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
@@ -423,14 +425,18 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
             return;
         }
 
+        String queryName = rr.QName != null
+                ? toUnicode(rr.QName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "";
+        boolean vpnMode = ModulesStatus.getInstance().getMode() == OperationMode.VPN_MODE;
         DnsRecord dnsRecord = new DnsRecord(
                 System.currentTimeMillis(),
-                rr.QName != null ? toUnicode(rr.QName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
+                queryName,
                 rr.AName != null ? toUnicode(rr.AName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
                 rr.CName != null ? toUnicode(rr.CName.trim().toLowerCase(Locale.ROOT), ALLOW_UNASSIGNED) : "",
                 rr.HInfo != null ? rr.HInfo.trim() : "",
                 rr.Rcode,
-                rr.Resource != null ? rr.Resource.trim() : ""
+                rr.Resource != null ? rr.Resource.trim() : "",
+                vpnMode
         );
 
         //Remove entry to update key time
@@ -961,7 +967,9 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
             int destinationPort,
             String sourceAddress,
             boolean allowed,
-            int protocol
+            int protocol,
+            RoutingDirection direction,
+            RoutingDecision decision
     ) {
 
         if (!vpnPreferences.getConnectionLogsEnabled() || reloading) {
@@ -979,7 +987,9 @@ public class ServiceVPN extends VpnService implements OnInternetConnectionChecke
                         destinationAddress,
                         destinationPort,
                         protocol,
-                        allowed
+                        allowed,
+                        direction,
+                        decision
                 );
 
                 //Remove entry to update key time

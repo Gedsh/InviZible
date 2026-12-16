@@ -36,6 +36,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogEntry
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionProtocol.TCP
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsRecord
@@ -52,6 +53,7 @@ import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData.Companion.SPE
 import pan.alexander.tordnscrypt.utils.Constants.HOST_NAME_REGEX
 import pan.alexander.tordnscrypt.utils.Constants.LOOPBACK_ADDRESS
 import pan.alexander.tordnscrypt.utils.Constants.META_ADDRESS
+import pan.alexander.tordnscrypt.utils.Constants.PLAINTEXT_DNS_PORT
 import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker
 import pan.alexander.tordnscrypt.utils.connectivitycheck.ConnectivityCheckManager
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
@@ -187,6 +189,9 @@ class ConnectionRecordsConverter @Inject constructor(
 
         for (indexed in indexes.matchingQuery(queryName)) {
             val logEntry = indexed.entry
+            if (logEntry.vpnMode != processedDnsRecord.vpnMode) {
+                continue
+            }
 
             if (logEntry.blocked == dnsRecordBlocked
                 && logEntry.blockedByIpv6 == dnsRecordBlockedByIPv6
@@ -234,7 +239,7 @@ class ConnectionRecordsConverter @Inject constructor(
                 var found = false
                 for (indexed in indexes.matchingQuery(queryName)) {
                     val logEntry = indexed.entry
-                    if (!logEntry.blocked
+                    if (logEntry.vpnMode == processedDnsRecord.vpnMode && !logEntry.blocked
                         && logEntry.domainsChain.containsAll(freshEntry.domainsChain)
                     ) {
                         found = true
@@ -273,19 +278,28 @@ class ConnectionRecordsConverter @Inject constructor(
             mutableSetOf()
         }
 
-        val entry = DnsLogEntry(domains, ips).also {
+        val entry = DnsLogEntry(
+            domains,
+            ips,
+            vpnMode = dnsRecord.vpnMode
+        ).also {
             it.time = dnsRecord.time
         }
 
-        addDnsRecordBlocked(dnsRecord, entry)
+        addDnsRecordDecision(dnsRecord, entry)
 
         return entry
     }
 
-    private fun addDnsRecordBlocked(dnsRecord: DnsRecord, logEntry: DnsLogEntry) {
+    private fun addDnsRecordDecision(dnsRecord: DnsRecord, logEntry: DnsLogEntry) {
         if (isDnsBlocked(dnsRecord)) {
             logEntry.blockedByIpv6 = isDnsBlockedByIPv6(dnsRecord)
             logEntry.blocked = true
+            if (dnsRecord.vpnMode) {
+                logEntry.decision = RoutingDecision.BLOCKED_OR_FAILED
+            }
+        } else if (dnsRecord.vpnMode) {
+            logEntry.decision = RoutingDecision.ALLOWED
         }
     }
 
@@ -310,12 +324,14 @@ class ConnectionRecordsConverter @Inject constructor(
             saddr = packetRecord.saddr,
             daddr = packetRecord.daddr,
             dport = packetRecord.dport,
-            protocol = packetRecord.protocol
+            protocol = packetRecord.protocol,
+            direction = packetRecord.direction
         ).also {
             it.time = packetRecord.time
+            it.decision = packetRecord.decision
         }
 
-        packetLogEntry.blocked = isUidBlocked(packetRecord)
+        packetLogEntry.blocked = packetRecord.decision == RoutingDecision.BLOCKED || isUidBlocked(packetRecord)
 
         var consumed = false
 
@@ -339,7 +355,9 @@ class ConnectionRecordsConverter @Inject constructor(
         if (consumed) {
             logRecords.add(packetLogEntry)
         } else if (vpnDNS == null || !vpnDNS.contains(packetRecord.daddr) || !packetRecord.allowed) {
-            if (!meteredNetwork && packetRecord.daddr.isNotEmpty() && !isIpInLanRange(packetRecord.daddr)) {
+            if (!meteredNetwork && packetRecord.dport != PLAINTEXT_DNS_PORT
+                && packetRecord.daddr.isNotEmpty() && !isIpInLanRange(packetRecord.daddr)
+            ) {
                 val host = getReverseLookup(packetRecord.daddr, conversionTime)
                 if (!host.isNullOrEmpty() && host != packetRecord.daddr) {
                     packetLogEntry.reverseDns = host
