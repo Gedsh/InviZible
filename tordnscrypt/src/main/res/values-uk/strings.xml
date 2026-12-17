@@ -20,6 +20,7 @@
     <string name="tvTorConnecting">Підключення</string>
     <string name="tvTorRunning">Tor працює</string>
     <string name="tvTorStopping">Tor зупиняється</string>
+    <string name="tvConnectionLogIdle">Лог працює у режимі реального часу. Дані ніде не зберігаються.</string>
     <string name="error">Помилка!</string>
     <string name="install">Встановити</string>
     <string name="exit">Вихід</string>
@@ -104,7 +105,7 @@
     <string name="pref_fast_tor_bypass_lan_summ">Не використовувати Tor для LAN адресів та зарезервованих блоків IP IANA</string>
     <string name="pref_fast_language">Виберіть мову</string>
     <string name="pref_fast_logs">Логи з’єднань</string>
-    <string name="pref_fast_logs_summ">Показати лог підключень додатків на вкладці DNS</string>
+    <string name="pref_fast_logs_summ">Показати лог підключень додатків на вкладці LOG</string>
     <string name="pref_fast_block_http">Заблокувати http</string>
     <string name="pref_fast_auto_update_summ">Щодня перевіряйте оновлення InviZible Pro та модулів</string>
     <string name="pref_fast_chek_update">Перевірити оновлення</string>

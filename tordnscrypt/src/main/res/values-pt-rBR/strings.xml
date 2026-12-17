@@ -512,7 +512,7 @@
     <string name="pref_common_wait_iptables_summ">Aguarde até que o bloqueio exclusivo do iptables possa ser obtido para evitar a modificação simultânea das regras.</string>
     <string name="connectivity_check">Verificação de conectividade com a Internet</string>
     <string name="pref_fast_logs">Registros em tempo real</string>
-    <string name="pref_fast_logs_summ">Mostrar registros de conexão de aplicativos na guia DNS</string>
+    <string name="pref_fast_logs_summ">Mostrar registros de conexão de aplicativos na guia LOG</string>
     <string name="agreement_text">
         \tObrigado porescolher o InviZible Pro. Espero que seja útil para a sua privacidade e conforto no uso da Internet.
         \n\n\tInviZible Pro inclui Tor, DNSCrypt e Purple I2P como módulos.

@@ -22,6 +22,7 @@ package pan.alexander.tordnscrypt.dnscrypt_fragment;
 import static androidx.core.text.HtmlCompat.FROM_HTML_MODE_LEGACY;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.text.Spanned;
@@ -147,6 +148,14 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             } else if (currentModuleState == STOPPED) {
                 setDNSCryptProgressBarIndeterminate(false);
                 setDnsCryptStopped();
+                if (!showConnectionLogsInDnsScreen()) {
+                    view.getFragmentActivity().getWindow().getDecorView().post(() -> {
+                        if (isActive() && modulesStatus.getDnsCryptState() == STOPPED
+                                && !ModulesAux.isDnsCryptSavedStateRunning()) {
+                            view.setDNSCryptLogViewText();
+                        }
+                    });
+                }
                 //modulesStatus.setDnsCryptState(STOPPED);
             }
 
@@ -191,7 +200,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         dnsCryptInteractor.get().addOnDNSCryptLogUpdatedListener(this);
 
-        if (!isRealTimeLogsDisabled() && (modulesStatus.getMode() == VPN_MODE
+        if (showConnectionLogsInDnsScreen() && !isRealTimeLogsDisabled() && (modulesStatus.getMode() == VPN_MODE
                 || modulesStatus.getMode() == ROOT_MODE
                 || isFixTTL())) {
             connectionRecordsInteractor.get().addOnConnectionRecordsUpdatedListener(this);
@@ -247,7 +256,8 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         view.setDNSCryptStatus(R.string.tvDNSStop, R.color.textModuleStatusColorStopped);
         view.setStartButtonText(R.string.btnDNSCryptStart);
 
-        if (modulesStatus.getTorState() != RUNNING && modulesStatus.getFirewallState() != RUNNING
+        if (!showConnectionLogsInDnsScreen()
+                || modulesStatus.getTorState() != RUNNING && modulesStatus.getFirewallState() != RUNNING
                 || isRealTimeLogsDisabled()) {
             view.setDNSCryptLogViewText();
         }
@@ -309,7 +319,8 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         String lastLines = dnsCryptLogData.getLines();
 
-        if (lastLines.isEmpty()) {
+        if (lastLines.isEmpty()
+                || !showConnectionLogsInDnsScreen() && modulesStatus.getDnsCryptState() == STOPPED) {
             if (isActive()) {
                 view.getFragmentActivity().runOnUiThread(() -> {
                     if (isActive()) {
@@ -357,8 +368,12 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
             if (savedLinesLength != linesLength && dnsCryptLogAutoScroll) {
 
-                view.setDNSCryptLogViewText(htmlLines);
-                view.scrollDNSCryptLogViewToBottom();
+                if (!showConnectionLogsInDnsScreen() && modulesStatus.getDnsCryptState() == STOPPED) {
+                    view.setDNSCryptLogViewText();
+                } else {
+                    view.setDNSCryptLogViewText(htmlLines);
+                    view.scrollDNSCryptLogViewToBottom();
+                }
 
                 savedLinesLength = linesLength;
             }
@@ -792,6 +807,11 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
     private boolean isUseModulesWithRoot() {
         return modulesStatus.isUseModulesWithRoot() && modulesStatus.getMode() == ROOT_MODE;
+    }
+
+    private boolean showConnectionLogsInDnsScreen() {
+        return context != null && context.getResources().getConfiguration().orientation
+                == Configuration.ORIENTATION_LANDSCAPE;
     }
 
     private boolean isRealTimeLogsDisabled() {

@@ -495,7 +495,7 @@
     <string name="pref_common_wait_iptables_summ">Poczekaj, aż będzie można uzyskać wyłączną blokadę iptables, aby zapobiec jednoczesnej modyfikacji reguł iptables</string>
     <string name="connectivity_check">Sprawdzanie łączności z Internetem</string>
     <string name="pref_fast_logs">Logi w czasie rzeczywistym</string>
-    <string name="pref_fast_logs_summ">Pokaz logi połączeń aplikacji na karcie DNS</string>
+    <string name="pref_fast_logs_summ">Pokaz logi połączeń aplikacji na karcie LOG</string>
     <string name="pref_dnscrypt_http3_summ">Włącz obsługę protokołu HTTP/3 (DoH3, HTTP przez QUIC). Podobnie jak DNSCrypt, ale w przeciwieństwie do innych wersji HTTP, używa on UDP i (zwykle) portu 443 zamiast TCP.</string>
     <string name="pref_itpd_com_ssu2_summ">Włącz protokół transportowy SSU2 (użyj UDP).</string>
     <string name="ask_later">Zapytaj później</string>

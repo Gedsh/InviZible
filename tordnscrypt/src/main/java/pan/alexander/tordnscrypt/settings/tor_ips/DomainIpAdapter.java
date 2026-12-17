@@ -23,11 +23,7 @@ import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 
 import android.app.Activity;
 import android.content.Context;
-import android.text.SpannableString;
-import android.text.Spanned;
-import android.text.SpannedString;
 import android.text.TextUtils;
-import android.text.style.SuperscriptSpan;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.CompoundButton;
@@ -47,6 +43,7 @@ import java.util.List;
 import java.util.Set;
 
 import pan.alexander.tordnscrypt.R;
+import pan.alexander.tordnscrypt.utils.DotsWave;
 
 class DomainIpAdapter extends RecyclerView.Adapter<DomainIpAdapter.DomainIpViewHolder> {
     private final AsyncListDiffer<DomainIpEntity> diff = new AsyncListDiffer<>(
@@ -54,22 +51,10 @@ class DomainIpAdapter extends RecyclerView.Adapter<DomainIpAdapter.DomainIpViewH
     );
     private final UnlockTorIpsFragment unlockTorIpsFragment;
     private final Context context;
-    private static final SpannedString[] DOTS = createWaveFrames();
     private final Runnable animateDots = this::animateResolvingRows;
     private RecyclerView recyclerView;
     private boolean animationsEnabled;
     private int dotIndex;
-
-    private static SpannedString[] createWaveFrames() {
-        String dots = "...................................";
-        SpannedString[] frames = new SpannedString[dots.length()];
-        for (int i = 0; i < frames.length; i++) {
-            SpannableString frame = new SpannableString(dots);
-            frame.setSpan(new SuperscriptSpan(), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-            frames[i] = new SpannedString(frame);
-        }
-        return frames;
-    }
 
     DomainIpAdapter(UnlockTorIpsFragment unlockTorIpsFragment) {
         this.unlockTorIpsFragment = unlockTorIpsFragment;
@@ -144,7 +129,7 @@ class DomainIpAdapter extends RecyclerView.Adapter<DomainIpAdapter.DomainIpViewH
         for (int i = 0; i < recyclerView.getChildCount(); i++) {
             DomainIpViewHolder holder = (DomainIpViewHolder) recyclerView.getChildViewHolder(recyclerView.getChildAt(i));
             if (holder.resolving) {
-                recyclerView.postDelayed(animateDots, 100);
+                recyclerView.postDelayed(animateDots, DotsWave.FRAME_INTERVAL_MS);
                 break;
             }
         }
@@ -152,10 +137,12 @@ class DomainIpAdapter extends RecyclerView.Adapter<DomainIpAdapter.DomainIpViewH
 
     private void animateResolvingRows() {
         if (recyclerView == null || !animationsEnabled || !recyclerView.isShown()) return;
-        dotIndex = (dotIndex + 1) % DOTS.length;
+        dotIndex = (dotIndex + 1) % DotsWave.DOT_COUNT;
         for (int i = 0; i < recyclerView.getChildCount(); i++) {
             DomainIpViewHolder holder = (DomainIpViewHolder) recyclerView.getChildViewHolder(recyclerView.getChildAt(i));
-            if (holder.resolving) holder.tvTorItemIP.setText(DOTS[dotIndex]);
+            if (holder.resolving) {
+                holder.tvTorItemIP.setText(DotsWave.frame(dotIndex));
+            }
         }
         updateAnimation();
     }
@@ -292,7 +279,7 @@ class DomainIpAdapter extends RecyclerView.Adapter<DomainIpAdapter.DomainIpViewH
                     && ((DomainEntity) domainIp).getIps().isEmpty();
             updateAnimation();
             if (resolving) {
-                tvTorItemIP.setText(DOTS[dotIndex]);
+                tvTorItemIP.setText(DotsWave.frame(dotIndex));
                 return;
             }
             if (domainIp.isActive()) {

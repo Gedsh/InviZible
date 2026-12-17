@@ -507,7 +507,7 @@
     <string name="pref_common_wait_iptables_summ">Aspetta fino a quando non viene ottenuta la chiusura esclusiva degli iptables per evitare la modifica concorrente delle regole iptables</string>
     <string name="connectivity_check">"Controllo connettività Internet"</string>
     <string name="pref_fast_logs">"Registri in tempo reale"</string>
-    <string name="pref_fast_logs_summ">"Mostra i registri di connettività delle app nella scheda DNS"</string>
+    <string name="pref_fast_logs_summ">"Mostra i registri di connettività delle app nella scheda LOG"</string>
     <string name="pref_dnscrypt_http3_summ">"Abilita supporto per HTTP/3 (DoH3, HTTP over QUIC). Nota che, come DNSCrypt ma in modo diverso da altre versioni HTTP, questa opzione usa UDP e (solitamente) la porta 443 invece del TCP."</string>
     <string name="pref_itpd_com_ssu2_summ">"Abilita protocollo di trasporto SSU2 (utilizza UPD)."</string>
     <string name="pref_fast_prevent_dns_leak">Impedisci perdite DNS</string>

@@ -125,7 +125,7 @@
     <string name="pref_fast_tor_bypass_lan_summ">LAN hedefleri ve IANA tarafından ayrılmış IP blokları için Tor kullanmayın</string>
     <string name="pref_fast_language">Dil seçin</string>
     <string name="pref_fast_logs">Gerçek zamanlı günlükler</string>
-    <string name="pref_fast_logs_summ">DNS sekmesinde uygulama bağlantı günlüklerini göster</string>
+    <string name="pref_fast_logs_summ">LOG sekmesinde uygulama bağlantı günlüklerini göster</string>
     <string name="pref_fast_block_http">HTTP’yi engelle</string>
     <string name="pref_fast_block_http_summ">80 numaralı HTTP bağlantı noktasına bağlantıyı reddet</string>
     <string name="pref_fast_categ_update">Güncelleme</string>

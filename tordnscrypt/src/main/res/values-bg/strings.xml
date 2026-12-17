@@ -174,7 +174,7 @@
     <string name="pref_fast_tor_bypass_lan">Заобикаляне на LAN адреси</string>
     <string name="pref_fast_language">Избери език</string>
     <string name="pref_fast_logs">Дневници в реално време</string>
-    <string name="pref_fast_logs_summ">Покажи регистрационни файлове за връзка с приложението в раздела DNS</string>
+    <string name="pref_fast_logs_summ">Покажи регистрационни файлове за връзка с приложението в раздела LOG</string>
     <string name="pref_fast_block_http">Блокирай http</string>
     <string name="pref_fast_categ_update">Актуализация</string>
     <string name="pref_fast_auto_update">Автоматични актуализации</string>

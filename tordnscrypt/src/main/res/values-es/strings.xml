@@ -508,7 +508,7 @@
     <string name="pref_common_wait_iptables_summ">Esperar al bloqueo exclusivo de iptables para prevenir la modificación simultánea de las reglas de iptables</string>
     <string name="connectivity_check">Test de conectividad de Internet</string>
     <string name="pref_fast_logs">Registros en tiempo real</string>
-    <string name="pref_fast_logs_summ">Mostrar registros de conexión de las aplicaciones en la pestaña DNS</string>
+    <string name="pref_fast_logs_summ">Mostrar registros de conexión de las aplicaciones en la pestaña LOG</string>
     <string name="notification_exclude_data_restriction_message">Por favor, permite el uso de datos en segundo plano y permite el uso de datos mientras el Economizador de datos está activado. Esto es esencial para una experiencia en línea sin problemas.</string>
     <string name="ask_later">Preguntar después</string>
     <string name="press_to_add">Pulsa para añadir.</string>

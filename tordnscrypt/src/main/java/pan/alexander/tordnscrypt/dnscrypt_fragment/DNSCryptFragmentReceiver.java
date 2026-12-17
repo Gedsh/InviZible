@@ -22,6 +22,7 @@ package pan.alexander.tordnscrypt.dnscrypt_fragment;
 import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.content.SharedPreferences;
 
@@ -143,7 +144,8 @@ public class DNSCryptFragmentReceiver extends BroadcastReceiver {
                         if (!modulesStatus.isUseModulesWithRoot()) {
 
                             if (!ModulesAux.isDnsCryptSavedStateRunning()
-                                    && (modulesStatus.getTorState() != RUNNING
+                                    && (isPortraitMode()
+                                    || modulesStatus.getTorState() != RUNNING
                                     && modulesStatus.getFirewallState() != RUNNING
                                     || isRealTimeLogsDisabled())) {
                                 view.setDNSCryptLogViewText();
@@ -218,6 +220,11 @@ public class DNSCryptFragmentReceiver extends BroadcastReceiver {
 
             }
         }
+    }
+
+    private boolean isPortraitMode() {
+        return view.getFragmentActivity().getResources().getConfiguration().orientation
+                != Configuration.ORIENTATION_LANDSCAPE;
     }
 
     private void checkDNSVersionWithRoot(Context context, ModulesStatus modulesStatus) {

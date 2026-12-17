@@ -38,6 +38,7 @@
             android:layout_gravity="fill"
             android:background="@color/cardsColor"
             app:tabIndicatorColor="?attr/colorAccent"
+            app:tabMode="auto"
             app:tabSelectedTextColor="?attr/colorAccent" />
 
     </androidx.cardview.widget.CardView>

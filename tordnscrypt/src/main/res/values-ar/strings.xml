@@ -120,7 +120,7 @@
     <string name="pref_fast_site_refresh_interval_summ">الفترة بالساعات لتحديث IP المواقع. لنظام التشغيل أندرويد 5.1 والإصدارات الأحدث فقط. ضع 0 لإيقاف التحديث</string>
     <string name="pref_fast_unlock_host_wrong">اسم المضيف خاطئ!</string>
     <string name="pref_fast_categ_update">حدّث</string>
-    <string name="pref_fast_logs_summ">إظهار سجلات اتصال التطبيق في علامة التبويب DNS</string>
+    <string name="pref_fast_logs_summ">إظهار سجلات اتصال التطبيق في علامة التبويب LOG</string>
     <string name="pref_fast_block_http">احجب http</string>
     <string name="pref_fast_block_http_summ">رفض الاتصال بمنفذ http 80</string>
     <string name="pref_fast_auto_update_summ">تحقق من تحديثات InviZible Pro والوحدات النمطية يوميًا</string>

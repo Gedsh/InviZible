@@ -28,7 +28,6 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.net.Uri;
 import android.net.VpnService;
-import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 
@@ -44,9 +43,9 @@ import androidx.core.view.GravityCompat;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.appcompat.app.ActionBarDrawerToggle;
 import androidx.appcompat.app.AlertDialog;
+import androidx.fragment.app.FragmentTransaction;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import androidx.appcompat.widget.Toolbar;
-import androidx.viewpager.widget.PagerAdapter;
 import androidx.viewpager.widget.ViewPager;
 
 import android.text.InputType;
@@ -115,6 +114,7 @@ import static pan.alexander.tordnscrypt.utils.logger.Logger.logi;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.FIREWALL_ENABLED;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.FIREWALL_WAS_STARTED;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.FIX_TTL;
+import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.MAIN_ACTIVITY_RECREATE;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.OPERATION_MODE;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.ROOT_IS_AVAILABLE;
@@ -130,7 +130,6 @@ import static pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE;
 
 import javax.inject.Inject;
 import javax.inject.Named;
-import javax.inject.Provider;
 
 public class MainActivity extends LangAppCompatActivity
         implements NavigationView.OnNavigationItemSelectedListener, AppModeManagerCallback {
@@ -166,7 +165,13 @@ public class MainActivity extends LangAppCompatActivity
     private MainFragment mainFragment;
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
     private ViewPager viewPager;
-    private static int viewPagerPosition = 0;
+    private static final String SELECTED_PAGE = "main_selected_page";
+    private static ViewPagerAdapter.PagerTitle selectedPage = ViewPagerAdapter.PagerTitle.MAIN;
+    private final SharedPreferences.OnSharedPreferenceChangeListener tabPreferencesChanged = (preferences, key) -> {
+        if (CONNECTION_LOGS.equals(key)) {
+            refreshViewPager();
+        }
+    };
     private MenuItem newIdentityMenuItem;
     private MenuItem firewallNavigationItem;
     private ImageView animatingImage;
@@ -202,34 +207,57 @@ public class MainActivity extends LangAppCompatActivity
         navigationView.setBackgroundColor(getResources().getColor(R.color.colorBackground));
         navigationView.setNavigationItemSelectedListener(this);
 
-        initViewPager(savedInstanceState == null);
+        if (savedInstanceState != null) {
+            String page = savedInstanceState.getString(SELECTED_PAGE);
+            if (page != null) {
+                selectedPage = ViewPagerAdapter.PagerTitle.valueOf(page);
+            }
+        }
+        initViewPager();
     }
 
-    private void initViewPager(boolean initialiseFragments) {
+    private void initViewPager() {
         viewPager = findViewById(R.id.viewPager);
         if (viewPager != null) {
             viewPager.setOffscreenPageLimit(MAIN_SCREEN_FRAGMENT_QUANTITY);
+            viewPager.setSaveEnabled(false);
+
+            removeLegacyPages();
 
             ViewPagerAdapter adapter = new ViewPagerAdapter(
                     getSupportFragmentManager(),
-                    ViewPagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT
+                    ViewPagerAdapter.BEHAVIOR_RESUME_ONLY_CURRENT_FRAGMENT,
+                    defaultPreferences.get()
             );
-
-            adapter.addFragments(initialiseFragments);
 
             viewPager.setAdapter(adapter);
 
             TabLayout tabLayout = findViewById(R.id.tabs);
             tabLayout.setupWithViewPager(viewPager);
 
-            viewPager.setCurrentItem(viewPagerPosition);
+            viewPager.setCurrentItem(adapter.getPagePosition(selectedPage), false);
         }
+    }
+
+    // Older versions used the current position as the fragment ID.
+    // Remove those restored pages before using stable tab identities.
+    private void removeLegacyPages() {
+        FragmentTransaction legacyPages = getSupportFragmentManager().beginTransaction();
+        for (int position = 0; position < 4; position++) {
+            Fragment legacy = getSupportFragmentManager().findFragmentByTag(
+                    "android:switcher:" + R.id.viewPager + ":" + position);
+            if (legacy != null) {
+                legacyPages.remove(legacy);
+            }
+        }
+        legacyPages.commitNow();
     }
 
     @Override
     protected void onStart() {
         super.onStart();
         internetSharing.addListener(sharingStateChanged);
+        defaultPreferences.get().registerOnSharedPreferenceChangeListener(tabPreferencesChanged);
 
         refreshViewPager();
 
@@ -239,10 +267,18 @@ public class MainActivity extends LangAppCompatActivity
 
     private void refreshViewPager() {
         if (viewPager != null) {
-            PagerAdapter adapter = viewPager.getAdapter();
-            if (adapter != null) {
-                viewPager.post(adapter::notifyDataSetChanged);
-            }
+            ViewPager currentPager = viewPager;
+            currentPager.post(() -> {
+                if (viewPager != currentPager || isFinishing() || isDestroyed()
+                        || getSupportFragmentManager().isStateSaved()) {
+                    return;
+                }
+                if (currentPager.getAdapter() instanceof ViewPagerAdapter adapter) {
+                    ViewPagerAdapter.PagerTitle page = adapter.getPage(currentPager.getCurrentItem());
+                    adapter.notifyDataSetChanged();
+                    currentPager.setCurrentItem(adapter.getPagePosition(page), false);
+                }
+            });
         }
     }
 
@@ -441,11 +477,6 @@ public class MainActivity extends LangAppCompatActivity
         MenuItem hotSpot = menu.findItem(R.id.item_hotspot);
         MenuItem rootIcon = menu.findItem(R.id.item_root);
 
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.LOLLIPOP) {
-            menuVPNMode.setEnabled(false);
-            menuVPNMode.setVisible(false);
-        }
-
         if (rootIsAvailable) {
 
             if (mode == ROOT_MODE) {
@@ -492,15 +523,10 @@ public class MainActivity extends LangAppCompatActivity
                 menuProxiesMode.setChecked(true);
             } else if (mode == VPN_MODE) {
                 menuVPNMode.setChecked(true);
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            } else {
                 menuVPNMode.setChecked(true);
                 modulesStatus.setMode(VPN_MODE);
                 mode = VPN_MODE;
-                preferences.setStringPreference(OPERATION_MODE, mode.toString());
-            } else {
-                menuProxiesMode.setChecked(true);
-                modulesStatus.setMode(PROXY_MODE);
-                mode = PROXY_MODE;
                 preferences.setStringPreference(OPERATION_MODE, mode.toString());
             }
 
@@ -946,13 +972,7 @@ public class MainActivity extends LangAppCompatActivity
             }
             commandResult.show(getSupportFragmentManager(), "NotificationDialogFragment");
         } else {
-            DialogFragment commandResult;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                commandResult = NotificationDialogFragment.newInstance(R.string.message_no_root_used);
-            } else {
-                commandResult = NotificationDialogFragment.newInstance(R.string.message_no_root_used_kitkat);
-            }
-
+            DialogFragment commandResult = NotificationDialogFragment.newInstance(R.string.message_no_root_used);
             commandResult.show(getSupportFragmentManager(), "NotificationDialogFragment");
         }
     }
@@ -1077,6 +1097,7 @@ public class MainActivity extends LangAppCompatActivity
 
     @Override
     protected void onStop() {
+        defaultPreferences.get().unregisterOnSharedPreferenceChangeListener(tabPreferencesChanged);
         internetSharing.removeListener(sharingStateChanged);
         super.onStop();
 
@@ -1088,13 +1109,22 @@ public class MainActivity extends LangAppCompatActivity
             ModulesAux.stopModulesService(this);
         }
 
-        if (viewPager != null) {
-            viewPagerPosition = viewPager.getCurrentItem();
+        if (viewPager != null && viewPager.getAdapter() != null) {
+            selectedPage = ((ViewPagerAdapter) viewPager.getAdapter()).getPage(viewPager.getCurrentItem());
         }
 
         if (isChangingConfigurations()) {
             clearViews();
         }
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        if (viewPager != null && viewPager.getAdapter() instanceof ViewPagerAdapter) {
+            selectedPage = ((ViewPagerAdapter) viewPager.getAdapter()).getPage(viewPager.getCurrentItem());
+        }
+        outState.putString(SELECTED_PAGE, selectedPage.name());
+        super.onSaveInstanceState(outState);
     }
 
     private void clearViews() {

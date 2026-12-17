@@ -499,7 +499,7 @@
     <string name="pref_common_wait_iptables_summ">等待获得独占的 iptables 锁，以防止对 iptables 规则的并发修改</string>
     <string name="connectivity_check">互联网连接检查</string>
     <string name="pref_fast_logs">实时日志</string>
-    <string name="pref_fast_logs_summ">在DNS选项卡中显示应用程序连接日志</string>
+    <string name="pref_fast_logs_summ">在LOG选项卡中显示应用程序连接日志</string>
     <string name="agreement_text">
         \t感谢您选择InviZble Pro。我相信它将增强您的隐私，并提供流畅的在线体验。
         \n\n\tInviZble Pro包括Tor、DNSCryt和Purple I2P作为模块。

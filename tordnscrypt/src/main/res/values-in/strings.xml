@@ -520,7 +520,7 @@
     <string name="pref_fast_direct_udp_connection">Mengecualikan UDP dari Tor</string>
     <string name="pref_fast_bypass_app">Kecualikan seluruhnya</string>
     <string name="pref_fast_use_tor_bridges_ipv6">Bridges IPv6</string>
-    <string name="pref_fast_logs_summ">Menampilkan log koneksi aplikasi di tab DNS</string>
+    <string name="pref_fast_logs_summ">Menampilkan log koneksi aplikasi di tab LOG</string>
     <string name="pref_common_rogue_dhcp_detection_summ">Mendeteksi serangan DHCP jahat Man-in-the-Middle di jaringan Wi-Fi.</string>
     <string name="pref_common_kill_switch">Tombol pemutus</string>
     <string name="pref_common_kill_switch_summ">Blokir koneksi internet ketika Tor, DNSCrypt, dan Purple I2P dihentikan</string>

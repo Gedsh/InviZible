@@ -36,6 +36,7 @@
     <string name="tvDNSRunning">DNSCrypt Running</string>
     <string name="tvDNSStopping">DNSCrypt Stopping</string>
     <string name="tvDNSDefaultLog" translatable="false">DNSCrypt-proxy version</string>
+    <string name="tvConnectionLogIdle">Live log. No data is stored anywhere.</string>
     <string name="tvTorStop">Tor Stopped</string>
     <string name="tvTorInstalled">Tor Installed</string>
     <string name="tvTorInstalling">Tor Installing</string>
@@ -148,8 +149,8 @@
     <string name="pref_fast_tor_bypass_lan">Bypass LAN addresses</string>
     <string name="pref_fast_tor_bypass_lan_summ">Do not use Tor for LAN destinations and IANA reserved IP blocks</string>
     <string name="pref_fast_language">Select language</string>
-    <string name="pref_fast_logs">Real-time logs</string>
-    <string name="pref_fast_logs_summ">Show application connection logs in the DNS tab</string>
+    <string name="pref_fast_logs">Live log</string>
+    <string name="pref_fast_logs_summ">Show applications connection log on the LOG tab</string>
     <string name="pref_fast_block_http">Block http</string>
     <string name="pref_fast_block_http_summ">Deny connection to http port 80</string>
     <string name="pref_fast_block_lan_with_free_wifi">Block LAN on public Wi-Fi</string>

@@ -93,6 +93,15 @@ public final class ModulesStatus {
         return firewallState;
     }
 
+    public boolean isConnectionLogActive() {
+        if (mode == OperationMode.PROXY_MODE) {
+            return false;
+        }
+        return (dnsCryptState != STOPPED && dnsCryptState != STOPPING)
+                || (torState != STOPPED && torState != STOPPING)
+                || (firewallState != STOPPED && firewallState != STOPPING);
+    }
+
     public void setDnsCryptState(ModuleState dnsCryptState) {
         this.dnsCryptState = dnsCryptState;
     }

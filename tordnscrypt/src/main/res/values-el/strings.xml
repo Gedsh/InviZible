@@ -523,7 +523,7 @@ Should it be named instead "Βασικές Ρυθμίσεις" (originating from
     <string name="pref_common_wait_iptables_summ">Περιμένετε μέχρι να αποκτήσετε το αποκλειστικό κλείδωμα iptables για να αποτρέψετε την ταυτόχρονη τροποποίηση των κανόνων iptables.</string>
     <string name="connectivity_check">"Internet connectivity check"</string>
     <string name="pref_fast_logs">Αρχεία καταγραφής πραγματικού χρόνου</string>
-    <string name="pref_fast_logs_summ">Εμφάνιση αρχείων καταγραφής σύνδεσης εφαρμογών στην καρτέλα DNS</string>
+    <string name="pref_fast_logs_summ">Εμφάνιση αρχείων καταγραφής σύνδεσης εφαρμογών στην καρτέλα LOG</string>
     <string name="ask_later">Ρώτα αργότερα</string>
     <string name="notification_exclude_data_restriction_title">Απενεργοποίηση της εξοικονόμησης δεδομένων δικτύου κινητής;</string>
     <string name="pref_dnscrypt_odoh_servers_summ">Χρησιμοποιήστε διακομιστές που εφαρμόζουν το πρωτόκολλο Oblivious DNS-over-HTTPS.</string>

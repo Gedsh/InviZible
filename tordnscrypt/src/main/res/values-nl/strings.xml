@@ -109,7 +109,7 @@
     <string name="pref_fast_tor_bypass_lan">LAN-adressen voor te omzeilen</string>
     <string name="pref_fast_language">Taal selecteren</string>
     <string name="pref_fast_logs">Real-time logboeken</string>
-    <string name="pref_fast_logs_summ">Logboeken van applicatieverbindingen weergeven op het tabblad DNS</string>
+    <string name="pref_fast_logs_summ">Logboeken van applicatieverbindingen weergeven op het tabblad LOG</string>
     <string name="pref_fast_block_http">Blokkeer http</string>
     <string name="pref_fast_block_http_summ">Verbinding met http poort 80 weigeren</string>
     <string name="pref_fast_categ_update">Bijwerken</string>

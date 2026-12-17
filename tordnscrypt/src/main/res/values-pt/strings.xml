@@ -490,7 +490,7 @@
     <string name="pref_fast_prevent_dns_leak">Prevenir fugas de DNS</string>
     <string name="pref_fast_prevent_dns_leak_summ">Bloqueia tentativas de ocultar consultas DNS. Pode causar problemas de conexão</string>
     <string name="pref_fast_logs">Registos em tempo real</string>
-    <string name="pref_fast_logs_summ">Mostrar registos de ligação de aplicações no separador DNS</string>
+    <string name="pref_fast_logs_summ">Mostrar registos de ligação de aplicações no separador LOG</string>
     <string name="pref_common_always_on_vpn_summ">Ativar VPN sempre ativa e Bloquear ligações sem VPN para o InviZible Pro para bloquear a Internet quando a aplicação não está a funcionar</string>
     <string name="notification_exclude_bat_optimisation_title">Parar de otimizar a utilização da bateria?</string>
     <string name="pref_common_use_busybox_device">Utilizar o dispositivo BusyBox</string>

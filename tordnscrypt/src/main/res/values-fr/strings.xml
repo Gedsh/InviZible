@@ -508,7 +508,7 @@
     <string name="pref_common_wait_iptables_summ">Wait until the exclusive iptables lock can be obtained to prevent concurrent modification of iptables rules.</string>
     <string name="connectivity_check">"Internet connectivity check"</string>
     <string name="pref_fast_logs">"Real-time logs"</string>
-    <string name="pref_fast_logs_summ">"Show application connection logs in the DNS tab"</string>
+    <string name="pref_fast_logs_summ">"Show application connection logs in the LOG tab"</string>
     <string name="pref_dnscrypt_http3_summ">"Activer la prise en charge de HTTP/3 (DoH3, HTTP sur QUIC). Notez que, comme DNSCrypt mais contrairement à d'autres versions de HTTP, ceci utilise UDP et (habituellement) le port 443 au lieu de TCP."</string>
     <string name="pref_itpd_com_ssu2_summ">"Activer le protocole de transport SSU2 (utilise l'UDP)."</string>
     <string name="ask_later">"Demandez plus tard"</string>

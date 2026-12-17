@@ -23,8 +23,7 @@ import android.content.SharedPreferences
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.di.logreader.LogReaderScope
-import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
-import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogEntry
+import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
 import java.lang.Exception
@@ -38,7 +37,7 @@ class ConnectionRecordsInteractor @Inject constructor(
     private val connectionRecordsRepository: ConnectionRecordsRepository,
     private val converter: dagger.Lazy<ConnectionRecordsConverter>,
     private var parser: ConnectionRecordsParser,
-    @Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
+    @param:Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
     private val defaultPreferences: dagger.Lazy<SharedPreferences>
 ) {
     private val applicationContext = App.instance.applicationContext
@@ -89,42 +88,48 @@ class ConnectionRecordsInteractor @Inject constructor(
             return
         }
 
-        var rawConnections: List<ConnectionData> = emptyList()
+        val status = ModulesStatus.getInstance()
+        if (!status.isConnectionLogActive) {
+            notifyListeners("")
+            return
+        }
 
-        try {
-            rawConnections = connectionRecordsRepository.getRawConnectionRecords()
+        val rawConnections = try {
+            connectionRecordsRepository.getRawConnectionRecords()
         } catch (e: Exception) {
             loge("ConnectionRecordsInteractor getRawConnectionRecords", e, true)
+            return
         }
 
         if (rawConnections.isEmpty()) {
+            notifyListeners("")
             return
         }
 
-        var connectionRecords: List<ConnectionLogEntry>? = emptyList()
-
-        try {
-            connectionRecords = converter.get().convertRecords(rawConnections)
+        val connectionRecords = try {
+            converter.get().convertRecords(rawConnections)
                 .sortedBy { it.time }
         } catch (e: Exception) {
             loge("ConnectionRecordsInteractor convertRecords", e, true)
-        }
-
-        if (connectionRecords?.isEmpty() == true) {
             return
         }
 
-        var records: String? = ""
-        try {
-            records = parser.formatLines(connectionRecords ?: emptyList())
+        if (connectionRecords.isEmpty()) {
+            notifyListeners("")
+            return
+        }
+
+        val records = try {
+            parser.formatLines(connectionRecords)
         } catch (e: Exception) {
             loge("ConnectionRecordsInteractor formatLines", e, true)
-        }
-
-        if (records.isNullOrBlank()) {
             return
         }
 
+        notifyListeners(records)
+    }
+
+    private fun notifyListeners(records: String) {
         listeners.forEach { listener ->
             val target = listener.value.get()
             if (target?.isActive() == true) {

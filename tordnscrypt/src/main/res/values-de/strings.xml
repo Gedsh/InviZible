@@ -503,7 +503,7 @@
     <string name="pref_common_wait_iptables_summ">Warten bis die IPTables-Sperre greift, um gleichzeitige Änderung von IPTables-Regeln zu verhindern</string>
     <string name="connectivity_check">"Überprüfung auf Internetverbindung"</string>
     <string name="pref_fast_logs">Echtzeitlogs</string>
-    <string name="pref_fast_logs_summ">Zeige Programmverbindungslogs im DNS-Reiter</string>
+    <string name="pref_fast_logs_summ">Zeige Programmverbindungslogs im LOG-Reiter</string>
     <string name="pref_dnscrypt_http3_summ">Unterstützung für HTTP/3 aktivieren (DoH3, HTTP über QUIK). Beachte, dass hierbei normalerweise im Gegensatz zu anderen HTTP-Versionen (aber analog zu DNSCrypt) UDP und Port 443 anstelle von TCP benutzt wird.</string>
     <string name="pref_itpd_com_ssu2_summ">SSU2-Transportprotokoll aktivieren (benutze UDP).</string>
     <string name="ask_later">"Später nachfragen"</string>

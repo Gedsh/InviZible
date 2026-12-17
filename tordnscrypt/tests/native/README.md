@@ -1,3 +1,90 @@
+Portrait navigation always includes MAIN, LOG and the three module tabs. MAIN is
+first. LOG is second when connection logging is enabled and DNSCrypt, Tor or the
+firewall is active; otherwise LOG is last. Module tabs use running-first order,
+with TOR, DNS, I2P as their base order. Tab identities and the selected page survive
+reordering, logging setting changes and activity recreation. The Material tab bar
+always uses automatic width/scroll behavior. Tests cover all running/stopped module
+and firewall combinations with logging enabled/disabled, selection retention, and
+narrow/wide layouts in both reading directions. Portrait layout fixtures use
+portrait resources, matching the tab bar.
+Disabled LOG shows the idle text without an animation or connection-record
+subscription. Changing the setting while LOG is visible clears retained text and
+attaches/detaches its listener; late disabled callbacks cannot restore records.
+Tabs refresh on activity startup and connection-log setting changes; status
+broadcasts do not rebuild the tab list. Firewall status still updates its menu
+and the main Start/Stop button. The activity regression observes adapter changes
+to check that status broadcasts leave the tab list untouched.
+Landscape keeps its original dashboard and combined DNSCrypt
+and connection-log display. In portrait, DNS shows only DNSCrypt output; LOG owns
+the connection-record listener only while resumed. Retained DNSCrypt log callbacks
+preserve the portrait version label after
+DNSCrypt stops, including while Tor or the firewall keeps the parser running;
+the presenter regression also checks that landscape keeps its combined display.
+The portrait DNS presenter follows Tor's existing stopped-state lifecycle: startup
+and version-result updates restore the version label, while stopped DNSCrypt log
+callbacks leave it untouched. There is no separate fragment initialization or
+view-ready notification. Like Tor, its cached module state starts as STOPPED.
+Portrait startup posts only the default text render until the current UI creation
+finishes, so the DNS page exists even when created after MAIN. The posted render
+checks presenter lifetime, current state and the saved running flag; it neither
+reports a module stop nor changes recovery preferences. Controlled startup tests
+cover late view readiness, starting before rendering, presenter shutdown and
+preservation of the saved recovery flag. Version-result
+updates in portrait no longer depend on Tor/firewall state. Lifecycle coverage
+closes and relaunches the activity with DNSCrypt stopped and Tor/I2P running, then
+recreates it; alignment checks use the naturally initialized DNS label.
+Display-only lifecycle/animation fixtures use proxy mode while simulating module
+states to avoid VPN startup and restore the previous mode afterward.
+Switching tabs does not clear history, add a polling loop or create another record
+converter. Log formatting,
+scroll-to-pause and shared text-size zoom are preserved. `ViewPagerAdapterTest`,
+`MainTabsTest`, `ConnectionLogsPresenterTest` and `DnsLogPlacementTest` cover ordering,
+settings changes, restoration, orientation, listener ownership, late callbacks,
+duplicate updates and paused scrolling, including updates queued before the user
+scrolls into the middle and pauses between text rendering and the posted scroll.
+LOG preserves the original DNS behavior: auto-scroll remains enabled at the top
+or bottom, updates scroll to the latest line without changing focus, and scrolling
+into the middle pauses updates. Tests exercise repeated updates with smooth scrolling.
+Paused snapshots remain eligible for display when scrolling resumes. Real-time LOG display uses the existing
+log-reader cadence rather than requesting an immediate additional conversion.
+Attaching the LOG listener retains the existing behavior of requesting the fast
+parser cadence. Rendered snapshots remain deduplicated
+through smooth scrolling; skipped queued snapshots can be retried after scrolling
+resumes, and stale display acknowledgements cannot update a replacement view.
+Pausing scrolling also invalidates queued text and scroll callbacks, even if
+scrolling resumes before those callbacks run. The activity regression verifies
+that these callbacks cannot replace the text retained in the rendered cache.
+Empty LOG displays the shared dots wave while connection logging is active,
+centered in its existing text view at
+1.5 times the log text size. Records retain their normal text size when they arrive.
+Animation callbacks run only while the tab is resumed and empty, and are removed
+when records arrive, the tab pauses, or its view is destroyed. The normal log
+alignment and scrolling return when records arrive. `ConnectionLogsEmptyStateTest`
+covers centering, animation progress, tab visibility and replacement by records.
+Short logs align at the bottom of the viewport, while empty states remain centered;
+overflowing logs retain normal scrolling.
+LOG uses the same outer container and card margin as DNS so their empty-state
+centers align; the empty-state regression compares their card bounds.
+The LOG view binding is released after its animation callbacks and view listeners
+are removed in `onDestroyView`; lifecycle and recreation regressions cover reuse.
+`DotsWaveTest` verifies the reusable frames shared with excluded-site resolution.
+Empty record snapshots clear previously displayed text, including while scrolling
+is paused. In proxy mode, or when DNSCrypt, Tor and the firewall are all stopped or stopping, LOG
+shows centered idle text at the normal log/version size
+instead of animating. Proxy mode also keeps LOG last and suppresses retained
+records without reading the repository; regressions cover these mode-specific rules.
+Complete first-launch setup and accept the agreement in the dedicated test app
+before running the activity tests.
+Starting a relevant module outside proxy mode restores the wave even if the
+record snapshot remains empty. Animation-driven idle transitions synchronize the presenter's state,
+so a stop/restart between parser updates cannot leave the idle message stuck;
+regressions omit the stopped-state records callback to exercise this sequence.
+The shared record interactor hides retained
+history when DNSCrypt, Tor and the firewall are all stopped or stopping, matching
+the former combined display guard; I2P alone does not enable connection logs.
+`ConnectionRecordsInteractorTest` covers empty notifications, module-state gating
+without reading retained records, and preservation of the display on read failure.
+
 Internet sharing uses platform-independent domain models, a repository contract
 and an interactor for hotspot-first address selection. The data repository combines
 discovery and hotspot-control ports; Android broadcasts, network/interface APIs,

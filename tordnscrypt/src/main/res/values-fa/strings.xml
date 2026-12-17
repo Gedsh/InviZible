@@ -522,7 +522,7 @@
     <string name="pref_fast_direct_udp_connection">UDP از Tor استفاده نکند</string>
     <string name="pref_fast_bypass_app">مستثنی کردن به طور کامل</string>
     <string name="notification_exclude_data_restriction_message">لطفاً استفاده از داده پس‌زمینه را مجاز کنید و وقتی «بهینه‌سازی داده» روشن است، اجازه استفاده از داده را بدهید. این برای یک تجربه آنلاین روان ضروری است.</string>
-    <string name="pref_fast_logs_summ">نمایش گزارش‌های ارتباط برنامه در تب DNS</string>
+    <string name="pref_fast_logs_summ">نمایش گزارش‌های ارتباط برنامه در تب LOG</string>
     <string name="pref_common_kill_switch">قطع اضطراری</string>
     <string name="pref_itpd_com_ssu2_summ">پروتکل انتقال SSU2 را فعال کنید (از UDP استفاده کنید).</string>
     <string name="pref_tor_isolation_categ">تنظیمات ایزوله</string>

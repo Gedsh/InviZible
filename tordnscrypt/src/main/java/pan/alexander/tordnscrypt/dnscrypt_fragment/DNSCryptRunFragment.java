@@ -26,6 +26,7 @@ import android.content.Context;
 import android.content.IntentFilter;
 import android.os.Bundle;
 
+import androidx.annotation.NonNull;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
 import androidx.localbroadcastmanager.content.LocalBroadcastManager;
@@ -82,7 +83,7 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
 
     @SuppressLint({"SetTextI18n", "ClickableViewAccessibility"})
     @Override
-    public View onCreateView(LayoutInflater inflater, ViewGroup container,
+    public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container,
                              Bundle savedInstanceState) {
 
         View view;
@@ -95,7 +96,7 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
 
         btnDNSCryptStart = view.findViewById(R.id.btnDNSCryptStart);
 
-        //Not required for a portrait orientation, so return
+        // MainFragment owns the portrait presenters.
         if (btnDNSCryptStart == null) {
             return view;
         }
