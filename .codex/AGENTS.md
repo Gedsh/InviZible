@@ -40,6 +40,7 @@
 ## Device validation
 
 - Check the available SDK, NDK, JDK, connected device, Android version, and ABI before choosing build and test commands. Do not assume a previously connected phone is still selected.
+- When changed behavior is expected to differ across Android versions, ask the user to connect appropriate devices for the affected versions or API boundaries. Explain which behavior needs validation on each device; do not treat a pass on one version as coverage of the others. Continue independent checks while waiting and report any remaining device-validation gaps.
 - Prefer the dedicated test APK. Distinguish instrumentation tests, real app/VPN lifecycle checks, and live external-network tests.
 - Start with affected tests; run the full relevant suite after meaningful native behavior changes. Repeat checks when a change, failure, or unresolved concern warrants it.
 - Use `tordnscrypt/tests/native/README.md` for current commands. The standalone suite is `:native-tests:connectedDebugAndroidTest`; use `--configure-on-demand`, explicit device selection when needed, and supported sanitizer/baseline options.

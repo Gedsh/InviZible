@@ -85,6 +85,19 @@ the former combined display guard; I2P alone does not enable connection logs.
 `ConnectionRecordsInteractorTest` covers empty notifications, module-state gating
 without reading retained records, and preservation of the display on read failure.
 
+`ConnectionRecordsGetterTest` exercises VPN binding with a controlled Android
+context and local VPN binders, without starting a tunnel. It covers failed and
+throwing binds, retry on the next read, pending-bind deduplication, reconnects,
+cleanup during a bind, stale callbacks, and registration balance. Dead/null
+binding tests run only on Android versions that provide those callbacks.
+On Android 6–7, a disconnect releases the old registration so the next read can
+bind again; those versions cannot report a dead binding separately. A test-only
+service exercises real framework stop/restart callbacks and record recovery on
+these versions. Its temporary activity and service are cleaned up even when setup
+or assertions fail. Android 8+ retains automatic reconnection for ordinary disconnects.
+The getter preserves `BIND_IMPORTANT` without `BIND_AUTO_CREATE`: reading logs
+does not start the VPN service or add a retry timer.
+
 Internet sharing uses platform-independent domain models, a repository contract
 and an interactor for hotspot-first address selection. The data repository combines
 discovery and hotspot-control ports; Android broadcasts, network/interface APIs,

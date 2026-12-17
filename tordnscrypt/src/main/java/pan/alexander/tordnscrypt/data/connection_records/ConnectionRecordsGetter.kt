@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.data.connection_records
@@ -24,42 +24,67 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.IBinder
-import android.util.Log
+import android.os.Build
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.utils.logger.Logger.logi
 import pan.alexander.tordnscrypt.utils.logger.Logger.logw
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPN
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPN.VPNBinder
 import java.lang.ref.WeakReference
-import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 class ConnectionRecordsGetter @Inject constructor(
     private val context: Context
 ) {
 
-    private val bound = AtomicBoolean(false)
+    private var serviceConnection: RecordsServiceConnection? = null
+    private var serviceVPN: WeakReference<ServiceVPN>? = null
 
-    private val serviceConnection = object : ServiceConnection {
+    private inner class RecordsServiceConnection : ServiceConnection {
         override fun onServiceConnected(name: ComponentName, service: IBinder) {
-            if (service is VPNBinder) {
-                serviceVPN = WeakReference(service.service)
+            synchronized(this@ConnectionRecordsGetter) {
+                if (serviceConnection !== this) {
+                    return
+                }
+                if (service is VPNBinder) {
+                    serviceVPN = WeakReference(service.service)
+                } else {
+                    unbindVPNService()
+                }
             }
         }
 
         override fun onServiceDisconnected(name: ComponentName) {
-            if (bound.compareAndSet(true, false)) {
-                serviceVPN = null
+            synchronized(this@ConnectionRecordsGetter) {
+                if (serviceConnection === this) {
+                    serviceVPN = null
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+                        unbindVPNService()
+                    }
+                }
+            }
+        }
+
+        override fun onBindingDied(name: ComponentName) {
+            releaseIfCurrent()
+        }
+
+        override fun onNullBinding(name: ComponentName) {
+            releaseIfCurrent()
+        }
+
+        private fun releaseIfCurrent() {
+            synchronized(this@ConnectionRecordsGetter) {
+                if (serviceConnection === this) {
+                    unbindVPNService()
+                }
             }
         }
     }
 
-    @Volatile
-    private var serviceVPN: WeakReference<ServiceVPN?>? = null
-
+    @Synchronized
     fun getConnectionRawRecords(): Map<ConnectionData, Long> {
-        if (bound.compareAndSet(false, true)) {
-            logi("ConnectionRecordsGetter bind to VPN service")
+        if (serviceConnection == null) {
             bindToVPNService()
         }
 
@@ -73,6 +98,7 @@ class ConnectionRecordsGetter @Inject constructor(
         return rawRecords
     }
 
+    @Synchronized
     fun clearConnectionRawRecords() {
         try {
             serviceVPN?.get()?.clearDnsQueryRawRecords()
@@ -85,29 +111,31 @@ class ConnectionRecordsGetter @Inject constructor(
         unbindVPNService()
     }
 
-    @Synchronized
     private fun bindToVPNService() {
-        val intent = Intent(context, ServiceVPN::class.java)
-        serviceConnection.let {
-            context.bindService(intent, it, Context.BIND_IMPORTANT)
+        val connection = RecordsServiceConnection()
+        serviceConnection = connection
+        logi("ConnectionRecordsGetter bind to VPN service")
+        try {
+            val intent = Intent(context, ServiceVPN::class.java)
+            if (!context.bindService(intent, connection, Context.BIND_IMPORTANT)) {
+                unbindVPNService()
+            }
+        } catch (e: Exception) {
+            logw("ConnectionRecordsGetter bindToVPNService", e)
+            unbindVPNService()
         }
     }
 
+    @Synchronized
     private fun unbindVPNService() {
-        if (bound.compareAndSet(true, false)) {
-            logi("ConnectionRecordsGetter unbind VPN service")
-
-            try {
-                serviceConnection.let { context.unbindService(it) }
-            } catch (e: Exception) {
-                logw(
-                    "ConnectionRecordsGetter unbindVPNService exception "
-                            + e.message + " "
-                            + e.cause + "\n"
-                            + Log.getStackTraceString(e)
-                )
-            }
+        val connection = serviceConnection ?: return
+        serviceConnection = null
+        serviceVPN = null
+        logi("ConnectionRecordsGetter unbind VPN service")
+        try {
+            context.unbindService(connection)
+        } catch (e: Exception) {
+            logw("ConnectionRecordsGetter unbindVPNService", e)
         }
-
     }
 }
