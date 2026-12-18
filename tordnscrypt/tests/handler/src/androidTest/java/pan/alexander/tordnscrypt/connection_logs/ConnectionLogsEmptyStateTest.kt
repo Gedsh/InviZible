@@ -1,13 +1,17 @@
 package pan.alexander.tordnscrypt.connection_logs
 
 import android.content.pm.ActivityInfo
+import android.os.Parcelable
 import android.os.SystemClock
 import android.text.Spanned
 import android.text.style.SuperscriptSpan
+import android.util.SparseArray
 import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -30,6 +34,14 @@ import pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE
 
 @RunWith(AndroidJUnit4::class)
 class ConnectionLogsEmptyStateTest {
+    private fun assertEmptyLog(text: TextView) {
+        val value = text.text.toString()
+        assertTrue("Paused or resumed LOG must not retain old records",
+            value == ".".repeat(DotsWave.DOT_COUNT)
+                || value == text.context.getString(R.string.tvConnectionLogIdle))
+        assertEquals(Gravity.CENTER, text.gravity)
+    }
+
     private fun log(activity: MainActivity): ConnectionLogsFragment? {
         val pager = activity.findViewById<ViewPager>(R.id.viewPager) ?: return null
         val adapter = pager.adapter as ViewPagerAdapter
@@ -184,6 +196,53 @@ class ConnectionLogsEmptyStateTest {
                 SystemClock.sleep(DotsWave.FRAME_INTERVAL_MS * 3)
                 scenario.onActivity {
                     assertSame(rendered, log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text)
+                }
+                var pausedText: TextView? = null
+                scenario.onActivity {
+                    pausedText = log(it)!!.requireView().findViewById(R.id.tvConnectionLog)
+                }
+                scenario.moveToState(Lifecycle.State.CREATED)
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    assertEmptyLog(pausedText!!)
+                }
+                scenario.moveToState(Lifecycle.State.RESUMED)
+                await(scenario) { log(it)?.isResumed == true }
+                scenario.onActivity {
+                    val fragment = log(it)!!
+                    val text = fragment.requireView().findViewById<TextView>(R.id.tvConnectionLog)
+                    assertEmptyLog(text)
+                    it.mainFragment.dnsCryptFragmentPresenter.onStop()
+                    modules.setMode(VPN_MODE)
+                    modules.status.dnsCryptState = RUNNING
+                    fragment.presenter.onConnectionRecordsUpdated("")
+                }
+                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                scenario.onActivity {
+                    log(it)!!.presenter.onConnectionRecordsUpdated("Chrome → example.com → direct")
+                }
+                await(scenario) {
+                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
+                        .text.toString() == "Chrome → example.com → direct"
+                }
+                scenario.onActivity {
+                    val fragment = log(it)!!
+                    val saved = SparseArray<Parcelable>()
+                    fragment.requireView().saveHierarchyState(saved)
+                    val restored = it.layoutInflater.inflate(R.layout.fragment_connection_logs, FrameLayout(it), false)
+                    restored.restoreHierarchyState(saved)
+                    assertTrue(restored.findViewById<TextView>(R.id.tvConnectionLog).text.isEmpty())
+                    it.findViewById<ViewPager>(R.id.viewPager).setCurrentItem(0, false)
+                }
+                await(scenario) { log(it)?.isResumed == false }
+                scenario.onActivity {
+                    val fragment = log(it)!!
+                    assertEmptyLog(fragment.requireView().findViewById(R.id.tvConnectionLog))
+                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
+                    pager.setCurrentItem((pager.adapter as ViewPagerAdapter)
+                        .getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
+                }
+                await(scenario) { log(it)?.isResumed == true }
+                scenario.onActivity {
                     modules.status.dnsCryptState = RUNNING
                     log(it)!!.presenter.setAutoScroll(false)
                     log(it)!!.presenter.onConnectionRecordsUpdated("")

@@ -61,6 +61,10 @@ Animation callbacks run only while the tab is resumed and empty, and are removed
 when records arrive, the tab pauses, or its view is destroyed. The normal log
 alignment and scrolling return when records arrive. `ConnectionLogsEmptyStateTest`
 covers centering, animation progress, tab visibility and replacement by records.
+Pausing LOG replaces rendered records with its empty state before returning to
+the tab, and its text is excluded from saved view state. Background/resume,
+tab-switch and hierarchy-restoration regressions prevent old text from flashing
+before the wave and a fresh snapshot. The record history itself is retained.
 Short logs align at the bottom of the viewport, while empty states remain centered;
 overflowing logs retain normal scrolling.
 LOG uses the same outer container and card margin as DNS so their empty-state

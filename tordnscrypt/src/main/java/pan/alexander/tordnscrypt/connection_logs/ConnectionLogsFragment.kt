@@ -126,11 +126,13 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
     override fun onPause() {
         defaultPreferences.get().unregisterOnSharedPreferenceChangeListener(loggingPreferenceChanged)
         displayVersion++
-        binding?.tvConnectionLog?.removeCallbacks(dotsWaveAnimation)
         if (::presenter.isInitialized) {
             presenter.onPause()
         }
         super.onPause()
+        hasRecords = false
+        showEmptyLog()
+        binding?.tvConnectionLog?.removeCallbacks(dotsWaveAnimation)
     }
 
     override fun onScrollChanged() {
