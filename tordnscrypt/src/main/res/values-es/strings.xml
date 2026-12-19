@@ -10,7 +10,7 @@
     <string name="tvITPDInstalling">"Instalando I2P"</string>
     <string name="tvITPDInstalled">"I2P Instalado"</string>
     <string name="tvITPDNotInstalled">"I2P Sin Instalar"</string>
-    <string name="swRunOnBoot">"Arranque en Reinicio"</string>
+    <string name="swRunOnBoot">Arrancar al Inicio</string>
     <string name="root_available">"Comprobando acceso root…"</string>
     <string name="please_wait">"Un momento…"</string>
     <string name="dont_show">No mostrar</string>
@@ -43,7 +43,7 @@
     <string name="message_no_root_used">Puedes usar Invizible Pro en el modo VPN local, o con aplicaciones con ajustes proxy propios y características VPN locales en el modo Proxy.</string>
     <string name="message_no_root_used_kitkat">"Puedes usar Invizible Pro con aplicaciones con sus propios ajustes de proxy o implementaciones de VPN Local, con el modo Proxy."</string>
     <string name="write_file_error">¡Error al guardar el archivo!</string>
-    <string name="drawer_menu_commonSettings">Configuración general</string>
+    <string name="drawer_menu_commonSettings">Configuración General</string>
     <string name="drawer_menu_DNSSettings">"Configuración de DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Configuración de Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Configuración de I2P"</string>
@@ -136,11 +136,11 @@
     <string name="pref_common_itpd_tethering">Permitir compartir I2P</string>
     <!-- Not sure about this translation. ¿What is it literal meaning, to repair, or to stick a value? -->
     <string name="pref_common_fix_ttl">"Establecer TTL"</string>
-    <string name="pref_common_fix_ttl_summ">El TTL se fijará en 64 utilizando una VPN local. No se requiere soporte de kernel. Para fijar TTL por favor inicie DNSCrypt o/y Tor.</string>
+    <string name="pref_common_fix_ttl_summ">El TTL se fijará en 64 utilizando una VPN local. No se requiere soporte de kernel. Para fijar el TTL, por favor inicia DNSCrypt o/y Tor.</string>
     <string name="pref_common_tethering_settings">Abrir configuración de anclaje (tethering)</string>
-    <string name="pref_common_restart_dnscrypt">"Por favor, reinicie DNSCrypt"</string>
-    <string name="pref_common_restart_tor">"Por favor, reinicie Tor"</string>
-    <string name="pref_common_restart_itpd">"Por favor, reinicie I2P"</string>
+    <string name="pref_common_restart_dnscrypt">Por favor, reinica DNSCrypt</string>
+    <string name="pref_common_restart_tor">Por favor, reinicia Tor</string>
+    <string name="pref_common_restart_itpd">Por favor, reinicia I2P</string>
     <string name="pref_common_use_iptables">Seleccionar Iptables</string>
     <string name="pref_common_log_root_commands">"Guardar comandos Root al Log"</string>
     <string name="notification_text">"DNSCrypt, Tor e I2P estan ejecutandose. Ésta notificación no se cerrará."</string>
@@ -282,7 +282,7 @@
     <string name="helper_tor_stopped">"Parece que Android paró Tor. Tu conexión a Internet fue restablecida. ¡Comprueba la configuración del dispositivo!"</string>
     <string name="helper_itpd_stopped">"Parece que Android paró I2P. ¡Comprueba la configuración del dispositivo!"</string>
     <string name="helper_dnscrypt_no_internet">Parece que DNSCrypt no puede conectarse a Internet. Puedes intentarlo con otros servidores DNSCrypt. Los encontrarás en MENU -&gt; Configuración rápida -&gt; Seleccionar servidores DNSCrypt</string>
-    <string name="helper_tor_use_bridges">Parece que Tor no puede conectarse a Internet. Puede que tu operador esté bloqueando las conexiones de Tor. Puedes intentar usar Puentes. Los encontrará en Menú -&gt; Configuración rápida -&gt; Puentes</string>
+    <string name="helper_tor_use_bridges">Parece que Tor no puede conectarse a Internet. Puede que tu operador esté bloqueando las conexiones. Puedes intentar usar puentes Tor que encontrarás en Menú -&gt; Configuración rápida -&gt; Puentes</string>
     <string name="action_mode_child_lock">"Bloquear configuración"</string>
     <string name="action_mode_dialog_message_lock">"Bloquea el control de la aplicación. Por favor, proporcione una contraseña o usa ya una proporcionada."</string>
     <string name="action_mode_dialog_message_unlock">"Por favor, introduzca contraseña."</string>
@@ -298,7 +298,7 @@
     <string name="update_core_yes">"Actualizar"</string>
     <string name="update_core_no">"Ahora no"</string>
     <string name="update_core_not_show_again">"No preguntar más"</string>
-    <string name="update_core_restart">"Por favor, ¡reinicie InviZible Pro o realice una instalación nueva! ¡Después de la instalación reconfigure la compartición de Internet si la estabas usando!"</string>
+    <string name="update_core_restart">Por favor, ¡reinicia InviZible Pro o realiza una instalación nueva! ¡Después de la instalación reconfigura la compartición de Internet si la estabas usando!</string>
     <string name="update_notification">"Descargando archivo"</string>
     <string name="update_interrupt_notification">"La descarga se detuvo"</string>
     <string name="cancel_download">"Cancelar descarga"</string>
@@ -496,7 +496,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">Mostrar sólo aplicaciones que puedan acceder a Internet.</string>
     <string name="pref_common_kill_switch">"Interruptor general"</string>
     <string name="pref_common_kill_switch_summ">Bloquea la conexión a Internet cuando Tor, DNSCrypt e I2Pd están parados</string>
-    <string name="notification_internet_blocked_message">Las conexiones hacia Internet están bloqueadas debido al ajuste del Interruptor general. Arranque Tor, DNSCrypt o I2Pd para permitir conectividad. O desactive el ajuste en Configuración General.</string>
+    <string name="notification_internet_blocked_message">Las conexión a Internet está bloqueada debido al Interruptor general. Arranca Tor, DNSCrypt o I2Pd para permitir la conectividad. O desactiva el ajuste en Configuración General.</string>
     <string name="list_is_empty">La lista está vacía</string>
     <string name="pref_common_use_busybox_auto">"Auto"</string>
     <string name="pref_common_use_busybox_device">Usar dispositivo BusyBox</string>
@@ -507,7 +507,7 @@
     <string name="pref_common_wait_iptables">Esperar al bloqueo de iptables</string>
     <string name="pref_common_wait_iptables_summ">Esperar al bloqueo exclusivo de iptables para prevenir la modificación simultánea de las reglas de iptables</string>
     <string name="connectivity_check">Test de conectividad de Internet</string>
-    <string name="pref_fast_logs">Registros en tiempo real</string>
+    <string name="pref_fast_logs">Registro en tiempo real</string>
     <string name="pref_fast_logs_summ">Mostrar registros de conexión de las aplicaciones en la pestaña LOG</string>
     <string name="notification_exclude_data_restriction_message">Por favor, permite el uso de datos en segundo plano y permite el uso de datos mientras el Economizador de datos está activado. Esto es esencial para una experiencia en línea sin problemas.</string>
     <string name="ask_later">Preguntar después</string>
@@ -526,7 +526,7 @@
     <string name="pref_dnscrypt_dns64_summ">Activa esta opción si estás en una red sólo Ipv6 y los sitios Ipv4 dejan de estar disponibles. De lo contrario, no la actives o no podrás conectarte a nada.</string>
     <string name="pref_tor_dormant_client_timeout_summ">Tor entra en estado inactivo si no ve actividad de clientes durante el tiempo especificado. Mínimo 10 minutos</string>
     <string name="pref_tor_track_host_exits_summ">Registra las conexiones recientes a los hosts de destino e intenta usar el mismo nodo de salida para cada uno. Puede evitar captchas interminables.</string>
-    <string name="ask_reset_settings_text">¡InviZible Pro no se puede iniciar %1$s! Intenta restablecer la configuración de %2$s. Si esto no ayuda, reinicie el dispositivo.</string>
+    <string name="ask_reset_settings_text">¡InviZible Pro no se puede iniciar %1$s! Intenta restablecer la configuración de %2$s. Si esto no ayuda, reinicia el dispositivo.</string>
     <string name="ask_reset_settings_btn">Restablecer</string>
     <string name="pref_fast_fake_sni">Falsificar SNI</string>
     <string name="notifications_permission_rationale_message">Las notificaciones son esenciales para mostrar información importante sobre el funcionamiento de la aplicación, el control de la aplicación y los ataques detectados. ¿Desea permitir las notificaciones para InviZible?</string>
@@ -564,4 +564,5 @@
     <string name="pref_common_fast_network_switching_summ">Mantener WiFi y datos móviles activados para cambiar de red más rápido</string>
     <string name="firewall_excluded">Excluido por completo</string>
     <string name="pref_fast_no_addresses_found">No se ha encontrado niniguna dirección</string>
+    <string name="tvConnectionLogIdle">Registro en tiempo real. Nada se guarda.</string>
 </resources>
