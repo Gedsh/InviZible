@@ -32,6 +32,7 @@ import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirec
 import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsLogEntry
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketLogEntry
+import pan.alexander.tordnscrypt.domain.connection_records.entities.MAX_CONNECTION_LOG_RECORDS
 import pan.alexander.tordnscrypt.iptables.Tethering
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.Constants
@@ -42,8 +43,6 @@ import java.text.SimpleDateFormat
 import java.util.*
 import javax.inject.Inject
 import javax.inject.Named
-
-private const val MAX_LINES_IN_LOG = 200
 
 class ConnectionRecordsParser @Inject constructor(
     private val applicationContext: Context,
@@ -98,8 +97,8 @@ class ConnectionRecordsParser @Inject constructor(
 
         var start = 0
         val logSize: Int = connectionRecords.size
-        if (logSize > MAX_LINES_IN_LOG) {
-            start = logSize - MAX_LINES_IN_LOG
+        if (logSize > MAX_CONNECTION_LOG_RECORDS) {
+            start = logSize - MAX_CONNECTION_LOG_RECORDS
         }
 
         for (i in start until logSize) {

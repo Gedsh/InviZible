@@ -15,20 +15,27 @@
         app:cardUseCompatPadding="true"
         app:contentPadding="8dp">
 
-        <ScrollView
-            android:id="@+id/svConnectionLog"
+        <FrameLayout
+            android:id="@+id/connectionLogContent"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:fillViewport="true">
+            android:layout_height="match_parent">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvConnectionLog"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:saveEnabled="false"
+                android:visibility="gone" />
 
             <TextView
                 android:id="@+id/tvConnectionLog"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
                 android:fontFamily="sans-serif-medium"
+                android:gravity="center"
                 android:saveEnabled="false"
                 android:textSize="@dimen/fragment_log_text_size"
                 android:typeface="monospace" />
-        </ScrollView>
+        </FrameLayout>
     </androidx.cardview.widget.CardView>
 </androidx.appcompat.widget.LinearLayoutCompat>

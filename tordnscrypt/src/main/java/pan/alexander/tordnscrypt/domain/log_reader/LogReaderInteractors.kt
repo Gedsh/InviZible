@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.domain.log_reader
@@ -23,6 +23,8 @@ import pan.alexander.tordnscrypt.di.logreader.LogReaderScope
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractor
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
 import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
+import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.DNSCryptInteractor
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.OnDNSCryptLogUpdatedListener
 import pan.alexander.tordnscrypt.domain.log_reader.itpd.ITPDHtmlInteractor
@@ -41,7 +43,8 @@ class LogReaderInteractors @Inject constructor(
     DNSCryptInteractorInterface,
     TorInteractorInterface,
     ITPDInteractorInterface,
-    ConnectionRecordsInteractorInterface {
+    ConnectionRecordsInteractorInterface,
+    ConnectionLogRecordsInteractor {
 
     private val dnsCryptInteractor = DNSCryptInteractor(modulesLogRepository)
     private val torInteractor = TorInteractor(modulesLogRepository)
@@ -103,5 +106,14 @@ class LogReaderInteractors @Inject constructor(
 
     override fun clearConnectionRecords() {
         connectionRecordsInteractor.clearConnectionRecords()
+    }
+
+    override fun addOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) {
+        connectionRecordsInteractor.addRecordListener(listener)
+        logReaderLoop.startLogsParser()
+    }
+
+    override fun removeOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) {
+        connectionRecordsInteractor.removeRecordListener(listener)
     }
 }

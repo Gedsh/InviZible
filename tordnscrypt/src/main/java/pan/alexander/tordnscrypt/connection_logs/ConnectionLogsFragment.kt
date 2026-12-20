@@ -24,13 +24,12 @@ import android.content.SharedPreferences
 import android.os.Bundle
 import android.util.TypedValue
 import android.view.LayoutInflater
-import android.view.Gravity
 import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewTreeObserver
-import androidx.core.text.HtmlCompat
 import androidx.fragment.app.Fragment
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import dagger.Lazy
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.R
@@ -42,21 +41,58 @@ import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOG
 import javax.inject.Inject
 import javax.inject.Named
 
-class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
-    ViewTreeObserver.OnScrollChangedListener {
-    @Inject lateinit var presenter: ConnectionLogsPresenter
-    @Inject @Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
+class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
+    @Inject
+    lateinit var presenter: ConnectionLogsPresenter
+
+    @Inject
+    @Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
     lateinit var defaultPreferences: Lazy<SharedPreferences>
     private var binding: FragmentConnectionLogsBinding? = null
+    private var adapter: ConnectionLogsAdapter? = null
     private var zoom: ScaleGestureDetector? = null
-    @Volatile private var displayVersion = 0L
+    @Volatile
+    private var displayVersion = 0L
+    private var listVersion = 0L
+    private var displayedRows: List<ConnectionLogRow> = emptyList()
+    private var followingUpdate = false
     private var hasRecords = false
     private var waitingForRecords = false
     private var dotIndex = 0
-    private val loggingPreferenceChanged = SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
-        if (CONNECTION_LOGS == key) {
-            displayVersion++
-            presenter.setLoggingEnabled(preferences.getBoolean(CONNECTION_LOGS, true))
+    private val pinchListener = object : RecyclerView.SimpleOnItemTouchListener() {
+        override fun onInterceptTouchEvent(
+            rv: RecyclerView,
+            event: android.view.MotionEvent
+        ): Boolean {
+            zoom?.onTouchEvent(event)
+            return event.pointerCount >= 2 || zoom?.isInProgress == true
+        }
+
+        override fun onTouchEvent(rv: RecyclerView, event: android.view.MotionEvent) {
+            zoom?.onTouchEvent(event)
+        }
+    }
+    private val loggingPreferenceChanged =
+        SharedPreferences.OnSharedPreferenceChangeListener { preferences, key ->
+            if (CONNECTION_LOGS == key) {
+                displayVersion++
+                presenter.setLoggingEnabled(preferences.getBoolean(CONNECTION_LOGS, true))
+            }
+        }
+    private val scrollListener = object : RecyclerView.OnScrollListener() {
+        override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
+            if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                followingUpdate = false
+            }
+            if (!followingUpdate) {
+                onScrollChanged()
+            }
+        }
+
+        override fun onScrolled(recyclerView: RecyclerView, dx: Int, dy: Int) {
+            if (!followingUpdate) {
+                onScrollChanged()
+            }
         }
     }
     private val dotsWaveAnimation = object : Runnable {
@@ -80,7 +116,11 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
         super.onCreate(savedInstanceState)
     }
 
-    override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
+    override fun onCreateView(
+        inflater: LayoutInflater,
+        container: ViewGroup?,
+        savedInstanceState: Bundle?
+    ): View {
         val currentBinding = FragmentConnectionLogsBinding.inflate(inflater, container, false)
         binding = currentBinding
         return currentBinding.root
@@ -89,24 +129,30 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
     @SuppressLint("ClickableViewAccessibility")
     override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
         hasRecords = false
+        val currentBinding = binding ?: return
+        adapter = ConnectionLogsAdapter(logTextSize())
+        currentBinding.rvConnectionLog.apply {
+            layoutManager = LinearLayoutManager(context).apply { stackFromEnd = true }
+            adapter = this@ConnectionLogsFragment.adapter
+            itemAnimator = null
+            addOnScrollListener(scrollListener)
+        }
         showEmptyLog()
-        binding?.svConnectionLog?.viewTreeObserver?.addOnScrollChangedListener(this)
-        zoom = ScaleGestureDetector(requireContext(), object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            override fun onScale(detector: ScaleGestureDetector): Boolean {
-                val minimum = resources.getDimension(R.dimen.fragment_log_text_size)
-                val current = TopFragment.logsTextSize.takeIf { it > 0 } ?: minimum
-                TopFragment.logsTextSize = (current * detector.scaleFactor).coerceIn(minimum, minimum * 1.5f)
-                updateTextSize()
-                return true
-            }
-        })
-        binding?.svConnectionLog?.setOnTouchListener { _, event ->
-            if (event.pointerCount >= 2 || zoom?.isInProgress == true) {
-                zoom?.onTouchEvent(event)
-                true
-            } else {
-                false
-            }
+        zoom = ScaleGestureDetector(
+            requireContext(),
+            object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                override fun onScale(detector: ScaleGestureDetector): Boolean {
+                    val minimum = resources.getDimension(R.dimen.fragment_log_text_size)
+                    TopFragment.logsTextSize =
+                        (logTextSize() * detector.scaleFactor).coerceIn(minimum, minimum * 1.5f)
+                    updateTextSize()
+                    return true
+                }
+            })
+        currentBinding.rvConnectionLog.addOnItemTouchListener(pinchListener)
+        currentBinding.tvConnectionLog.setOnTouchListener { _, event ->
+            zoom?.onTouchEvent(event)
+            event.pointerCount >= 2 || zoom?.isInProgress == true
         }
         updateTextSize()
     }
@@ -124,63 +170,76 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
     }
 
     override fun onPause() {
-        defaultPreferences.get().unregisterOnSharedPreferenceChangeListener(loggingPreferenceChanged)
+        defaultPreferences.get()
+            .unregisterOnSharedPreferenceChangeListener(loggingPreferenceChanged)
         displayVersion++
-        if (::presenter.isInitialized) {
-            presenter.onPause()
-        }
+        presenter.onPause()
         super.onPause()
-        hasRecords = false
+        clearRows()
         showEmptyLog()
         binding?.tvConnectionLog?.removeCallbacks(dotsWaveAnimation)
     }
 
-    override fun onScrollChanged() {
-        if (::presenter.isInitialized) {
-            binding?.svConnectionLog?.let {
-                val autoScrollAllowed = !it.canScrollVertically(1) || !it.canScrollVertically(-1)
-                presenter.setAutoScroll(autoScrollAllowed)
-                if (!autoScrollAllowed) {
-                    displayVersion++
-                }
-            }
+    fun onScrollChanged() {
+        val list = binding?.rvConnectionLog ?: return
+        val allowed = !list.canScrollVertically(1) || !list.canScrollVertically(-1)
+        if (!allowed && presenter.isAutoScrollAllowed()) {
+            displayVersion++
+            listVersion++
+            followingUpdate = false
+            // Resubmitting the committed list invalidates an in-flight diff.
+            adapter?.submitList(displayedRows)
         }
+        presenter.setAutoScroll(allowed)
     }
 
-    override fun showConnectionRecords(html: String, onDisplayed: () -> Unit) {
+    override fun showConnectionRecords(records: List<ConnectionLogRow>, onDisplayed: () -> Unit) {
         val currentView = view ?: return
         val version = displayVersion
         currentView.post {
-            if (view !== currentView || version != displayVersion || !isResumed
+            if (view !== currentView
+                || version != displayVersion
+                || !isResumed
                 || !presenter.isActive()
-                || html.isNotBlank() && !presenter.isAutoScrollAllowed()) {
+                || records.isNotEmpty() && !presenter.isAutoScrollAllowed()
+            ) {
                 return@post
             }
             val currentBinding = binding ?: return@post
-            val records = HtmlCompat.fromHtml(html, HtmlCompat.FROM_HTML_MODE_LEGACY)
-            hasRecords = records.isNotBlank()
-            if (!hasRecords) {
+            if (records.isEmpty()) {
+                clearRows()
                 showEmptyLog()
                 onDisplayed()
                 return@post
             }
-            currentBinding.tvConnectionLog.removeCallbacks(dotsWaveAnimation)
-            updateTextSize()
-            currentBinding.tvConnectionLog.gravity = Gravity.BOTTOM or Gravity.START
-            currentBinding.tvConnectionLog.setTextIsSelectable(true)
-            currentBinding.tvConnectionLog.text = records
-            onDisplayed()
-            val currentScroll = currentBinding.svConnectionLog
-            currentScroll.post {
-                if (view === currentView && version == displayVersion && isResumed
-                    && presenter.isAutoScrollAllowed()) {
-                    currentScroll.computeScroll()
-                    val lastChild = currentScroll.getChildAt(currentScroll.childCount - 1)
-                    if (lastChild != null) {
-                        val remaining = lastChild.bottom + currentScroll.paddingBottom -
-                            (currentScroll.scrollY + currentScroll.height)
-                        if (remaining > 0) {
-                            currentScroll.smoothScrollBy(0, remaining)
+            followingUpdate = true
+            val update = ++listVersion
+            adapter?.submitList(records) {
+                if (view !== currentView
+                    || version != displayVersion
+                    || update != listVersion
+                    || !isResumed
+                ) {
+                    return@submitList
+                }
+                displayedRows = records
+                hasRecords = true
+                currentBinding.tvConnectionLog.removeCallbacks(dotsWaveAnimation)
+                currentBinding.tvConnectionLog.visibility = View.GONE
+                currentBinding.rvConnectionLog.visibility = View.VISIBLE
+                onDisplayed()
+                currentBinding.rvConnectionLog.post {
+                    if (view === currentView
+                        && version == displayVersion
+                        && update == listVersion
+                        && isResumed
+                        && presenter.isAutoScrollAllowed()
+                    ) {
+                        currentBinding.rvConnectionLog.scrollToPosition(records.lastIndex)
+                    }
+                    currentBinding.rvConnectionLog.post {
+                        if (view === currentView && version == displayVersion && update == listVersion) {
+                            followingUpdate = false
                         }
                     }
                 }
@@ -188,25 +247,33 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
         }
     }
 
+    private fun clearRows() {
+        listVersion++
+        hasRecords = false
+        followingUpdate = false
+        displayedRows = emptyList()
+        adapter?.submitList(emptyList())
+    }
+
+    private fun logTextSize() = TopFragment.logsTextSize.takeIf { it > 0 }
+        ?: resources.getDimension(R.dimen.fragment_log_text_size)
+
     private fun updateTextSize() {
-        val logTextSize = TopFragment.logsTextSize.takeIf { it > 0 }
-            ?: resources.getDimension(R.dimen.fragment_log_text_size)
-        binding?.tvConnectionLog?.setTextSize(TypedValue.COMPLEX_UNIT_PX,
-            if (!hasRecords && waitingForRecords) {
-                logTextSize * 1.5f
-            } else {
-                logTextSize
-            }
+        val size = logTextSize()
+        adapter?.setTextSize(size)
+        binding?.tvConnectionLog?.setTextSize(
+            TypedValue.COMPLEX_UNIT_PX,
+            if (waitingForRecords) size * 1.5f else size
         )
     }
 
     private fun showEmptyLog() {
         waitingForRecords = presenter.isLoggingActive()
         updateTextSize()
+        binding?.rvConnectionLog?.visibility = View.GONE
         binding?.tvConnectionLog?.let {
+            it.visibility = View.VISIBLE
             it.removeCallbacks(dotsWaveAnimation)
-            it.gravity = Gravity.CENTER
-            it.setTextIsSelectable(false)
             it.text = if (waitingForRecords) {
                 DotsWave.frame(dotIndex)
             } else {
@@ -216,23 +283,22 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View,
                 it.postDelayed(dotsWaveAnimation, DotsWave.FRAME_INTERVAL_MS)
             }
         }
-        if (::presenter.isInitialized) {
-            presenter.onLoggingStateChanged(waitingForRecords)
-        }
+        presenter.onLoggingStateChanged(waitingForRecords)
     }
 
     @SuppressLint("ClickableViewAccessibility")
     override fun onDestroyView() {
+        displayVersion++
         binding?.tvConnectionLog?.removeCallbacks(dotsWaveAnimation)
-        if (::presenter.isInitialized) {
-            presenter.onPause()
+        presenter.onPause()
+        binding?.rvConnectionLog?.apply {
+            removeOnScrollListener(scrollListener)
+            removeOnItemTouchListener(pinchListener)
+            adapter = null
         }
-        binding?.svConnectionLog?.let {
-            it.setOnTouchListener(null)
-            if (it.viewTreeObserver.isAlive) {
-                it.viewTreeObserver.removeOnScrollChangedListener(this)
-            }
-        }
+        binding?.tvConnectionLog?.setOnTouchListener(null)
+        clearRows()
+        adapter = null
         binding = null
         zoom = null
         super.onDestroyView()

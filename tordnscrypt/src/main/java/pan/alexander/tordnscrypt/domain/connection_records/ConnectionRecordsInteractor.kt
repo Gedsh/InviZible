@@ -24,6 +24,7 @@ import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.di.logreader.LogReaderScope
 import pan.alexander.tordnscrypt.modules.ModulesStatus
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogRecord
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
 import java.lang.Exception
@@ -43,6 +44,16 @@ class ConnectionRecordsInteractor @Inject constructor(
     private val applicationContext = App.instance.applicationContext
     private val listeners =
         ConcurrentHashMap<Class<*>, WeakReference<OnConnectionRecordsUpdatedListener>>()
+    private val recordListeners =
+        ConcurrentHashMap<Class<*>, WeakReference<OnConnectionLogRecordsUpdatedListener>>()
+
+    fun addRecordListener(listener: OnConnectionLogRecordsUpdatedListener) {
+        recordListeners[listener.javaClass] = WeakReference(listener)
+    }
+
+    fun removeRecordListener(listener: OnConnectionLogRecordsUpdatedListener) {
+        recordListeners.remove(listener.javaClass)
+    }
 
     fun <T : OnConnectionRecordsUpdatedListener> addListener(listener: T?) {
         listener?.let { listeners[it.javaClass] = WeakReference(it) }
@@ -59,7 +70,12 @@ class ConnectionRecordsInteractor @Inject constructor(
                 listeners.remove(key, reference)
             }
         }
-        return listeners.isNotEmpty()
+        recordListeners.forEach { (key, reference) ->
+            if (reference.get() == null) {
+                recordListeners.remove(key, reference)
+            }
+        }
+        return listeners.isNotEmpty() || recordListeners.isNotEmpty()
     }
 
     fun convertRecords() {
@@ -75,7 +91,7 @@ class ConnectionRecordsInteractor @Inject constructor(
     }
 
     fun stopConverter(forceStop: Boolean = false) {
-        if (listeners.isEmpty() || forceStop) {
+        if (!hasAnyListener() || forceStop) {
             connectionRecordsRepository.connectionRawRecordsNoMoreRequired()
             converter.get().onStop()
         }
@@ -90,7 +106,7 @@ class ConnectionRecordsInteractor @Inject constructor(
 
         val status = ModulesStatus.getInstance()
         if (!status.isConnectionLogActive) {
-            notifyListeners("")
+            notifyEmptyRecords()
             return
         }
 
@@ -102,7 +118,7 @@ class ConnectionRecordsInteractor @Inject constructor(
         }
 
         if (rawConnections.isEmpty()) {
-            notifyListeners("")
+            notifyEmptyRecords()
             return
         }
 
@@ -115,18 +131,27 @@ class ConnectionRecordsInteractor @Inject constructor(
         }
 
         if (connectionRecords.isEmpty()) {
-            notifyListeners("")
+            notifyEmptyRecords()
             return
         }
 
-        val records = try {
-            parser.formatLines(connectionRecords)
-        } catch (e: Exception) {
-            loge("ConnectionRecordsInteractor formatLines", e, true)
-            return
+        if (recordListeners.isNotEmpty()) {
+            notifyRecordListeners(ConnectionLogRecord.snapshot(connectionRecords))
         }
+        if (listeners.isNotEmpty()) {
+            val records = try {
+                parser.formatLines(connectionRecords)
+            } catch (e: Exception) {
+                loge("ConnectionRecordsInteractor formatLines", e, true)
+                return
+            }
+            notifyListeners(records)
+        }
+    }
 
-        notifyListeners(records)
+    private fun notifyEmptyRecords() {
+        notifyListeners("")
+        notifyRecordListeners(emptyList())
     }
 
     private fun notifyListeners(records: String) {
@@ -137,6 +162,17 @@ class ConnectionRecordsInteractor @Inject constructor(
             } else {
                 listeners.remove(listener.key, listener.value)
 
+            }
+        }
+    }
+
+    private fun notifyRecordListeners(records: List<ConnectionLogRecord>) {
+        recordListeners.forEach { (key, reference) ->
+            val target = reference.get()
+            if (target?.isActive() == true) {
+                target.onConnectionRecordsUpdated(records)
+            } else {
+                recordListeners.remove(key, reference)
             }
         }
     }

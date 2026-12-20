@@ -35,23 +35,38 @@ closes and relaunches the activity with DNSCrypt stopped and Tor/I2P running, th
 recreates it; alignment checks use the naturally initialized DNS label.
 Display-only lifecycle/animation fixtures use proxy mode while simulating module
 states to avoid VPN startup and restore the previous mode afterward.
-Switching tabs does not clear history, add a polling loop or create another record
-converter. Log formatting,
-scroll-to-pause and shared text-size zoom are preserved. `ViewPagerAdapterTest`,
+Portrait LOG uses a RecyclerView with a combined timestamp/app/protocol header
+(preserving the bold app name) and separate selectable fields for each hostname,
+destination, route and outcome. The header arrow stays inline after the protocol,
+including for multiline shared-UID app names. Other separators follow their fields
+and stay vertically centered beside multiline text so wrapped lines
+retain the original order.
+Arrow spans center the visible glyph against lowercase text-body ink rather than the
+font baseline; raster regressions cover inline and standalone arrows at multiple sizes.
+The structured subscription receives detached snapshots from the existing converter; landscape
+keeps the original HTML subscription and combined DNS display. Both paths share
+one conversion and the existing 200-record window. The row mapper preserves
+legacy formatting, colors, DNS-only entries, route suppression for blocked records
+and tethering labels. `ConnectionLogRowMapperTest` covers formatting parity,
+snapshot detachment, bounded history, the combined header and app-name emphasis,
+recycled fields and long-address wrapping.
+It also covers late app-name updates and cancellation while row mapping is running.
+Switching tabs does not clear source history, add a polling loop or create another
+record converter. Scroll-to-pause and shared text-size zoom are preserved. `ViewPagerAdapterTest`,
 `MainTabsTest`, `ConnectionLogsPresenterTest` and `DnsLogPlacementTest` cover ordering,
 settings changes, restoration, orientation, listener ownership, late callbacks,
 duplicate updates and paused scrolling, including updates queued before the user
 scrolls into the middle and pauses between text rendering and the posted scroll.
 LOG preserves the original DNS behavior: auto-scroll remains enabled at the top
 or bottom, updates scroll to the latest line without changing focus, and scrolling
-into the middle pauses updates. Tests exercise repeated updates with smooth scrolling.
+into the middle pauses updates. Live list updates use immediate bottom positioning
+and no item animations. Tests exercise scrolling around asynchronous list commits.
 Paused snapshots remain eligible for display when scrolling resumes. Real-time LOG display uses the existing
 log-reader cadence rather than requesting an immediate additional conversion.
 Attaching the LOG listener retains the existing behavior of requesting the fast
-parser cadence. Rendered snapshots remain deduplicated
-through smooth scrolling; skipped queued snapshots can be retried after scrolling
+parser cadence. Identical presentation rows are deduplicated; skipped queued snapshots can be retried after scrolling
 resumes, and stale display acknowledgements cannot update a replacement view.
-Pausing scrolling also invalidates queued text and scroll callbacks, even if
+Pausing scrolling also invalidates queued list diffs and scroll callbacks, even if
 scrolling resumes before those callbacks run. The activity regression verifies
 that these callbacks cannot replace the text retained in the rendered cache.
 Empty LOG displays the shared dots wave while connection logging is active,
@@ -63,12 +78,12 @@ alignment and scrolling return when records arrive. `ConnectionLogsEmptyStateTes
 covers centering, animation progress, tab visibility and replacement by records.
 Pausing LOG replaces rendered records with its empty state before returning to
 the tab, and its text is excluded from saved view state. Background/resume,
-tab-switch and hierarchy-restoration regressions prevent old text from flashing
+tab-switch regressions and disabled view-state saving prevent old records from flashing
 before the wave and a fresh snapshot. The record history itself is retained.
 Short logs align at the bottom of the viewport, while empty states remain centered;
 overflowing logs retain normal scrolling.
 LOG uses the same outer container and card margin as DNS so their empty-state
-centers align; the empty-state regression compares their card bounds.
+centers align.
 The LOG view binding is released after its animation callbacks and view listeners
 are removed in `onDestroyView`; lifecycle and recreation regressions cover reuse.
 `DotsWaveTest` verifies the reusable frames shared with excluded-site resolution.

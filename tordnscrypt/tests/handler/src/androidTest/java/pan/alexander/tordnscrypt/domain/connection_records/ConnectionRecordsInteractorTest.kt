@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.connection_records.entities.DnsRecord
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogRecord
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.*
@@ -32,6 +33,13 @@ class ConnectionRecordsInteractorTest {
         var failRead = false
         var raw: List<ConnectionData> = emptyList()
         val updates = mutableListOf<String>()
+        val recordUpdates = mutableListOf<List<ConnectionLogRecord>>()
+        private val recordListener = object : OnConnectionLogRecordsUpdatedListener {
+            override fun isActive() = true
+            override fun onConnectionRecordsUpdated(records: List<ConnectionLogRecord>) {
+                recordUpdates.add(records)
+            }
+        }
         private val repository = object : ConnectionRecordsRepository {
             override fun getRawConnectionRecords(): List<ConnectionData> {
                 reads++
@@ -60,6 +68,7 @@ class ConnectionRecordsInteractorTest {
             status.itpdState = STOPPED
             firewall.set(status, STOPPED)
             interactor.addListener(listener)
+            interactor.addRecordListener(recordListener)
         }
 
         fun setFirewall(state: ModuleState) { firewall.set(status, state) }
@@ -67,6 +76,8 @@ class ConnectionRecordsInteractorTest {
         override fun close() {
             status.mode = savedMode
             interactor.removeListener(listener)
+            interactor.removeRecordListener(recordListener)
+            assertFalse(interactor.hasAnyListener())
             status.dnsCryptState = savedDns
             status.torState = savedTor
             status.itpdState = savedI2p
@@ -83,6 +94,7 @@ class ConnectionRecordsInteractorTest {
             fixture.interactor.convertRecords()
             assertEquals(0, fixture.reads)
             assertEquals(listOf(""), fixture.updates)
+            assertEquals(listOf(emptyList<ConnectionLogRecord>()), fixture.recordUpdates)
         }
     }
 
@@ -98,6 +110,8 @@ class ConnectionRecordsInteractorTest {
             fixture.interactor.convertRecords()
             assertEquals(3, fixture.reads)
             assertEquals(listOf("", "", ""), fixture.updates)
+            assertEquals(3, fixture.recordUpdates.size)
+            assertTrue(fixture.recordUpdates.all { it.isEmpty() })
         }
     }
 

@@ -22,6 +22,7 @@ package pan.alexander.tordnscrypt.di.logreader
 import dagger.Binds
 import dagger.Module
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
 import pan.alexander.tordnscrypt.domain.log_reader.DNSCryptInteractorInterface
 import pan.alexander.tordnscrypt.domain.log_reader.ITPDInteractorInterface
 import pan.alexander.tordnscrypt.domain.log_reader.LogReaderInteractors
@@ -48,4 +49,9 @@ abstract class LogReaderInteractorsModule {
     abstract fun provideConnectionRecordsInteractor(
         logReaderInteractors: LogReaderInteractors
     ): ConnectionRecordsInteractorInterface
+
+    @Binds
+    abstract fun provideConnectionLogRecordsInteractor(
+        logReaderInteractors: LogReaderInteractors
+    ): ConnectionLogRecordsInteractor
 }

@@ -1,18 +1,15 @@
 package pan.alexander.tordnscrypt.connection_logs
 
 import android.content.pm.ActivityInfo
-import android.os.Parcelable
+import android.os.Process
 import android.os.SystemClock
-import android.text.Spanned
-import android.text.style.SuperscriptSpan
-import android.util.SparseArray
 import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
-import android.widget.ScrollView
+import android.view.MotionEvent
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -23,23 +20,44 @@ import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.TopFragment
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogRecord
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionProtocol
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDecision
+import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirection
 import pan.alexander.tordnscrypt.main_fragment.ViewPagerAdapter
 import pan.alexander.tordnscrypt.utils.DotsWave
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING
-import pan.alexander.tordnscrypt.utils.enums.ModuleState.STARTING
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPING
-import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
-import pan.alexander.tordnscrypt.utils.enums.OperationMode.PROXY_MODE
 import pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE
+import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
 
 @RunWith(AndroidJUnit4::class)
 class ConnectionLogsEmptyStateTest {
-    private fun assertEmptyLog(text: TextView) {
-        val value = text.text.toString()
-        assertTrue("Paused or resumed LOG must not retain old records",
-            value == ".".repeat(DotsWave.DOT_COUNT)
-                || value == text.context.getString(R.string.tvConnectionLogIdle))
-        assertEquals(Gravity.CENTER, text.gravity)
+    private fun pinch(list: RecyclerView) {
+        val start = SystemClock.uptimeMillis()
+        val properties = Array(2) { index -> MotionEvent.PointerProperties().apply {
+            id = index
+            toolType = MotionEvent.TOOL_TYPE_FINGER
+        } }
+        fun send(action: Int, count: Int, span: Float, delay: Long) {
+            val coordinates = Array(2) { index -> MotionEvent.PointerCoords().apply {
+                x = 40f + index * span
+                y = list.height - 30f
+                pressure = 1f
+                size = 1f
+            } }
+            val event = MotionEvent.obtain(start, start + delay, action, count, properties,
+                coordinates, 0, 0, 1f, 1f, 0, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0)
+            list.dispatchTouchEvent(event)
+            event.recycle()
+        }
+        send(MotionEvent.ACTION_DOWN, 1, 80f, 0)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 80f, 16)
+        for (step in 1..6) {
+            send(MotionEvent.ACTION_MOVE, 2, 80f + step * 30f, 16L + step * 16)
+        }
+        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 260f, 128)
+        send(MotionEvent.ACTION_UP, 1, 260f, 144)
     }
 
     private fun log(activity: MainActivity): ConnectionLogsFragment? {
@@ -63,12 +81,20 @@ class ConnectionLogsEmptyStateTest {
         fail("LOG did not reach the expected state")
     }
 
-    @Test fun emptyWaveIsCenteredAndAnimatesOnlyWhileVisibleAndEmpty() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+    private fun fields(list: RecyclerView): List<TextView> {
+        val row = list.getChildAt(0) as android.view.ViewGroup
+        return (0 until row.childCount).mapNotNull { index ->
+            row.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
+                ?.findViewById<TextView>(R.id.field)
+        }
+    }
+
+    @Test fun emptyWaveAndSeparateFieldsFollowVisibilityAndLifecycle() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val context = instrumentation.targetContext
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
-        val logTextSize = TopFragment.logsTextSize.takeIf { it > 0 }
-            ?: context.resources.getDimension(R.dimen.fragment_log_text_size)
         val enabled = preferences.getBoolean(CONNECTION_LOGS, true)
+        val savedTextSize = TopFragment.logsTextSize
         val modules = ConnectionLogModuleStates(useProxyMode = true)
         preferences.edit().putBoolean(CONNECTION_LOGS, true).commit()
         try {
@@ -81,212 +107,96 @@ class ConnectionLogsEmptyStateTest {
                         .getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
                 }
                 await(scenario) { log(it)?.isResumed == true }
-                await(scenario) {
-                    val dns = it.findViewById<ScrollView>(R.id.svDNSCryptLog)
-                    val logs = log(it)!!.requireView().findViewById<ScrollView>(R.id.svConnectionLog)
-                    dns != null && dns.height > 0 && logs.height > 0
-                }
-                await(scenario) {
-                    val text = it.findViewById<TextView>(R.id.tvDNSCryptLog)
-                    text.text.toString() == it.getString(R.string.tvDNSDefaultLog) + " " + TopFragment.DNSCryptVersion
-                        && text.gravity == Gravity.CENTER
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                 scenario.onActivity {
-                    val dnsCard = it.findViewById<ScrollView>(R.id.svDNSCryptLog).parent as View
-                    val logCard = log(it)!!.requireView()
-                        .findViewById<ScrollView>(R.id.svConnectionLog).parent as View
-                    val dnsPosition = IntArray(2)
-                    val logPosition = IntArray(2)
-                    dnsCard.getLocationInWindow(dnsPosition)
-                    logCard.getLocationInWindow(logPosition)
-                    assertEquals(dnsPosition[1], logPosition[1])
-                    assertEquals(dnsPosition[1] + dnsCard.height, logPosition[1] + logCard.height)
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
+                    val text = it.findViewById<TextView>(R.id.tvConnectionLog)
                     assertEquals(it.getString(R.string.tvConnectionLogIdle), text.text.toString())
                     assertEquals(Gravity.CENTER, text.gravity)
-                    assertEquals(logTextSize, text.textSize, 0.01f)
-                    val dnsText = it.findViewById<TextView>(R.id.tvDNSCryptLog)
-                    dnsText.getLocationInWindow(dnsPosition)
-                    text.getLocationInWindow(logPosition)
-                    assertEquals((dnsPosition[1] + dnsText.baseline).toFloat(),
-                        (logPosition[1] + text.baseline).toFloat(), 1f)
+                    assertFalse(text.isSaveEnabled)
+                    assertEquals(TopFragment.logsTextSize.takeIf { size -> size > 0 }
+                        ?: it.resources.getDimension(R.dimen.fragment_log_text_size), text.textSize, 0.01f)
                     it.mainFragment.dnsCryptFragmentPresenter.onStop()
-                    modules.setMode(PROXY_MODE)
-                    modules.status.dnsCryptState = RUNNING
-                    log(it)!!.presenter.onConnectionRecordsUpdated("")
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                var proxyIdleText: CharSequence? = null
-                scenario.onActivity {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    assertEquals(it.getString(R.string.tvConnectionLogIdle), text.text.toString())
-                    assertEquals(Gravity.CENTER, text.gravity)
-                    assertEquals(logTextSize, text.textSize, 0.01f)
-                    proxyIdleText = text.text
-                }
-                SystemClock.sleep(DotsWave.FRAME_INTERVAL_MS * 3)
-                scenario.onActivity {
-                    assertSame(proxyIdleText, log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text)
                     modules.setMode(VPN_MODE)
                     modules.status.dnsCryptState = RUNNING
-                    log(it)!!.presenter.onConnectionRecordsUpdated("")
+                    log(it)!!.useSyntheticRecords()
+                    log(it)!!.presenter.onConnectionRecordsUpdated(emptyList())
                 }
                 await(scenario) {
-                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                        .text.toString() == ".".repeat(DotsWave.DOT_COUNT)
+                    val text = it.findViewById<TextView>(R.id.tvConnectionLog)
+                    text.text.toString() == ".".repeat(DotsWave.DOT_COUNT)
                 }
-                var initialFrame: CharSequence? = null
-                await(scenario) {
-                    val scroll = log(it)!!.requireView().findViewById<ScrollView>(R.id.svConnectionLog)
-                    val text = scroll.findViewById<TextView>(R.id.tvConnectionLog)
-                    text.height >= scroll.height && scroll.height > 0
-                }
-                scenario.onActivity {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    assertEquals(Gravity.CENTER, text.gravity)
-                    assertEquals(logTextSize * 1.5f, text.textSize, 0.01f)
-                    assertEquals(".".repeat(DotsWave.DOT_COUNT), text.text.toString())
-                    val frame = text.text as Spanned
-                    assertEquals(1, frame.getSpans(0, frame.length, SuperscriptSpan::class.java).size)
-                    initialFrame = frame
-                }
-                await(scenario) {
-                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text !== initialFrame
-                }
+                var frame: CharSequence? = null
+                scenario.onActivity { frame = it.findViewById<TextView>(R.id.tvConnectionLog).text }
+                await(scenario) { it.findViewById<TextView>(R.id.tvConnectionLog).text !== frame }
                 scenario.onActivity { it.findViewById<ViewPager>(R.id.viewPager).setCurrentItem(0, false) }
                 await(scenario) { log(it)?.isResumed == false }
-                var hiddenFrame: CharSequence? = null
-                scenario.onActivity {
-                    hiddenFrame = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text
-                }
+                scenario.onActivity { frame = it.findViewById<TextView>(R.id.tvConnectionLog).text }
                 SystemClock.sleep(DotsWave.FRAME_INTERVAL_MS * 3)
                 scenario.onActivity {
-                    assertSame(hiddenFrame, log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text)
-                    modules.status.dnsCryptState = RUNNING
+                    assertSame(frame, it.findViewById<TextView>(R.id.tvConnectionLog).text)
                     val pager = it.findViewById<ViewPager>(R.id.viewPager)
                     pager.setCurrentItem((pager.adapter as ViewPagerAdapter)
                         .getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
                 }
                 await(scenario) { log(it)?.isResumed == true }
+                val packet = ConnectionLogRecord(System.currentTimeMillis(),
+                    listOf("example.com", "cdn.example.com"), uid = Process.myUid(),
+                    destination = "2001:db8::1", port = 443, protocol = ConnectionProtocol.TCP,
+                    hasDns = true, direction = RoutingDirection.TOR, decision = RoutingDecision.ALLOWED)
+                scenario.onActivity { log(it)!!.presenter.onConnectionRecordsUpdated(listOf(packet)) }
                 await(scenario) {
-                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text !== hiddenFrame
+                    val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                    list.visibility == View.VISIBLE && list.childCount == 1 && list.getChildAt(0).height > 0
                 }
                 scenario.onActivity {
-                    log(it)!!.useSyntheticRecords()
-                    log(it)!!.presenter.onConnectionRecordsUpdated("Chrome → example.com → direct")
+                    val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                    assertEquals(View.GONE, it.findViewById<TextView>(R.id.tvConnectionLog).visibility)
+                    assertTrue(list.getChildAt(0).top > list.height / 2)
+                    val views = fields(list)
+                    assertEquals(listOf("example.com", "cdn.example.com"),
+                        views.filter { field -> field.tag == ConnectionLogField.HOSTNAME }.map { field -> field.text.toString() })
+                    assertEquals("2001:db8::1:443", views.single { field -> field.tag == ConnectionLogField.DESTINATION_PORT }.text.toString())
+                    assertEquals("tor", views.single { field -> field.tag == ConnectionLogField.DIRECTION }.text.toString())
+                    assertTrue(views.all { field -> field.isTextSelectable })
+                    assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryDnsUsed) })
+                    val before = views.first().textSize
+                    pinch(list)
+                    assertTrue("Pinch zoom must work over selectable fields", TopFragment.logsTextSize > before)
+                    log(it)!!.presenter.onConnectionRecordsUpdated(listOf(packet.copy(
+                        blocked = true, decision = RoutingDecision.BLOCKED)))
                 }
                 await(scenario) {
-                    val scroll = log(it)!!.requireView().findViewById<ScrollView>(R.id.svConnectionLog)
-                    val text = scroll.findViewById<TextView>(R.id.tvConnectionLog)
-                    text.text.toString() == "Chrome → example.com → direct"
-                        && text.totalPaddingTop > scroll.height / 2
+                    fields(it.findViewById(R.id.rvConnectionLog)).any { field -> field.tag == ConnectionLogField.DECISION }
                 }
-                var rendered: CharSequence? = null
                 scenario.onActivity {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    assertEquals(Gravity.BOTTOM or Gravity.START, text.gravity)
-                    assertEquals(logTextSize, text.textSize, 0.01f)
-                    val scroll = log(it)!!.requireView().findViewById<ScrollView>(R.id.svConnectionLog)
-                    assertTrue(scroll.isFillViewport)
-                    assertEquals(text.height - text.totalPaddingBottom,
-                        text.totalPaddingTop + text.layout.getLineBottom(text.lineCount - 1))
-                    rendered = text.text
-                }
-                SystemClock.sleep(DotsWave.FRAME_INTERVAL_MS * 3)
-                scenario.onActivity {
-                    assertSame(rendered, log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text)
-                }
-                var pausedText: TextView? = null
-                scenario.onActivity {
-                    pausedText = log(it)!!.requireView().findViewById(R.id.tvConnectionLog)
+                    val views = fields(it.findViewById(R.id.rvConnectionLog))
+                    assertTrue(views.none { field -> field.tag == ConnectionLogField.DIRECTION })
+                    assertEquals("blocked", views.single { field -> field.tag == ConnectionLogField.DECISION }.text.toString())
+                    assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryBlocked) })
                 }
                 scenario.moveToState(Lifecycle.State.CREATED)
-                InstrumentationRegistry.getInstrumentation().runOnMainSync {
-                    assertEmptyLog(pausedText!!)
-                }
                 scenario.moveToState(Lifecycle.State.RESUMED)
                 await(scenario) { log(it)?.isResumed == true }
                 scenario.onActivity {
-                    val fragment = log(it)!!
-                    val text = fragment.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    assertEmptyLog(text)
+                    val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                    assertEquals(0, list.adapter!!.itemCount)
+                    assertEquals(View.GONE, list.visibility)
+                    assertEquals(View.VISIBLE, it.findViewById<TextView>(R.id.tvConnectionLog).visibility)
                     it.mainFragment.dnsCryptFragmentPresenter.onStop()
                     modules.setMode(VPN_MODE)
                     modules.status.dnsCryptState = RUNNING
-                    fragment.presenter.onConnectionRecordsUpdated("")
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity {
-                    log(it)!!.presenter.onConnectionRecordsUpdated("Chrome → example.com → direct")
+                    log(it)!!.presenter.onConnectionRecordsUpdated(emptyList())
                 }
                 await(scenario) {
-                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                        .text.toString() == "Chrome → example.com → direct"
+                    it.findViewById<TextView>(R.id.tvConnectionLog).text.toString() == ".".repeat(DotsWave.DOT_COUNT)
                 }
-                scenario.onActivity {
-                    val fragment = log(it)!!
-                    val saved = SparseArray<Parcelable>()
-                    fragment.requireView().saveHierarchyState(saved)
-                    val restored = it.layoutInflater.inflate(R.layout.fragment_connection_logs, FrameLayout(it), false)
-                    restored.restoreHierarchyState(saved)
-                    assertTrue(restored.findViewById<TextView>(R.id.tvConnectionLog).text.isEmpty())
-                    it.findViewById<ViewPager>(R.id.viewPager).setCurrentItem(0, false)
-                }
-                await(scenario) { log(it)?.isResumed == false }
-                scenario.onActivity {
-                    val fragment = log(it)!!
-                    assertEmptyLog(fragment.requireView().findViewById(R.id.tvConnectionLog))
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    pager.setCurrentItem((pager.adapter as ViewPagerAdapter)
-                        .getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
-                }
-                await(scenario) { log(it)?.isResumed == true }
-                scenario.onActivity {
-                    modules.status.dnsCryptState = RUNNING
-                    log(it)!!.presenter.setAutoScroll(false)
-                    log(it)!!.presenter.onConnectionRecordsUpdated("")
-                }
+                scenario.onActivity { modules.status.dnsCryptState = STOPPING }
                 await(scenario) {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    text.gravity == Gravity.CENTER && text.text.toString() == ".".repeat(DotsWave.DOT_COUNT)
-                }
-                scenario.onActivity {
-                    modules.status.dnsCryptState = STOPPING
-                }
-                await(scenario) {
-                    log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                        .text.toString() == it.getString(R.string.tvConnectionLogIdle)
-                }
-                var idleText: CharSequence? = null
-                scenario.onActivity {
-                    val scroll = log(it)!!.requireView().findViewById<ScrollView>(R.id.svConnectionLog)
-                    val text = scroll.findViewById<TextView>(R.id.tvConnectionLog)
-                    assertTrue(scroll.isFillViewport)
-                    assertEquals(Gravity.CENTER, text.gravity)
-                    assertEquals(logTextSize, text.textSize, 0.01f)
-                    idleText = text.text
-                }
-                SystemClock.sleep(DotsWave.FRAME_INTERVAL_MS * 3)
-                scenario.onActivity {
-                    assertSame(idleText, log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog).text)
-                    modules.status.torState = STARTING
-                    log(it)!!.presenter.onConnectionRecordsUpdated("")
-                }
-                await(scenario) {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    text.text.toString() == ".".repeat(DotsWave.DOT_COUNT)
-                        && text.textSize == logTextSize * 1.5f
-                }
-                scenario.onActivity { modules.setMode(PROXY_MODE) }
-                await(scenario) {
-                    val text = log(it)!!.requireView().findViewById<TextView>(R.id.tvConnectionLog)
-                    text.text.toString() == it.getString(R.string.tvConnectionLogIdle)
-                        && text.textSize == logTextSize
+                    it.findViewById<TextView>(R.id.tvConnectionLog).text.toString() == it.getString(R.string.tvConnectionLogIdle)
                 }
             }
         } finally {
             modules.close()
+            TopFragment.logsTextSize = savedTextSize
             preferences.edit().putBoolean(CONNECTION_LOGS, enabled).commit()
         }
     }

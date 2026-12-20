@@ -4,15 +4,15 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
-import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
+import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPING
 
 @RunWith(AndroidJUnit4::class)
 class ConnectionLogsPresenterTest {
     @Test fun disabledLoggingShowsIdleWithoutSubscribing() {
-        val presenter = ConnectionLogsPresenter { error("Disabled logging must not initialize the interactor") }
+        val presenter = newLogPresenter { error("Disabled logging must not initialize the interactor") }
         val display = Display()
         presenter.onResume(display, loggingEnabled = false)
         presenter.onConnectionRecordsUpdated("retained records")
@@ -25,7 +25,7 @@ class ConnectionLogsPresenterTest {
         ConnectionLogModuleStates().use { modules ->
             modules.status.dnsCryptState = RUNNING
             val records = Records()
-            val presenter = ConnectionLogsPresenter { records }
+            val presenter = newLogPresenter { records }
             val display = Display()
             presenter.onResume(display)
             presenter.onConnectionRecordsUpdated("previous")
@@ -47,18 +47,18 @@ class ConnectionLogsPresenterTest {
         }
     }
 
-    private class Records : ConnectionRecordsInteractorInterface {
-        var listener: OnConnectionRecordsUpdatedListener? = null
+    private class Records : ConnectionLogRecordsInteractor {
+        var listener: OnConnectionLogRecordsUpdatedListener? = null
         var additions = 0
         var removals = 0
         var clears = 0
-        override fun <T : OnConnectionRecordsUpdatedListener> addOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) {
-            listener = onConnectionRecordsUpdatedListener
+        override fun addOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) {
+            this.listener = listener
             additions++
         }
-        override fun <T : OnConnectionRecordsUpdatedListener> removeOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) {
-            assertSame(listener, onConnectionRecordsUpdatedListener)
-            listener = null
+        override fun removeOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) {
+            assertSame(this.listener, listener)
+            this.listener = null
             removals++
         }
         override fun clearConnectionRecords() { clears++ }
@@ -67,8 +67,8 @@ class ConnectionLogsPresenterTest {
     private class Display(private val acknowledge: Boolean = true) : ConnectionLogsPresenter.View {
         val records = mutableListOf<String>()
         val acknowledgements = mutableListOf<() -> Unit>()
-        override fun showConnectionRecords(html: String, onDisplayed: () -> Unit) {
-            records.add(html)
+        override fun showConnectionRecords(records: List<ConnectionLogRow>, onDisplayed: () -> Unit) {
+            this.records.add(records.joinToString("<br />") { it.record.domains.single() })
             acknowledgements.add(onDisplayed)
             if (acknowledge) {
                 onDisplayed()
@@ -78,7 +78,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun visibilityOwnsExactlyOneListenerAndNeverClearsHistory() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display()
         assertFalse(presenter.isActive())
         presenter.onResume(display)
@@ -97,7 +97,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun unchangedRecordsAreSkippedButReenteringReplaysTheSnapshot() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display()
         presenter.onResume(display)
         repeat(3) { presenter.onConnectionRecordsUpdated("<br />example.com") }
@@ -112,7 +112,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun scrollingPausesDisplayButDoesNotLoseTheNextSnapshot() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display()
         presenter.onResume(display)
         presenter.setAutoScroll(false)
@@ -128,7 +128,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun lateCallbacksCannotReachPausedOrDestroyedViews() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val oldView = Display()
         presenter.onResume(oldView)
         val callback = records.listener!!
@@ -145,7 +145,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun pausedQueuedSnapshotCanBeDeliveredAgainAfterResumingScroll() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display(acknowledge = false)
         presenter.onResume(display)
         presenter.onConnectionRecordsUpdated("snapshot")
@@ -161,7 +161,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun smoothScrollingDoesNotInvalidateRenderedContent() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display()
         presenter.onResume(display)
         presenter.onConnectionRecordsUpdated("snapshot")
@@ -176,7 +176,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun lateDisplayAcknowledgementCannotSuppressNewViewSnapshot() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val oldView = Display(acknowledge = false)
         presenter.onResume(oldView)
         presenter.onConnectionRecordsUpdated("snapshot")
@@ -191,7 +191,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun emptyRecordsClearPausedLogsAndAreDeduplicated() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display()
         presenter.onResume(display)
         presenter.onConnectionRecordsUpdated("previous")
@@ -207,7 +207,7 @@ class ConnectionLogsPresenterTest {
 
     @Test fun emptyUpdateSupersedesPendingTextEvenIfEmptyWasPreviouslyDisplayed() {
         val records = Records()
-        val presenter = ConnectionLogsPresenter { records }
+        val presenter = newLogPresenter { records }
         val display = Display(acknowledge = false)
         presenter.onResume(display)
         presenter.onConnectionRecordsUpdated("")
@@ -225,7 +225,7 @@ class ConnectionLogsPresenterTest {
     @Test fun moduleTransitionsRefreshIdenticalEmptySnapshots() {
         ConnectionLogModuleStates().use { modules ->
             val records = Records()
-            val presenter = ConnectionLogsPresenter { records }
+            val presenter = newLogPresenter { records }
             val display = Display()
             presenter.onResume(display)
             presenter.onConnectionRecordsUpdated("")
@@ -246,7 +246,7 @@ class ConnectionLogsPresenterTest {
     @Test fun observedStopBetweenRecordUpdatesDoesNotSuppressRestartedWave() {
         ConnectionLogModuleStates().use { modules ->
             val records = Records()
-            val presenter = ConnectionLogsPresenter { records }
+            val presenter = newLogPresenter { records }
             val display = Display()
             presenter.onResume(display)
             modules.status.dnsCryptState = RUNNING

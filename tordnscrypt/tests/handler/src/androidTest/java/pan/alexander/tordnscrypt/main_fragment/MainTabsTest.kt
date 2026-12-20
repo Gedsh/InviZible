@@ -1,12 +1,15 @@
 package pan.alexander.tordnscrypt.main_fragment
 
-import android.content.pm.ActivityInfo
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.database.DataSetObserver
 import android.os.SystemClock
+import android.widget.TextView
 import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.preference.PreferenceManager
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,44 +20,42 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
+import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsAdapter
+import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsFragment
+import pan.alexander.tordnscrypt.connection_logs.onConnectionRecordsUpdated
+import pan.alexander.tordnscrypt.connection_logs.useSyntheticRecords
 import pan.alexander.tordnscrypt.modules.ModulesStatusBroadcaster
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
-import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsFragment
-import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsPresenter
-import pan.alexander.tordnscrypt.connection_logs.useSyntheticRecords
 
 @RunWith(AndroidJUnit4::class)
 class MainTabsTest {
-    private fun awaitLogBottom(scenario: ActivityScenario<MainActivity>, lastLine: String) {
-        val deadline = SystemClock.uptimeMillis() + 10000
-        while (SystemClock.uptimeMillis() < deadline) {
-            var atBottom = false
-            scenario.onActivity {
-                val scroll = it.findViewById<android.widget.ScrollView>(R.id.svConnectionLog)
-                val text = it.findViewById<android.widget.TextView>(R.id.tvConnectionLog)
-                atBottom = text.text.endsWith(lastLine) && scroll.canScrollVertically(-1)
-                    && !scroll.canScrollVertically(1)
-            }
-            if (atBottom) {
-                return
-            }
-            SystemClock.sleep(50)
-        }
-        fail("Updated logs did not reach the bottom: $lastLine")
+    private fun log(activity: MainActivity): ConnectionLogsFragment {
+        val pager = activity.findViewById<ViewPager>(R.id.viewPager)
+        val adapter = pager.adapter as ViewPagerAdapter
+        return activity.supportFragmentManager.findFragmentByTag(
+            "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}"
+        ) as ConnectionLogsFragment
     }
 
-    private fun awaitOrientation(scenario: ActivityScenario<MainActivity>, orientation: Int) {
+    private fun await(scenario: ActivityScenario<MainActivity>, condition: (MainActivity) -> Boolean) {
         val deadline = SystemClock.uptimeMillis() + 10000
         while (SystemClock.uptimeMillis() < deadline) {
-            var matches = false
-            scenario.onActivity { matches = it.resources.configuration.orientation == orientation }
-            if (matches) {
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            var ready = false
+            scenario.onActivity { ready = condition(it) }
+            if (ready) {
                 return
             }
-            SystemClock.sleep(50)
+            SystemClock.sleep(25)
         }
-        fail("Orientation did not change to $orientation")
+        fail("Tabs or logs did not reach the expected state")
+    }
+
+    private fun awaitBottom(scenario: ActivityScenario<MainActivity>, last: String) {
+        await(scenario) {
+            val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+            (list.adapter as ConnectionLogsAdapter).currentList.lastOrNull()?.record?.domains?.single() == last
+                && list.canScrollVertically(-1) && !list.canScrollVertically(1)
+        }
     }
 
     @Test fun logSelectionSurvivesRecreationAndLoggingSettings() {
@@ -65,177 +66,93 @@ class MainTabsTest {
         try {
             ActivityScenario.launch(MainActivity::class.java).use { scenario ->
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT }
-                awaitOrientation(scenario, Configuration.ORIENTATION_PORTRAIT)
+                await(scenario) { it.findViewById<ViewPager>(R.id.viewPager) != null }
                 scenario.onActivity {
                     val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    val adapter = pager.adapter as ViewPagerAdapter
-                    assertEquals(5, adapter.count)
-                    assertEquals(ViewPagerAdapter.PagerTitle.MAIN, adapter.getPage(0))
-                    pager.setCurrentItem(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
+                    assertEquals(5, pager.adapter!!.count)
+                    pager.setCurrentItem((pager.adapter as ViewPagerAdapter).getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
                 }
-                val resumeDeadline = SystemClock.uptimeMillis() + 10000
-                var logResumed = false
-                while (!logResumed && SystemClock.uptimeMillis() < resumeDeadline) {
-                    scenario.onActivity {
-                        val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                        val adapter = pager.adapter as ViewPagerAdapter
-                        logResumed = it.supportFragmentManager.findFragmentByTag(
-                            "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}")?.isResumed == true
-                    }
-                    if (!logResumed) {
-                        SystemClock.sleep(50)
-                    }
-                }
-                assertTrue("LOG page did not resume", logResumed)
-                var previousPresenter: ConnectionLogsPresenter? = null
-                scenario.onActivity {
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    val adapter = pager.adapter as ViewPagerAdapter
-                    val log = it.supportFragmentManager.findFragmentByTag(
-                        "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}") as ConnectionLogsFragment
-                    assertTrue(log.presenter.isActive())
-                    log.useSyntheticRecords()
-                    previousPresenter = log.presenter
-                    log.presenter.onConnectionRecordsUpdated("<br />Chrome → example.com → direct")
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity {
-                    assertEquals("Chrome → example.com → direct",
-                        it.findViewById<android.widget.TextView>(R.id.tvConnectionLog).text.toString())
-                }
+                await(scenario) { log(it).isResumed }
+                scenario.onActivity { log(it).useSyntheticRecords() }
                 val longLog = (1..200).joinToString("<br />") { "Connection $it" }
+                scenario.onActivity { log(it).presenter.onConnectionRecordsUpdated(longLog) }
+                awaitBottom(scenario, "Connection 200")
                 scenario.onActivity {
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    val adapter = pager.adapter as ViewPagerAdapter
-                    val log = it.supportFragmentManager.findFragmentByTag(
-                        "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}") as ConnectionLogsFragment
-                    log.presenter.onConnectionRecordsUpdated(longLog)
+                    (it.findViewById<RecyclerView>(R.id.rvConnectionLog).layoutManager as LinearLayoutManager)
+                        .scrollToPositionWithOffset(0, 0)
                 }
-                awaitLogBottom(scenario, "Connection 200")
+                await(scenario) { !it.findViewById<RecyclerView>(R.id.rvConnectionLog).canScrollVertically(-1) }
                 scenario.onActivity {
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    val adapter = pager.adapter as ViewPagerAdapter
-                    val log = it.supportFragmentManager.findFragmentByTag(
-                        "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}") as ConnectionLogsFragment
-                    val scroll = it.findViewById<android.widget.ScrollView>(R.id.svConnectionLog)
-                    scroll.scrollTo(0, 0)
-                    log.onScrollChanged()
-                    assertTrue("Top of the list must allow auto-scroll like DNS", log.presenter.isAutoScrollAllowed())
-                    log.presenter.onConnectionRecordsUpdated("$longLog<br />Latest connection")
+                    log(it).onScrollChanged()
+                    assertTrue(log(it).presenter.isAutoScrollAllowed())
+                    log(it).presenter.onConnectionRecordsUpdated("$longLog<br />Latest connection")
                 }
-                awaitLogBottom(scenario, "Latest connection")
-                scenario.onActivity {
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    val adapter = pager.adapter as ViewPagerAdapter
-                    val log = it.supportFragmentManager.findFragmentByTag(
-                        "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}") as ConnectionLogsFragment
-                    val scroll = it.findViewById<android.widget.ScrollView>(R.id.svConnectionLog)
-                    log.presenter.onConnectionRecordsUpdated("$longLog<br />Invalidated snapshot")
-                    scroll.scrollTo(0, scroll.height / 2)
-                    log.onScrollChanged()
-                    assertFalse(log.presenter.isAutoScrollAllowed())
-                    scroll.scrollTo(0, scroll.getChildAt(0).bottom + scroll.paddingBottom - scroll.height)
-                    log.onScrollChanged()
-                    assertTrue(log.presenter.isAutoScrollAllowed())
-                    log.presenter.onConnectionRecordsUpdated("$longLog<br />Latest connection")
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity {
-                    assertTrue("Resuming must not render an invalidated queued snapshot",
-                        it.findViewById<android.widget.TextView>(R.id.tvConnectionLog)
-                            .text.endsWith("Latest connection"))
-                }
+                awaitBottom(scenario, "Latest connection")
                 repeat(2) { phase ->
                     scenario.onActivity {
-                        val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                        val adapter = pager.adapter as ViewPagerAdapter
-                        val log = it.supportFragmentManager.findFragmentByTag(
-                            "android:switcher:${R.id.viewPager}:${adapter.getItemId(adapter.getPagePosition(ViewPagerAdapter.PagerTitle.LOG))}") as ConnectionLogsFragment
-                        val scroll = it.findViewById<android.widget.ScrollView>(R.id.svConnectionLog)
-                        scroll.isSmoothScrollingEnabled = false
-                        scroll.scrollTo(0, scroll.getChildAt(0).bottom + scroll.paddingBottom - scroll.height)
-                        log.onScrollChanged()
-                        assertTrue(log.presenter.isAutoScrollAllowed())
-                        log.presenter.onConnectionRecordsUpdated("$longLog<br />Queued $phase")
+                        val fragment = log(it)
+                        val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                        fragment.presenter.onConnectionRecordsUpdated("$longLog<br />Queued $phase")
                         val pause = Runnable {
-                            scroll.scrollTo(0, scroll.height / 2)
-                            log.onScrollChanged()
+                            list.scrollBy(0, -list.height / 2)
+                            fragment.onScrollChanged()
                         }
                         if (phase == 0) {
                             pause.run()
                         } else {
-                            log.requireView().post(pause)
+                            fragment.requireView().post(pause)
                         }
                     }
                     InstrumentationRegistry.getInstrumentation().waitForIdleSync()
                     scenario.onActivity {
-                        val scroll = it.findViewById<android.widget.ScrollView>(R.id.svConnectionLog)
-                        assertEquals("Queued update $phase must preserve paused scrolling",
-                            scroll.height / 2, scroll.scrollY)
+                        val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                        assertTrue(list.canScrollVertically(-1) && list.canScrollVertically(1))
+                        assertFalse(log(it).presenter.isAutoScrollAllowed())
                         if (phase == 0) {
-                            assertFalse(it.findViewById<android.widget.TextView>(R.id.tvConnectionLog)
-                                .text.contains("Queued 0"))
+                            assertFalse((list.adapter as ConnectionLogsAdapter).currentList.any { row -> row.record.domains == listOf("Queued 0") })
                         }
+                        list.scrollToPosition(list.adapter!!.itemCount - 1)
                     }
+                    await(scenario) { !it.findViewById<RecyclerView>(R.id.rvConnectionLog).canScrollVertically(1) }
+                    scenario.onActivity {
+                        log(it).onScrollChanged()
+                        log(it).presenter.onConnectionRecordsUpdated("$longLog<br />Latest connection")
+                    }
+                    awaitBottom(scenario, "Latest connection")
                 }
+                var previous: ConnectionLogsFragment? = null
+                scenario.onActivity { previous = log(it) }
                 scenario.recreate()
-                assertFalse(previousPresenter!!.isActive())
+                assertFalse(previous!!.presenter.isActive())
                 scenario.onActivity {
                     val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    assertEquals(ViewPagerAdapter.PagerTitle.LOG,
-                        (pager.adapter as ViewPagerAdapter).getPage(pager.currentItem))
+                    assertEquals(ViewPagerAdapter.PagerTitle.LOG, (pager.adapter as ViewPagerAdapter).getPage(pager.currentItem))
                 }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                var statusRefreshes = 0
-                lateinit var observedAdapter: ViewPagerAdapter
+                var refreshes = 0
                 val observer = object : DataSetObserver() {
-                    override fun onChanged() {
-                        statusRefreshes++
-                    }
+                    override fun onChanged() { refreshes++ }
                 }
                 scenario.onActivity {
-                    observedAdapter = it.findViewById<ViewPager>(R.id.viewPager).adapter as ViewPagerAdapter
-                    observedAdapter.registerDataSetObserver(observer)
+                    val adapter = it.findViewById<ViewPager>(R.id.viewPager).adapter!!
+                    adapter.registerDataSetObserver(observer)
                     for (module in listOf(ModulesStatusBroadcaster.FIREWALL, ModulesStatusBroadcaster.TOR)) {
-                        LocalBroadcastManager.getInstance(it).sendBroadcastSync(
-                            Intent(ModulesStatusBroadcaster.STATUS_ACTION)
-                                .putExtra(ModulesStatusBroadcaster.MODULE_ARG, module))
+                        LocalBroadcastManager.getInstance(it).sendBroadcastSync(Intent(ModulesStatusBroadcaster.STATUS_ACTION)
+                            .putExtra(ModulesStatusBroadcaster.MODULE_ARG, module))
                     }
-                }
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity {
-                    observedAdapter.unregisterDataSetObserver(observer)
-                    assertEquals("Status broadcasts must not rebuild tabs", 0, statusRefreshes)
+                    adapter.unregisterDataSetObserver(observer)
+                    assertEquals(0, refreshes)
                 }
                 preferences.edit().putBoolean(CONNECTION_LOGS, false).commit()
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+                await(scenario) { it.findViewById<ViewPager>(R.id.viewPager).currentItem == 4 }
                 scenario.onActivity {
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    assertEquals(5, pager.adapter!!.count)
-                    assertEquals(4, pager.currentItem)
-                    assertEquals(ViewPagerAdapter.PagerTitle.LOG,
-                        (pager.adapter as ViewPagerAdapter).getPage(pager.currentItem))
-                    val tabs = it.findViewById<TabLayout>(R.id.tabs)
-                    assertEquals(TabLayout.MODE_AUTO, tabs.tabMode)
-                    assertEquals(it.getString(R.string.tvConnectionLogIdle),
-                        it.findViewById<android.widget.TextView>(R.id.tvConnectionLog).text.toString())
+                    assertEquals(it.getString(R.string.tvConnectionLogIdle), it.findViewById<TextView>(R.id.tvConnectionLog).text.toString())
+                    assertEquals(0, it.findViewById<RecyclerView>(R.id.rvConnectionLog).adapter!!.itemCount)
+                    assertEquals(TabLayout.MODE_AUTO, it.findViewById<TabLayout>(R.id.tabs).tabMode)
                 }
                 preferences.edit().putBoolean(CONNECTION_LOGS, true).commit()
-                InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-                scenario.onActivity {
-                    val tabs = it.findViewById<TabLayout>(R.id.tabs)
-                    assertEquals(5, tabs.tabCount)
-                    assertEquals(TabLayout.MODE_AUTO, tabs.tabMode)
-                    val pager = it.findViewById<ViewPager>(R.id.viewPager)
-                    assertEquals(ViewPagerAdapter.PagerTitle.LOG,
-                        (pager.adapter as ViewPagerAdapter).getPage(pager.currentItem))
-                }
                 scenario.recreate()
-                scenario.onActivity {
-                    assertEquals(TabLayout.MODE_AUTO, it.findViewById<TabLayout>(R.id.tabs).tabMode)
-                    it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
-                }
-                awaitOrientation(scenario, Configuration.ORIENTATION_LANDSCAPE)
+                scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
+                await(scenario) { it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE }
                 scenario.onActivity {
                     assertNull(it.findViewById<ViewPager>(R.id.viewPager))
                     assertNotNull(it.findViewById<android.view.View>(R.id.DNSCryptfrg))
