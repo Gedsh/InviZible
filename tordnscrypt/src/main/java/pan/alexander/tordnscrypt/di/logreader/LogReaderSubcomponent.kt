@@ -24,6 +24,7 @@ import dagger.BindsInstance
 import dagger.Subcomponent
 import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsFragment
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter
+import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptRunFragment
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentPresenter
 import pan.alexander.tordnscrypt.modules.ModulesStateLoop
 import pan.alexander.tordnscrypt.settings.PreferencesFastFragment
@@ -41,6 +42,7 @@ interface LogReaderSubcomponent {
 
     fun inject(presenter: DNSCryptFragmentPresenter)
     fun inject(fragment: ConnectionLogsFragment)
+    fun inject(fragment: DNSCryptRunFragment)
     fun inject(presenter: TorFragmentPresenter)
     fun inject(presenter: ITPDFragmentPresenter)
     fun inject(modulesStateLoop: ModulesStateLoop)

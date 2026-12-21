@@ -58,7 +58,7 @@ import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.dialogs.FakeSniInputDialogFragment;
 import pan.alexander.tordnscrypt.dialogs.NotificationDialogFragment;
 import pan.alexander.tordnscrypt.dialogs.SniInputListener;
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface;
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.language.Language;
 import pan.alexander.tordnscrypt.modules.ModulesAux;
@@ -115,7 +115,7 @@ public class PreferencesFastFragment extends PreferenceFragmentCompat
     @Inject
     public Lazy<NflogManager> nflogManager;
     @Inject
-    public Lazy<ConnectionRecordsInteractorInterface> connectionRecordsInteractor;
+    public Lazy<ConnectionLogRecordsInteractor> connectionRecordsInteractor;
     @Inject
     public Lazy<PathVars> pathVars;
     @Inject

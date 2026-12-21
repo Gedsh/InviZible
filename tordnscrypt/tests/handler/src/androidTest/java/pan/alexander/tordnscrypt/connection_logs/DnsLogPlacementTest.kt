@@ -9,8 +9,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentView
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
-import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
+import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.log_reader.DNSCryptInteractorInterface
 import pan.alexander.tordnscrypt.domain.log_reader.LogDataModel
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.OnDNSCryptLogUpdatedListener
@@ -24,6 +24,47 @@ import java.lang.reflect.Proxy
 
 @RunWith(AndroidJUnit4::class)
 class DnsLogPlacementTest {
+    @Test fun moduleOutputRefreshesWhenDifferentLinesHaveTheSameLength() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        ConnectionLogModuleStates().use { modules ->
+            val rendered = ArrayList<String>()
+            lateinit var presenter: DNSCryptFragmentPresenter
+            instrumentation.runOnMainSync {
+                modules.status.dnsCryptState = RUNNING
+                val activity = Activity()
+                val view = Proxy.newProxyInstance(DNSCryptFragmentView::class.java.classLoader,
+                    arrayOf(DNSCryptFragmentView::class.java)) { _, method, args ->
+                    when (method.name) {
+                        "getFragmentActivity" -> activity
+                        "setDNSCryptLogViewText" -> {
+                            if (!args.isNullOrEmpty()) {
+                                rendered.add(args[0].toString())
+                            }
+                            null
+                        }
+                        else -> null
+                    }
+                } as DNSCryptFragmentView
+                presenter = DNSCryptFragmentPresenter(view)
+                DNSCryptFragmentPresenter::class.java.getDeclaredField("fixedModuleState").apply {
+                    isAccessible = true
+                    set(presenter, RUNNING)
+                }
+                presenter.onDNSCryptLogUpdated(LogDataModel(lines = "first"))
+                presenter.onDNSCryptLogUpdated(LogDataModel(lines = "other"))
+                presenter.onDNSCryptLogUpdated(LogDataModel(lines = "other"))
+            }
+            instrumentation.waitForIdleSync()
+            instrumentation.runOnMainSync {
+                try {
+                    assertEquals(listOf("first", "other"), rendered)
+                } finally {
+                    presenter.onStop()
+                }
+            }
+        }
+    }
+
     @Test fun stoppedDnsRetainsVersionWhileOtherModulesKeepParsing() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val context = instrumentation.targetContext
@@ -71,9 +112,6 @@ class DnsLogPlacementTest {
                         }
                         presenter.defaultPreferences = dagger.Lazy { preferences }
                         presenter.setDnsCryptStopped()
-                        if (orientation == Configuration.ORIENTATION_LANDSCAPE) {
-                            presenter.onConnectionRecordsUpdated("<br />Chrome → example.com")
-                        }
                     }
                     for (lines in listOf("", "old DNSCrypt output", "later shutdown output")) {
                         instrumentation.runOnMainSync {
@@ -81,10 +119,10 @@ class DnsLogPlacementTest {
                         }
                         instrumentation.waitForIdleSync()
                         assertEquals("$runningModule, orientation=$orientation",
-                            if (orientation == Configuration.ORIENTATION_PORTRAIT) "version" else "Chrome → example.com",
+                            "version",
                             displayed)
                         assertEquals("Repeated stopped callbacks must preserve the initial label",
-                            if (orientation == Configuration.ORIENTATION_PORTRAIT) 1 else 0, versionRenders)
+                            1, versionRenders)
                     }
                 }
             }
@@ -96,7 +134,7 @@ class DnsLogPlacementTest {
         }
     }
 
-    @Test fun dnsPresenterSubscribesToConnectionRecordsOnlyInLandscape() {
+    @Test fun dnsPresenterOnlySubscribesToModuleOutput() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.runOnMainSync {
             val context = instrumentation.targetContext
@@ -125,15 +163,15 @@ class DnsLogPlacementTest {
                         }
                     }
                     presenter.connectionRecordsInteractor = dagger.Lazy {
-                        object : ConnectionRecordsInteractorInterface {
-                            override fun <T : OnConnectionRecordsUpdatedListener> addOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) { connectionAdds++ }
-                            override fun <T : OnConnectionRecordsUpdatedListener> removeOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) {}
+                        object : ConnectionLogRecordsInteractor {
+                            override fun addOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) { connectionAdds++ }
+                            override fun removeOnConnectionRecordsUpdatedListener(listener: OnConnectionLogRecordsUpdatedListener) {}
                             override fun clearConnectionRecords() { fail("Changing display must not clear history") }
                         }
                     }
                     presenter.displayLog()
                     assertEquals(1, dnsAdds)
-                    assertEquals(if (orientation == Configuration.ORIENTATION_LANDSCAPE) 1 else 0, connectionAdds)
+                    assertEquals(0, connectionAdds)
                     presenter.stopDisplayLog()
                     preferences.edit().clear().commit()
                 }

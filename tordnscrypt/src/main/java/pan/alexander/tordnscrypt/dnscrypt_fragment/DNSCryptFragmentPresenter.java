@@ -44,9 +44,8 @@ import pan.alexander.tordnscrypt.dialogs.NotificationDialogFragment;
 import pan.alexander.tordnscrypt.dialogs.NotificationHelper;
 import pan.alexander.tordnscrypt.dialogs.RequestIgnoreBatteryOptimizationDialog;
 import pan.alexander.tordnscrypt.dialogs.RequestIgnoreDataRestrictionDialog;
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface;
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor;
 import pan.alexander.tordnscrypt.domain.log_reader.DNSCryptInteractorInterface;
-import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener;
 import pan.alexander.tordnscrypt.domain.log_reader.LogDataModel;
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.OnDNSCryptLogUpdatedListener;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
@@ -59,7 +58,6 @@ import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper;
 
 import static pan.alexander.tordnscrypt.di.SharedPreferencesModule.DEFAULT_PREFERENCES_NAME;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
-import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_OUTBOUND_PROXY;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.FAULT;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RESTARTING;
@@ -76,14 +74,14 @@ import javax.inject.Inject;
 import javax.inject.Named;
 
 public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInterface,
-        OnDNSCryptLogUpdatedListener, OnConnectionRecordsUpdatedListener {
+        OnDNSCryptLogUpdatedListener {
 
     @Inject
     public Lazy<PreferenceRepository> preferenceRepository;
     @Inject
     public Lazy<DNSCryptInteractorInterface> dnsCryptInteractor;
     @Inject
-    public Lazy<ConnectionRecordsInteractorInterface> connectionRecordsInteractor;
+    public Lazy<ConnectionLogRecordsInteractor> connectionRecordsInteractor;
     @Inject
     @Named(DEFAULT_PREFERENCES_NAME)
     public Lazy<SharedPreferences> defaultPreferences;
@@ -96,8 +94,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
     private volatile boolean dnsCryptLogAutoScroll = true;
 
     private volatile LogDataModel savedLogData;
-    private volatile int savedLinesLength;
-    private volatile String savedConnectionRecords = "<br />";
+    private volatile String displayedLines = "";
     private boolean fixedDNSCryptReady;
     private boolean fixedDNSCryptError;
 
@@ -148,7 +145,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             } else if (currentModuleState == STOPPED) {
                 setDNSCryptProgressBarIndeterminate(false);
                 setDnsCryptStopped();
-                if (!showConnectionLogsInDnsScreen()) {
+                if (!isLandscape()) {
                     view.getFragmentActivity().getWindow().getDecorView().post(() -> {
                         if (isActive() && modulesStatus.getDnsCryptState() == STOPPED
                                 && !ModulesAux.isDnsCryptSavedStateRunning()) {
@@ -165,7 +162,9 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             setDNSCryptInstalled(false);
         }
 
-        registerZoomGestureDetector();
+        if (!isLandscape()) {
+            registerZoomGestureDetector();
+        }
     }
 
     public void onStop() {
@@ -180,8 +179,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             dnsCryptLogAutoScroll = true;
             fixedModuleState = STOPPED;
             savedLogData = null;
-            savedLinesLength = 0;
-            savedConnectionRecords = "";
+            displayedLines = "";
             fixedDNSCryptReady = false;
             fixedDNSCryptError = false;
         }
@@ -200,15 +198,9 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         dnsCryptInteractor.get().addOnDNSCryptLogUpdatedListener(this);
 
-        if (showConnectionLogsInDnsScreen() && !isRealTimeLogsDisabled() && (modulesStatus.getMode() == VPN_MODE
-                || modulesStatus.getMode() == ROOT_MODE
-                || isFixTTL())) {
-            connectionRecordsInteractor.get().addOnConnectionRecordsUpdatedListener(this);
-        }
-
         savedLogData = null;
 
-        savedLinesLength = 0;
+        displayedLines = "";
     }
 
     @Override
@@ -217,13 +209,9 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             dnsCryptInteractor.get().removeOnDNSCryptLogUpdatedListener(this);
         }
 
-        if (connectionRecordsInteractor != null) {
-            connectionRecordsInteractor.get().removeOnConnectionRecordsUpdatedListener(this);
-        }
-
         savedLogData = null;
 
-        savedLinesLength = 0;
+        displayedLines = "";
     }
 
     private void setDnsCryptStarting() {
@@ -256,11 +244,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         view.setDNSCryptStatus(R.string.tvDNSStop, R.color.textModuleStatusColorStopped);
         view.setStartButtonText(R.string.btnDNSCryptStart);
 
-        if (!showConnectionLogsInDnsScreen()
-                || modulesStatus.getTorState() != RUNNING && modulesStatus.getFirewallState() != RUNNING
-                || isRealTimeLogsDisabled()) {
-            view.setDNSCryptLogViewText();
-        }
+        view.setDNSCryptLogViewText();
 
         setFixedReadyState(false);
         setFixedErrorState(false);
@@ -320,7 +304,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         String lastLines = dnsCryptLogData.getLines();
 
         if (lastLines.isEmpty()
-                || !showConnectionLogsInDnsScreen() && modulesStatus.getDnsCryptState() == STOPPED) {
+                || modulesStatus.getDnsCryptState() == STOPPED) {
             if (isActive()) {
                 view.getFragmentActivity().runOnUiThread(() -> {
                     if (isActive()) {
@@ -331,9 +315,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             return;
         }
 
-        int linesLength = lastLines.length();
-
-        if (dnsCryptLogData.equals(savedLogData) && savedLinesLength == linesLength) {
+        if (dnsCryptLogData.equals(savedLogData) && lastLines.equals(displayedLines)) {
             return;
         }
 
@@ -341,20 +323,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             lastLines = "";
         }
 
-        Spanned htmlLines;
-        if (savedConnectionRecords.replaceFirst("^<br />", "").isEmpty()) {
-            htmlLines = HtmlCompat.fromHtml(lastLines, FROM_HTML_MODE_LEGACY);
-        } else if (lastLines.isEmpty()) {
-            htmlLines = HtmlCompat.fromHtml(
-                    savedConnectionRecords.replaceFirst("^<br />", ""),
-                    FROM_HTML_MODE_LEGACY
-            );
-        } else {
-            htmlLines = HtmlCompat.fromHtml(
-                    lastLines + "<br />" + savedConnectionRecords,
-                    FROM_HTML_MODE_LEGACY
-            );
-        }
+        Spanned htmlLines = HtmlCompat.fromHtml(lastLines, FROM_HTML_MODE_LEGACY);
 
         if (!isActive()) {
             return;
@@ -366,16 +335,16 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
                 return;
             }
 
-            if (savedLinesLength != linesLength && dnsCryptLogAutoScroll) {
+            if (!dnsCryptLogData.getLines().equals(displayedLines) && dnsCryptLogAutoScroll) {
 
-                if (!showConnectionLogsInDnsScreen() && modulesStatus.getDnsCryptState() == STOPPED) {
+                if (modulesStatus.getDnsCryptState() == STOPPED) {
                     view.setDNSCryptLogViewText();
                 } else {
                     view.setDNSCryptLogViewText(htmlLines);
                     view.scrollDNSCryptLogViewToBottom();
                 }
 
-                savedLinesLength = linesLength;
+                displayedLines = dnsCryptLogData.getLines();
             }
 
             if (dnsCryptLogData.equals(savedLogData)) {
@@ -455,104 +424,6 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
     }
 
     @Override
-    public void onConnectionRecordsUpdated(@NonNull String connectionRecords) {
-        String logLines = "";
-        if (savedLogData != null && modulesStatus.getDnsCryptState() != STOPPED) {
-            logLines = savedLogData.getLines();
-        }
-        if (modulesStatus.getDnsCryptState() != STOPPING && modulesStatus.getDnsCryptState() != STOPPED
-                || modulesStatus.getTorState() != STOPPING && modulesStatus.getTorState() != STOPPED
-                || modulesStatus.getFirewallState() != STOPPING && modulesStatus.getFirewallState() != STOPPED) {
-            displayDnsResponses(logLines, connectionRecords);
-        }
-    }
-
-    private void displayDnsResponses(String savedLogLines, String connectionRecords) {
-
-        if (modulesStatus.getMode() != VPN_MODE
-                && modulesStatus.getMode() != ROOT_MODE
-                && !isFixTTL()
-                || isRealTimeLogsDisabled()) {
-            if (!savedConnectionRecords.isEmpty()) {
-                savedConnectionRecords = "";
-
-                Spanned htmlLines = HtmlCompat.fromHtml(savedLogLines, FROM_HTML_MODE_LEGACY);
-
-                if (!isActive()) {
-                    return;
-                }
-
-                view.getFragmentActivity().runOnUiThread(() -> {
-                    if (isActive()) {
-                        view.setDNSCryptLogViewText(htmlLines);
-                        view.scrollDNSCryptLogViewToBottom();
-                    }
-                });
-            }
-
-            return;
-        }
-
-        if (!dnsCryptLogAutoScroll) {
-            return;
-        }
-
-        if (connectionRecords.equals(savedConnectionRecords)
-                && (!savedLogLines.isEmpty() || modulesStatus.getDnsCryptState() == STOPPED)) {
-            return;
-        }
-
-        Spanned htmlLines;
-        if (connectionRecords.replaceFirst("^<br />", "").isEmpty()) {
-            htmlLines = HtmlCompat.fromHtml(savedLogLines, FROM_HTML_MODE_LEGACY);
-        } else if (savedLogLines.isEmpty()) {
-            htmlLines = HtmlCompat.fromHtml(
-                    connectionRecords.replaceFirst("^<br />", ""),
-                    FROM_HTML_MODE_LEGACY
-            );
-        } else {
-            htmlLines = HtmlCompat.fromHtml(
-                    savedLogLines + "<br />" + connectionRecords,
-                    FROM_HTML_MODE_LEGACY
-            );
-        }
-
-        if (!isActive()) {
-            return;
-        }
-
-        view.getFragmentActivity().runOnUiThread(() -> {
-            if (isActive()) {
-                if (dnsCryptLogAutoScroll) {
-                    view.setDNSCryptLogViewText(htmlLines);
-                    view.scrollDNSCryptLogViewToBottom();
-                    if (!savedLogLines.isEmpty() || modulesStatus.getDnsCryptState() == STOPPED) {
-                        savedConnectionRecords = connectionRecords;
-                    }
-                }
-            } else {
-                savedConnectionRecords = "";
-            }
-        });
-    }
-
-    /* For testing purposes
-    String strDiffCalc(String s1, String s2) {
-
-        if (s1.isEmpty() || s2.isEmpty()) {
-            return null;
-        }
-
-        if (s1.length() > s2.length()) {
-            return s1.substring(s2.length() - 1);
-        } else if (s2.length() > s1.length()) {
-            return s2.substring(s1.length() - 1);
-        } else {
-            return null;
-        }
-    }*/
-
-    @Override
     public void refreshDNSCryptState() {
 
         if (!isActive()) {
@@ -591,14 +462,14 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             setDNSCryptProgressBarIndeterminate(true);
         } else if (currentModuleState == FAULT) {
             savedLogData = null;
-            savedLinesLength = 0;
+            displayedLines = "";
             setDnsCryptSomethingWrong();
             setDNSCryptProgressBarIndeterminate(false);
             setFixedReadyState(false);
         } else if (currentModuleState == STOPPED) {
 
             savedLogData = null;
-            savedLinesLength = 0;
+            displayedLines = "";
 
             if (ModulesAux.isDnsCryptSavedStateRunning()) {
                 setDNSCryptStoppedBySystem();
@@ -809,12 +680,9 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         return modulesStatus.isUseModulesWithRoot() && modulesStatus.getMode() == ROOT_MODE;
     }
 
-    private boolean showConnectionLogsInDnsScreen() {
+    private boolean isLandscape() {
         return context != null && context.getResources().getConfiguration().orientation
                 == Configuration.ORIENTATION_LANDSCAPE;
     }
 
-    private boolean isRealTimeLogsDisabled() {
-        return !defaultPreferences.get().getBoolean(CONNECTION_LOGS, true);
-    }
 }

@@ -6,12 +6,14 @@ import static pan.alexander.tordnscrypt.utils.enums.OperationMode.PROXY_MODE;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS;
 
 import android.app.Activity;
+import android.app.Dialog;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.Window;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.lang.reflect.Proxy;
@@ -21,12 +23,13 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter;
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentView;
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface;
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor;
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentPresenter;
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentView;
 import pan.alexander.tordnscrypt.modules.ModulesAux;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.MainActivity;
+import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.tor_fragment.TorFragmentPresenter;
 import pan.alexander.tordnscrypt.tor_fragment.TorFragmentView;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
@@ -40,7 +43,12 @@ public final class PresenterLogRecoveryTest {
     private static final class TestActivity extends MainActivity {
         int menuRefreshes;
         boolean identityVisible;
-        TestActivity(Context context) { attachBaseContext(context); }
+        private final Window window;
+        TestActivity(Context context) {
+            attachBaseContext(context);
+            window = new Dialog(context, R.style.AppTheme).getWindow();
+        }
+        @Override public Window getWindow() { return window; }
         @Override public Object getSystemService(String name) { return getBaseContext().getSystemService(name); }
         @Override public ComponentName startService(Intent intent) { return null; }
         @Override public ComponentName startForegroundService(Intent intent) { return null; }
@@ -105,7 +113,7 @@ public final class PresenterLogRecoveryTest {
                     @Override public void setDnsCryptStopped() { stoppedUpdates++; }
                 };
                 p.dnsCryptInteractor = () -> interactor(DNSCryptInteractorInterface.class);
-                p.connectionRecordsInteractor = () -> interactor(ConnectionRecordsInteractorInterface.class);
+                p.connectionRecordsInteractor = () -> interactor(ConnectionLogRecordsInteractor.class);
                 p.defaultPreferences = () -> preferences;
                 presenter = p; presenterClass = DNSCryptFragmentPresenter.class;
             } else if (kind == 1) {
@@ -316,13 +324,13 @@ public final class PresenterLogRecoveryTest {
         }
     }
 
-    @Test public void dnsSubscriptionDoesNotEnableDisabledConnectionRecords() {
+    @Test public void dnsSubscriptionOnlyTracksModuleOutputRegardlessOfConnectionLogging() {
         for (boolean enabled : new boolean[]{false, true}) {
             try (Fixture f = new Fixture(0)) {
                 f.status.setMode(OperationMode.VPN_MODE);
                 assertTrue(f.preferences.edit().putBoolean(CONNECTION_LOGS, enabled).commit());
                 f.invoke("onStart");
-                assertEquals(enabled ? 2 : 1, f.subscriptions.size());
+                assertEquals(1, f.subscriptions.size());
             }
         }
     }

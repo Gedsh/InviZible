@@ -7,7 +7,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.MotionEvent
 import android.widget.TextView
-import android.widget.ImageView
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
@@ -91,18 +90,14 @@ class ConnectionLogsEmptyStateTest {
     private fun fields(list: RecyclerView): List<TextView> {
         val row = list.getChildAt(0) as android.view.ViewGroup
         return (0 until row.childCount).mapNotNull { index ->
-            row.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
-                ?.findViewById<TextView>(R.id.field)
-                ?.takeIf { it.visibility == View.VISIBLE }
+            (row.getChildAt(index) as? TextView)?.takeIf { it.visibility == View.VISIBLE }
         }
     }
 
-    private fun icons(list: RecyclerView): List<ImageView> {
-        val row = list.getChildAt(0) as android.view.ViewGroup
-        return (0 until row.childCount).mapNotNull { index ->
-            row.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
-                ?.findViewById<ImageView>(R.id.icon)
-                ?.takeIf { it.visibility == View.VISIBLE }
+    private fun iconLabels(list: RecyclerView): List<String> = fields(list).flatMap { field ->
+        val text = field.text as? android.text.Spanned ?: return@flatMap emptyList()
+        text.getSpans(0, text.length, InlineLogIconSpan::class.java).map {
+            text.subSequence(text.getSpanStart(it), text.getSpanEnd(it)).toString()
         }
     }
 
@@ -112,6 +107,17 @@ class ConnectionLogsEmptyStateTest {
         val preferences = PreferenceManager.getDefaultSharedPreferences(context)
         val enabled = preferences.getBoolean(CONNECTION_LOGS, true)
         val savedTextSize = TopFragment.logsTextSize
+        val appPreferences = context.getSharedPreferences(
+            pan.alexander.tordnscrypt.di.SharedPreferencesModule.APP_PREFERENCES_NAME,
+            android.content.Context.MODE_PRIVATE)
+        val savedPreferenceSize = if (appPreferences.contains("LogsTextSize")) {
+            appPreferences.getFloat("LogsTextSize", 0f)
+        } else {
+            null
+        }
+        val initialSize = context.resources.getDimension(R.dimen.fragment_log_text_size)
+        appPreferences.edit().putFloat("LogsTextSize", initialSize).commit()
+        TopFragment.logsTextSize = initialSize
         val modules = ConnectionLogModuleStates(useProxyMode = true)
         preferences.edit().putBoolean(CONNECTION_LOGS, true).commit()
         try {
@@ -169,11 +175,11 @@ class ConnectionLogsEmptyStateTest {
                     assertEquals(View.GONE, it.findViewById<TextView>(R.id.tvConnectionLog).visibility)
                     assertTrue(list.getChildAt(0).top > list.height / 2)
                     val views = fields(list)
-                    assertEquals(listOf("example.com", "cdn.example.com"),
-                        views.filter { field -> field.tag == ConnectionLogField.HOSTNAME }.map { field -> field.text.toString() })
-                    assertEquals("2001:db8::1:443", views.single { field -> field.tag == ConnectionLogField.DESTINATION_PORT }.text.toString())
-                    assertEquals(ConnectionLogIcon.TOR, icons(list).single().tag)
-                    assertEquals("Via Tor", icons(list).single().contentDescription)
+                    assertEquals(listOf("example.com → ", "cdn.example.com → "),
+                        views.filter { field -> field.tag == ConnectionLogField.HOSTNAME }.map { field -> field.text.toString().replace('\u00a0', ' ') })
+                    assertEquals("2001:db8::1:443 → tor", views.single { field -> field.tag == ConnectionLogField.DESTINATION_PORT }.text.toString().replace('\u00a0', ' '))
+                    assertEquals("tor", iconLabels(list).single())
+                    assertTrue(views.last().contentDescription.endsWith("Via Tor"))
                     assertTrue(views.all { field -> field.isTextSelectable })
                     assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryDnsUsed) })
                     val before = views.first().textSize
@@ -189,14 +195,13 @@ class ConnectionLogsEmptyStateTest {
                         blocked = true, decision = RoutingDecision.BLOCKED)))
                 }
                 await(scenario) {
-                    icons(it.findViewById(R.id.rvConnectionLog)).any { icon -> icon.tag == ConnectionLogIcon.BLOCKED }
+                    iconLabels(it.findViewById(R.id.rvConnectionLog)).contains("blocked")
                 }
                 scenario.onActivity {
                     val views = fields(it.findViewById(R.id.rvConnectionLog))
                     assertTrue(views.none { field -> field.tag == ConnectionLogField.DIRECTION })
-                    val icon = icons(it.findViewById(R.id.rvConnectionLog)).single()
-                    assertEquals(ConnectionLogIcon.BLOCKED, icon.tag)
-                    assertEquals("Blocked", icon.contentDescription)
+                    assertEquals("blocked", iconLabels(it.findViewById(R.id.rvConnectionLog)).single())
+                    assertTrue(views.last().contentDescription.endsWith("Blocked"))
                     assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryBlocked) })
                 }
                 scenario.moveToState(Lifecycle.State.CREATED)
@@ -223,6 +228,11 @@ class ConnectionLogsEmptyStateTest {
         } finally {
             modules.close()
             TopFragment.logsTextSize = savedTextSize
+            if (savedPreferenceSize == null) {
+                appPreferences.edit().remove("LogsTextSize").commit()
+            } else {
+                appPreferences.edit().putFloat("LogsTextSize", savedPreferenceSize).commit()
+            }
             preferences.edit().putBoolean(CONNECTION_LOGS, enabled).commit()
         }
     }

@@ -32,7 +32,6 @@ class ConnectionRecordsInteractorTest {
         var reads = 0
         var failRead = false
         var raw: List<ConnectionData> = emptyList()
-        val updates = mutableListOf<String>()
         val recordUpdates = mutableListOf<List<ConnectionLogRecord>>()
         private val recordListener = object : OnConnectionLogRecordsUpdatedListener {
             override fun isActive() = true
@@ -49,15 +48,8 @@ class ConnectionRecordsInteractorTest {
             override fun clearConnectionRawRecords() { raw = emptyList() }
             override fun connectionRawRecordsNoMoreRequired() = Unit
         }
-        private val listener = object : OnConnectionRecordsUpdatedListener {
-            override fun isActive() = true
-            override fun onConnectionRecordsUpdated(connectionRecords: String) {
-                updates.add(connectionRecords)
-            }
-        }
         val interactor = ConnectionRecordsInteractor(repository,
             { error("Empty or suppressed records must not initialize the converter") },
-            ConnectionRecordsParser(context, { error("No application names needed") }, preferences),
             { preferences })
 
         init {
@@ -67,7 +59,6 @@ class ConnectionRecordsInteractorTest {
             status.torState = STOPPED
             status.itpdState = STOPPED
             firewall.set(status, STOPPED)
-            interactor.addListener(listener)
             interactor.addRecordListener(recordListener)
         }
 
@@ -75,7 +66,6 @@ class ConnectionRecordsInteractorTest {
 
         override fun close() {
             status.mode = savedMode
-            interactor.removeListener(listener)
             interactor.removeRecordListener(recordListener)
             assertFalse(interactor.hasAnyListener())
             status.dnsCryptState = savedDns
@@ -93,7 +83,6 @@ class ConnectionRecordsInteractorTest {
             fixture.status.torState = RUNNING
             fixture.interactor.convertRecords()
             assertEquals(0, fixture.reads)
-            assertEquals(listOf(""), fixture.updates)
             assertEquals(listOf(emptyList<ConnectionLogRecord>()), fixture.recordUpdates)
         }
     }
@@ -109,7 +98,6 @@ class ConnectionRecordsInteractorTest {
             fixture.setFirewall(RUNNING)
             fixture.interactor.convertRecords()
             assertEquals(3, fixture.reads)
-            assertEquals(listOf("", "", ""), fixture.updates)
             assertEquals(3, fixture.recordUpdates.size)
             assertTrue(fixture.recordUpdates.all { it.isEmpty() })
         }
@@ -126,8 +114,21 @@ class ConnectionRecordsInteractorTest {
             fixture.status.itpdState = RUNNING
             fixture.interactor.convertRecords()
             assertEquals(0, fixture.reads)
-            assertEquals(listOf("", "", ""), fixture.updates)
+            assertEquals(3, fixture.recordUpdates.size)
+            assertTrue(fixture.recordUpdates.all { it.isEmpty() })
             assertEquals(1, fixture.raw.size)
+        }
+    }
+
+    @Test fun clearingHistoryKeepsStructuredListenerAttached() {
+        Fixture().use { fixture ->
+            fixture.status.dnsCryptState = RUNNING
+            fixture.raw = listOf(DnsRecord(1L, "example.com", "example.com", "", "", 0, "192.0.2.1"))
+            fixture.interactor.clearConnectionRecords()
+            assertTrue(fixture.raw.isEmpty())
+            assertTrue(fixture.interactor.hasAnyListener())
+            fixture.interactor.convertRecords()
+            assertEquals(listOf(emptyList<ConnectionLogRecord>()), fixture.recordUpdates)
         }
     }
 
@@ -137,7 +138,7 @@ class ConnectionRecordsInteractorTest {
             fixture.failRead = true
             fixture.interactor.convertRecords()
             assertEquals(1, fixture.reads)
-            assertTrue(fixture.updates.isEmpty())
+            assertTrue(fixture.recordUpdates.isEmpty())
         }
     }
 }

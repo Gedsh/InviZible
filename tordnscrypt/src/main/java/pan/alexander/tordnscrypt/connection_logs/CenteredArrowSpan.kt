@@ -34,7 +34,7 @@ internal class CenteredArrowSpan : ReplacementSpan() {
         start: Int,
         end: Int,
         fm: Paint.FontMetricsInt?
-    ): Int = ceil(paint.measureText("→")).toInt()
+    ): Int = ceil(paint.measureText(text, start, end)).toInt()
 
     override fun draw(
         canvas: Canvas,
@@ -46,9 +46,14 @@ internal class CenteredArrowSpan : ReplacementSpan() {
         y: Int, bottom: Int,
         paint: Paint
     ) {
+        val arrow = end - 1
+        val prefixWidth = paint.measureText(text, start, arrow)
+        if (start < arrow) {
+            canvas.drawText(text, start, arrow, x, y.toFloat(), paint)
+        }
         paint.getTextBounds("x", 0, 1, bounds)
         val textBodyCenter = bounds.exactCenterY()
         paint.getTextBounds("→", 0, 1, bounds)
-        canvas.drawText("→", x, y + textBodyCenter - bounds.exactCenterY(), paint)
+        canvas.drawText("→", x + prefixWidth, y + textBodyCenter - bounds.exactCenterY(), paint)
     }
 }

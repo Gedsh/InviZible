@@ -7,7 +7,6 @@ import android.graphics.Canvas
 import android.view.ContextThemeWrapper
 import android.view.View
 import android.view.ViewGroup
-import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.content.ContextCompat
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -85,26 +84,42 @@ class ConnectionLogIconsTest {
         return ContextThemeWrapper(context.createConfigurationContext(configuration), R.style.AppTheme)
     }
 
-    private fun createHolder(context: Context): ConnectionLogsAdapter.Holder {
+    private fun createHolder(context: Context): ConnectionLogsAdapter.ConnectionLogHolder {
         val list = RecyclerView(context).apply {
             layoutManager = LinearLayoutManager(context)
             layout(0, 0, 960, 1800)
         }
-        return ConnectionLogsAdapter(36f).createViewHolder(list, 0)
+        return ConnectionLogsAdapter(36f).createViewHolder(list, 0) as ConnectionLogsAdapter.ConnectionLogHolder
     }
 
-    private fun measure(holder: ConnectionLogsAdapter.Holder) {
+    private fun measure(holder: ConnectionLogsAdapter.ConnectionLogHolder) {
         holder.itemView.measure(View.MeasureSpec.makeMeasureSpec(960, View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
         holder.itemView.layout(0, 0, 960, holder.itemView.measuredHeight)
     }
 
-    private fun iconView(holder: ConnectionLogsAdapter.Holder): ImageView {
+    private fun visibleFields(holder: ConnectionLogsAdapter.ConnectionLogHolder): List<TextView> {
         val root = holder.itemView as ViewGroup
         return (0 until root.childCount).mapNotNull { index ->
-            root.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
-                ?.findViewById<ImageView>(R.id.icon)?.takeIf { it.visibility == View.VISIBLE }
-        }.single()
+            (root.getChildAt(index) as? TextView)?.takeIf { it.visibility == View.VISIBLE }
+        }
+    }
+
+    private fun iconSpan(holder: ConnectionLogsAdapter.ConnectionLogHolder): InlineLogIconSpan {
+        val text = visibleFields(holder).last().text as android.text.Spanned
+        return text.getSpans(0, text.length, InlineLogIconSpan::class.java).single()
+    }
+
+    private fun assertTint(drawable: android.graphics.drawable.Drawable, color: Int) {
+        val bitmap = Bitmap.createBitmap(drawable.bounds.width(), drawable.bounds.height(), Bitmap.Config.ARGB_8888)
+        try {
+            drawable.draw(Canvas(bitmap))
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            assertTrue("Icon must render with the expected tint", pixels.any { it == color })
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     @Test fun recycledIconsKeepTheirTintLabelsAndSizeInBothThemes() {
@@ -117,48 +132,42 @@ class ConnectionLogIconsTest {
                     for (size in listOf(24f, 36f, 48f)) {
                         holder.bind(row, size)
                         measure(holder)
-                        val view = iconView(holder)
-                        assertEquals(icon, view.tag)
-                        assertEquals(icon.description, view.contentDescription)
-                        assertEquals(ContextCompat.getColor(themed,
-                            if (icon == ConnectionLogIcon.DIRECT) row.color else icon.color),
-                            view.imageTintList!!.defaultColor)
-                        assertEquals(size.roundToInt(), view.width)
-                        assertEquals(size.roundToInt(), view.height)
-                        val text = (view.parent as ViewGroup).findViewById<TextView>(R.id.field)
-                        assertEquals(View.GONE, text.visibility)
-                        assertEquals("", text.text.toString())
-                        val drawable = view.drawable
+                        val field = visibleFields(holder).last()
+                        val text = field.text as android.text.Spanned
+                        val span = iconSpan(holder)
+                        assertEquals(icon.label, text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)).toString())
+                        assertTrue(field.contentDescription.endsWith(icon.description))
+                        assertTint(span.drawable, ContextCompat.getColor(themed,
+                            if (icon == ConnectionLogIcon.DIRECT) row.color else icon.color))
+                        assertEquals(size.roundToInt(), span.drawable.bounds.width())
+                        assertEquals(size.roundToInt(), span.drawable.bounds.height())
+                        val drawable = span.drawable
                         holder.bind(row, size)
-                        assertSame("Unchanged icons should reuse their drawable", drawable, view.drawable)
+                        assertSame("Unchanged icons should reuse their drawable", drawable, iconSpan(holder).drawable)
                     }
                 }
                 val direct = rowFor(ConnectionLogIcon.DIRECT)
                 holder.bind(direct, 36f)
-                val directDrawable = iconView(holder).drawable
+                val directDrawable = iconSpan(holder).drawable
                 for (color in listOf(R.color.liveLogEntryDnsUsed, R.color.liveLogEntryNoDns,
                     R.color.liveLogEntryDnsUsed)) {
                     holder.bind(direct.copy(color = color), 36f)
-                    assertEquals(ContextCompat.getColor(themed, color),
-                        iconView(holder).imageTintList!!.defaultColor)
+                    assertTint(iconSpan(holder).drawable, ContextCompat.getColor(themed, color))
                     assertSame("Changing row color should retain the direct drawable",
-                        directDrawable, iconView(holder).drawable)
+                        directDrawable, iconSpan(holder).drawable)
                 }
-                val previousIcon = iconView(holder)
                 holder.bind(mapper.map(listOf(packet.copy(domains = emptyList()))).single(), 36f)
-                assertEquals(View.GONE, previousIcon.visibility)
-                assertNull(previousIcon.drawable)
-                assertNull(previousIcon.imageTintList)
-                assertNull(previousIcon.contentDescription)
-                assertNull(previousIcon.tag)
+                assertTrue(visibleFields(holder).all {
+                    val text = it.text
+                    text !is android.text.Spanned || text.getSpans(0, text.length, InlineLogIconSpan::class.java).isEmpty()
+                })
+                assertTrue(visibleFields(holder).all { it.contentDescription == null })
 
                 holder.bind(rowFor(ConnectionLogIcon.TOR), 36f)
-                val reused = iconView(holder)
                 holder.bind(mapper.map(listOf(packet.copy(domains = listOf("first.example", "second.example")))).single(), 36f)
-                assertEquals(View.GONE, reused.visibility)
-                val text = (reused.parent as ViewGroup).findViewById<TextView>(R.id.field)
-                assertEquals(View.VISIBLE, text.visibility)
-                assertEquals("192.0.2.1:443", text.text.toString())
+                val field = visibleFields(holder).last()
+                assertEquals("192.0.2.1:443", field.text.toString())
+                assertNull(field.contentDescription)
             }
         }
     }
@@ -177,10 +186,10 @@ class ConnectionLogIconsTest {
                     for (icon in ConnectionLogIcon.entries) {
                         holder.bind(rowFor(icon), 36f)
                         measure(holder)
-                        val view = iconView(holder)
+                        val span = iconSpan(holder)
                         val bitmap = Bitmap.createBitmap(32, 32, Bitmap.Config.ARGB_8888)
                         try {
-                            val drawable = view.drawable
+                            val drawable = span.drawable
                             val bounds = android.graphics.Rect(drawable.bounds)
                             drawable.setBounds(0, 0, 32, 32)
                             drawable.draw(Canvas(bitmap))

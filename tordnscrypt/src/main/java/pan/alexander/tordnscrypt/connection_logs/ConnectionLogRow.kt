@@ -19,6 +19,7 @@
 
 package pan.alexander.tordnscrypt.connection_logs
 
+import android.text.SpannedString
 import androidx.annotation.ColorRes
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogRecord
 
@@ -39,8 +40,12 @@ data class ConnectionLogPart(
     val icon: ConnectionLogIcon? = null
 )
 
+sealed interface ConnectionLogItem
+
+data class DnsCryptLogRow(val text: SpannedString) : ConnectionLogItem
+
 data class ConnectionLogRow(
     val record: ConnectionLogRecord,
     val parts: List<ConnectionLogPart>,
     @param:ColorRes val color: Int
-)
+) : ConnectionLogItem

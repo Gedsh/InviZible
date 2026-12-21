@@ -9,9 +9,8 @@ import org.junit.Before
 import org.junit.After
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractor
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsParser
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsRepository
-import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener
+import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionData
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.DNSCryptInteractor
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.OnDNSCryptLogUpdatedListener
@@ -25,11 +24,13 @@ import java.lang.ref.WeakReference
 import java.lang.reflect.Proxy
 import java.util.concurrent.ConcurrentHashMap
 import pan.alexander.tordnscrypt.modules.ModulesStatus
+import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.enums.ModuleState
 
 @RunWith(AndroidJUnit4::class)
 class LogListenerCleanupTest {
     private val status = ModulesStatus.getInstance()
+    private val savedMode = status.mode
     private val savedDns = status.dnsCryptState
     private val savedTor = status.torState
     private val savedItpd = status.itpdState
@@ -40,9 +41,13 @@ class LogListenerCleanupTest {
         status.setItpdState(state)
     }
 
-    @Before fun runningModules() = setStates(ModuleState.RUNNING)
+    @Before fun runningModules() {
+        status.mode = OperationMode.VPN_MODE
+        setStates(ModuleState.RUNNING)
+    }
 
     @After fun restoreStates() {
+        status.mode = savedMode
         status.setDnsCryptState(savedDns)
         status.setTorState(savedTor)
         status.setItpdState(savedItpd)
@@ -71,7 +76,6 @@ class LogListenerCleanupTest {
             3 -> ITPDHtmlInteractor(repository)
             else -> ConnectionRecordsInteractor(repository,
                 { error("Empty records must not invoke the converter") },
-                ConnectionRecordsParser(context, { error("No names should be requested") }, preferences),
                 { preferences })
         }
         private val listenerType = when (kind) {
@@ -79,10 +83,10 @@ class LogListenerCleanupTest {
             1 -> OnTorLogUpdatedListener::class.java
             2 -> OnITPDLogUpdatedListener::class.java
             3 -> OnITPDHtmlUpdatedListener::class.java
-            else -> OnConnectionRecordsUpdatedListener::class.java
+            else -> OnConnectionLogRecordsUpdatedListener::class.java
         }
         @Suppress("UNCHECKED_CAST")
-        val listeners = interactor.javaClass.getDeclaredField("listeners").let {
+        val listeners = interactor.javaClass.getDeclaredField(if (kind == 4) "recordListeners" else "listeners").let {
             it.isAccessible = true
             it.get(interactor) as ConcurrentHashMap<Class<*>, WeakReference<Any>>
         }
@@ -97,7 +101,7 @@ class LogListenerCleanupTest {
             }
         }
         fun add(listener: Any) {
-            interactor.javaClass.getMethod("addListener", listenerType).invoke(interactor, listener)
+            interactor.javaClass.getMethod(if (kind == 4) "addRecordListener" else "addListener", listenerType).invoke(interactor, listener)
         }
         fun available() = interactor.javaClass.getMethod("hasAnyListener").invoke(interactor) as Boolean
         fun parse() {
@@ -146,7 +150,7 @@ class LogListenerCleanupTest {
             assertSame(live, f.listeners.getValue(live.javaClass).get())
             f.parse()
             assertEquals(1, f.repository.reads)
-            assertEquals(if (kind == 4) 0 else 1, updates)
+            assertEquals(1, updates)
         }
     }
 

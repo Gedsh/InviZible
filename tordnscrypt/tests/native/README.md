@@ -19,7 +19,7 @@ and connection-log display. In portrait, DNS shows only DNSCrypt output; LOG own
 the connection-record listener only while resumed. Retained DNSCrypt log callbacks
 preserve the portrait version label after
 DNSCrypt stops, including while Tor or the firewall keeps the parser running;
-the presenter regression also checks that landscape keeps its combined display.
+the presenter regression also checks that DNS output stays separate from connection records.
 The portrait DNS presenter follows Tor's existing stopped-state lifecycle: startup
 and version-result updates restore the version label, while stopped DNSCrypt log
 callbacks leave it untouched. There is no separate fragment initialization or
@@ -33,32 +33,54 @@ preservation of the saved recovery flag. Version-result
 updates in portrait no longer depend on Tor/firewall state. Lifecycle coverage
 closes and relaunches the activity with DNSCrypt stopped and Tor/I2P running, then
 recreates it; alignment checks use the naturally initialized DNS label.
-Display-only lifecycle/animation fixtures use proxy mode while simulating module
-states to avoid VPN startup and restore the previous mode afterward.
+Display-only lifecycle/animation fixtures launch in proxy mode and restore the
+previous mode afterward. Mixed-log fixtures use a controlled firewall state with
+TTL fixing disabled; they do not start modules or request a VPN connection.
 Activity fixtures accept the agreement through its app preference before launch
 and restore the previous value afterward, avoiding manual dialog interaction.
 Portrait LOG uses a RecyclerView with a combined timestamp/app/protocol header
 (preserving the bold app name) and separate selectable fields for each hostname,
-destination, route and outcome.
+and destination, with inline route or outcome icons.
 Portrait direction and blocked/failed words are rendered as static vector icons;
 their labels remain available to accessibility services. Icons follow the current
-log text size, retain dedicated light/dark colors, and reuse their ImageViews.
-The direct-route icon follows the row color, including when its view is reused.
+log text size, retain dedicated light/dark colors, and reuse their drawables.
+The direct-route icon follows the row color, including when its holder is reused.
 Blocked rows still omit direction, and domain-only rows never gain a direction.
 `ConnectionLogIconsTest` covers all enum combinations, theme tints, accessibility,
 zoom sizing, drawable reuse, icon/text recycling and distinct vector rendering.
 It writes synthetic light/dark row previews into the test app's cache directory.
-The header arrow stays inline after the protocol, including for multiline shared-UID
-app names. Other separators follow their fields
-and stay vertically centered beside multiline text so wrapped lines
-retain the original order.
+Text-field arrows stay inline after their content, including multiline shared-UID
+app names, hostnames and IPv6 destinations. Arrows follow the final wrapped line
+in narrow landscape columns instead of centering beside the entire text block.
+The final Unicode code point, nonbreaking space and arrow share one replacement
+span, keeping the arrow with the final content line even during emergency wrapping.
+App headers keep the entire parenthesized protocol and arrow together; narrow-width
+regressions cover TCP and UDP headers across several text sizes.
+Log fields use simple line breaking to fill narrow columns without paragraph
+balancing. Route and decision icons follow inline in the final text field, retaining
+their labels for selection and accessibility. Each field uses a TextView root without
+a wrapper layout; holders cache the inline icon drawable directly. Narrow-width regressions cover
+wrapped fields at several log text sizes.
 Arrow spans center the visible glyph against lowercase text-body ink rather than the
 font baseline; raster regressions cover inline and standalone arrows at multiple sizes.
-The structured subscription receives detached snapshots from the existing converter; landscape
-keeps the original HTML subscription and combined DNS display. Both paths share
-one conversion and the existing 200-record window. The row mapper preserves
+Both orientations receive detached snapshots from the existing converter and use
+the same connection-row adapter and existing 200-record window. The obsolete HTML
+connection formatter and listener API have been removed; module-log HTML formatting
+remains independent. History clearing uses the structured-record interactor. Landscape combines
+structured connection rows and a DNSCrypt text-row type in that single adapter. DNSCrypt output retains its spans and appears above connection rows;
+the version appears when stopped with no visible connection records. There is no
+landscape dots animation or LOG explanation text. The DNS presenter creates its
+zoom detector only in portrait; landscape gestures belong to `CombinedLogsView`.
+`CombinedLogsViewTest` covers
+mixed rows, spans, scaling, overlapping updates, paused scrolling, disabled logging,
+rotation and subscription cleanup. Its narrow-column hostname fixture saves
+`landscape-inline-arrows.png` in the test app cache for visual inspection.
+DNS output regressions also cover changed
+lines of the same length without repeating unchanged renders.
+The DNS presenter only subscribes to DNSCrypt output; connection display uses the
+same lifecycle-aware presenter as portrait LOG. The row mapper preserves
 legacy formatting, colors, DNS-only entries, route suppression for blocked records
-and tethering labels. `ConnectionLogRowMapperTest` covers formatting parity,
+and tethering labels. `ConnectionLogRowMapperTest` covers expected formatting,
 snapshot detachment, bounded history, the combined header and app-name emphasis,
 recycled fields and long-address wrapping.
 It also covers late app-name updates and cancellation while row mapping is running.
@@ -113,7 +135,8 @@ The shared record interactor hides retained
 history when DNSCrypt, Tor and the firewall are all stopped or stopping, matching
 the former combined display guard; I2P alone does not enable connection logs.
 `ConnectionRecordsInteractorTest` covers empty notifications, module-state gating
-without reading retained records, and preservation of the display on read failure.
+without reading retained records, history clearing without detaching structured listeners,
+and preservation of the display on read failure.
 
 `ConnectionRecordsGetterTest` exercises VPN binding with a controlled Android
 context and local VPN binders, without starting a tunnel. It covers failed and
@@ -409,7 +432,7 @@ unsupported protocols and forwarding denied because the network is unavailable.
 Rejected packet records store no route and remain red even when current firewall
 settings change. Blocked/unsuccessful entries show their outcome without a routing
 suffix; permitted packet entries append their selected route.
-Routing and outcome display labels are temporarily embedded in the parser.
+Routing and outcome display labels are temporarily embedded in the presentation mapper.
 Permitted VPN packets and successful VPN DNS observations use `ALLOWED` without
 adding an `allowed` label to the display; legacy/root observations retain
 `UNSPECIFIED` when no routing decision was captured. Domain-only
@@ -446,7 +469,7 @@ names/fields and binary wire labels. Binary bytes are made safe for JNI without
 changing matches against the ASCII exception names or suffixes.
 
 `UdpProxyPolicyTest`, `ConnectionRecordsConverterTest` and
-`ConnectionRecordsParserTest` cover route precedence, forwarding roles, disabled
+`ConnectionLogRoutingTest` cover route precedence, forwarding roles, disabled
 logging, ICMP echo identifier 53 retaining its direct label while TCP/UDP DNS
 keeps its resolver label, final denial outcomes, unavailable-network forwarding rejection and
 recovery, route-aware identity, domain-only outcomes and existing

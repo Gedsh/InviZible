@@ -9,7 +9,8 @@ import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsParser
+import pan.alexander.tordnscrypt.connection_logs.ConnectionLogRowMapper
+import pan.alexander.tordnscrypt.domain.connection_records.entities.ConnectionLogRecord
 import pan.alexander.tordnscrypt.domain.connection_records.entities.PacketLogEntry
 import pan.alexander.tordnscrypt.iptables.Tethering
 import pan.alexander.tordnscrypt.modules.ModulesStatus
@@ -37,7 +38,7 @@ class HotspotSubnetTest {
     private val names = InstalledAppNamesStorage(Dispatchers.Unconfined).apply {
         updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = 10123)))
     }
-    private val parser = ConnectionRecordsParser(context, { names }, prefs)
+    private val mapper = ConnectionLogRowMapper(context, { names }, prefs)
 
     @Before fun setUp() {
         for (name in listOf("rootAvailable", "fixTTL")) {
@@ -66,9 +67,10 @@ class HotspotSubnetTest {
         val packet = Packet().apply { saddr = address }
         assertEquals("VPN classification for $address in ${Tethering.wifiAPAddressesRange}", expected,
             classify.invoke(rules, packet))
-        val output = parser.formatLines(listOf(PacketLogEntry(10123, address, "192.0.2.1", 443, 6)))
+        val output = mapper.map(ConnectionLogRecord.snapshot(
+            listOf(PacketLogEntry(10123, address, "192.0.2.1", 443, 6)))).single()
         assertEquals("Log classification for $address in ${Tethering.wifiAPAddressesRange}", expected,
-            output.contains("<b>WiFi</b>"))
+            output.parts.first().text.contains(" WiFi (TCP)"))
     }
 
     @Test fun policyAndLogsRecognizeBothHalvesOf23() {

@@ -40,7 +40,7 @@ import pan.alexander.tordnscrypt.TopFragment;
 import pan.alexander.tordnscrypt.dialogs.NotificationDialogFragment;
 import pan.alexander.tordnscrypt.dialogs.NotificationHelper;
 import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInteractorImpl;
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface;
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor;
 import pan.alexander.tordnscrypt.domain.log_reader.TorInteractorInterface;
 import pan.alexander.tordnscrypt.domain.connection_checker.OnInternetConnectionCheckedListener;
 import pan.alexander.tordnscrypt.domain.log_reader.LogDataModel;
@@ -89,7 +89,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
     @Inject
     public Lazy<TorInteractorInterface> torInteractor;
     @Inject
-    public Lazy<ConnectionRecordsInteractorInterface> connectionRecordsInteractor;
+    public Lazy<ConnectionLogRecordsInteractor> connectionRecordsInteractor;
     @Inject
     public CoroutineExecutor executor;
     @Inject

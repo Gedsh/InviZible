@@ -14,14 +14,13 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.di.logreader
 
 import dagger.Binds
 import dagger.Module
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
 import pan.alexander.tordnscrypt.domain.log_reader.DNSCryptInteractorInterface
 import pan.alexander.tordnscrypt.domain.log_reader.ITPDInteractorInterface
@@ -44,11 +43,6 @@ abstract class LogReaderInteractorsModule {
     abstract fun provideITPDInteractor(
         logReaderInteractors: LogReaderInteractors
     ): ITPDInteractorInterface
-
-    @Binds
-    abstract fun provideConnectionRecordsInteractor(
-        logReaderInteractors: LogReaderInteractors
-    ): ConnectionRecordsInteractorInterface
 
     @Binds
     abstract fun provideConnectionLogRecordsInteractor(

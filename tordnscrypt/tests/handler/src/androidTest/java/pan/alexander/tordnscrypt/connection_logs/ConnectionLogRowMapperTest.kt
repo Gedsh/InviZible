@@ -3,7 +3,6 @@ package pan.alexander.tordnscrypt.connection_logs
 import android.content.Context
 import android.view.View
 import android.widget.TextView
-import androidx.core.text.HtmlCompat
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -12,7 +11,6 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.R
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsParser
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
 import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.connection_records.entities.*
@@ -35,7 +33,6 @@ class ConnectionLogRowMapperTest {
         updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = 10123)))
     }
     private val mapper = ConnectionLogRowMapper(context, { names }, preferences)
-    private val parser = ConnectionRecordsParser(context, { names }, preferences)
 
     @Test fun unchangedPacketsRefreshWhenApplicationNamesBecomeAvailable() {
         val presenter = ConnectionLogsPresenter({ interactor }, mapper)
@@ -115,9 +112,37 @@ class ConnectionLogRowMapperTest {
             for (entry in entries) {
                 entry.time = System.currentTimeMillis()
                 val row = mapper.map(ConnectionLogRecord.snapshot(listOf(entry))).single()
-                val expected = HtmlCompat.fromHtml(parser.formatLines(listOf(entry)), HtmlCompat.FROM_HTML_MODE_LEGACY)
-                    .toString().trim()
-                assertEquals(expected, row.parts.joinToString("") { it.text + it.separator })
+                val expected = when (entry) {
+                    is DnsLogEntry -> if (entry.blocked) {
+                        "example.com → cdn.example.com ipv6 → blocked/failed"
+                    } else {
+                        "example.com → cdn.example.com"
+                    }
+                    is PacketLogEntry -> if (entry.uid == -1) {
+                        "reverse.example → 192.0.2.1"
+                    } else if (entry.dnsLogEntry != null) {
+                        "example.com → cdn.example.com → 2001:db8::1:443" + when (entry.direction) {
+                            RoutingDirection.UNSPECIFIED -> ""
+                            RoutingDirection.DIRECT -> " → direct"
+                            RoutingDirection.TOR -> " → tor"
+                            RoutingDirection.PROXY -> " → proxy"
+                            RoutingDirection.DNSCRYPT -> " → dnscrypt"
+                            RoutingDirection.I2P -> " → i2p"
+                        }
+                    } else {
+                        "192.0.2.1:53" + when (entry.decision) {
+                            RoutingDecision.UNSPECIFIED, RoutingDecision.ALLOWED -> " → dnscrypt"
+                            RoutingDecision.BLOCKED -> " → blocked"
+                            RoutingDecision.BLOCKED_OR_FAILED -> " → blocked/failed"
+                        }
+                    }
+                }
+                val output = row.parts.joinToString("") { it.text + it.separator }
+                assertEquals(expected, if (entry is PacketLogEntry) {
+                    output.substringAfter(") → ")
+                } else {
+                    output.substringAfter("] ")
+                })
                 assertEquals("", row.parts.last().separator)
                 if (entry is PacketLogEntry && entry.dnsLogEntry != null) {
                     assertEquals(listOf("example.com", "cdn.example.com"),
@@ -165,9 +190,9 @@ class ConnectionLogRowMapperTest {
             val root = holder.itemView as android.view.ViewGroup
             assertTrue(root.height > 56)
             val header = (0 until root.childCount).mapNotNull { index ->
-                root.getChildAt(index).findViewById<TextView>(R.id.field)
+                root.getChildAt(index) as? TextView
             }.single { it.tag == ConnectionLogField.TIME_APP_PROTOCOL }
-            assertTrue(header.text.toString().endsWith(" Test app (TCP) → "))
+            assertTrue(header.text.toString().replace('\u00a0', ' ').endsWith(" Test app (TCP) → "))
             assertEquals("The timestamp, app and protocol should fit on one line", 1, header.lineCount)
             val headerText = header.text as android.text.Spanned
             val bold = headerText.getSpans(0, headerText.length, android.text.style.StyleSpan::class.java).single()
@@ -176,15 +201,10 @@ class ConnectionLogRowMapperTest {
                 val child = root.getChildAt(index)
                 if (child.visibility == View.VISIBLE) {
                     assertTrue("Field exceeds the row width", child.right <= root.width)
-                    if (child is android.view.ViewGroup) {
-                        val field = child.findViewById<TextView>(R.id.field)
-                        val separator = child.findViewById<TextView>(R.id.separator)
-                        assertSame(field, child.getChildAt(0))
-                        assertSame(separator, child.getChildAt(2))
-                        val content = if (field.visibility == View.VISIBLE) field else child.findViewById<View>(R.id.icon)
-                        assertTrue("Separator must follow its content", separator.left >= content.right)
-                        assertTrue("Separator must be vertically centered beside its content",
-                            kotlin.math.abs((separator.top + separator.bottom) - (content.top + content.bottom)) <= 1)
+                    if (child is TextView) {
+                        val field = child
+                        val value = first.parts.single { it.field == field.tag }
+                        assertEquals(value.text + value.separator, field.text.toString().removeSuffix("tor").replace('\u00a0', ' '))
                     }
                 }
             }
@@ -192,17 +212,64 @@ class ConnectionLogRowMapperTest {
                 direction = RoutingDirection.UNSPECIFIED, blocked = true,
                 decision = RoutingDecision.BLOCKED))).single(), 32f)
             val fields = (0 until root.childCount).mapNotNull { index ->
-                root.getChildAt(index).takeIf { it.visibility == View.VISIBLE }?.findViewById<TextView>(R.id.field)
-                    ?.takeIf { it.visibility == View.VISIBLE }
+                (root.getChildAt(index) as? TextView)?.takeIf { it.visibility == View.VISIBLE }
             }
             assertTrue(fields.none { it.tag == ConnectionLogField.DIRECTION || it.tag == ConnectionLogField.HOSTNAME })
-            val icon = (0 until root.childCount).mapNotNull { index ->
-                root.getChildAt(index).takeIf { it.visibility == View.VISIBLE }?.findViewById<View>(R.id.icon)
-                    ?.takeIf { it.visibility == View.VISIBLE }
-            }.single()
-            assertEquals(ConnectionLogIcon.BLOCKED, icon.tag)
-            assertEquals("Blocked", icon.contentDescription)
+            val finalField = fields.last()
+            val text = finalField.text as android.text.Spanned
+            val span = text.getSpans(0, text.length, InlineLogIconSpan::class.java).single()
+            assertEquals("blocked", text.subSequence(text.getSpanStart(span), text.getSpanEnd(span)).toString())
+            assertTrue(finalField.contentDescription.endsWith("Blocked"))
             assertTrue(fields.all { it.textSize == 32f && it.currentTextColor == context.getColor(R.color.liveLogEntryBlocked) })
+        }
+    }
+
+    @Test fun wrappedHostnamesAndIpv6AddressesKeepArrowsOnTheirFinalLine() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            val packet = ConnectionLogRecord(System.currentTimeMillis(),
+                listOf("a53a9a7f069fd1b6c.dualstack.awsglobalaccelerator.com"), uid = 10123,
+                destination = "2600:9000:a61f:527c:8e4a:4b48:bbfd:c9bb", port = 443,
+                protocol = ConnectionProtocol.TCP, direction = RoutingDirection.TOR)
+            val row = mapper.map(listOf(packet)).single()
+            for (width in listOf(240, 420)) {
+                val list = RecyclerView(context).apply {
+                    layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
+                    layout(0, 0, width, 800)
+                }
+                val holder = ConnectionLogsAdapter(28f).createViewHolder(list, 0)
+                for (size in listOf(20f, 28f, 42f)) {
+                    holder.bind(row, size)
+                    holder.itemView.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                    holder.itemView.layout(0, 0, width, holder.itemView.measuredHeight)
+                    val root = holder.itemView as android.view.ViewGroup
+                    for (index in 0 until root.childCount) {
+                        val field = root.getChildAt(index) as? TextView ?: continue
+                        if (field.tag != ConnectionLogField.HOSTNAME && field.tag != ConnectionLogField.DESTINATION_PORT) {
+                            continue
+                        }
+                        val value = row.parts.single { it.field == field.tag }
+                        assertEquals(value.text + value.separator, field.text.toString().removeSuffix("tor").replace('\u00a0', ' '))
+                        val arrow = field.text.indexOf('→')
+                        assertTrue(arrow >= 0)
+                        assertEquals(field.lineCount - 1, field.layout.getLineForOffset(arrow))
+                        assertEquals("Arrow must share the final content line at $width px / $size px",
+                            field.layout.getLineForOffset(value.text.lastIndex),
+                            field.layout.getLineForOffset(arrow))
+                        if (field.tag == ConnectionLogField.DESTINATION_PORT) {
+                            val spans = field.text as android.text.Spanned
+                            val icon = spans.getSpans(0, spans.length, InlineLogIconSpan::class.java).single()
+                            val iconStart = spans.getSpanStart(icon)
+                            assertEquals("Route icon must follow the arrow on the final line",
+                                field.layout.getLineForOffset(arrow), field.layout.getLineForOffset(iconStart))
+                        }
+                        assertTrue(field.right <= width)
+                        if (width == 240) {
+                            assertTrue("Expected a wrapped field at $width px / $size px", field.lineCount > 1)
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -227,12 +294,45 @@ class ConnectionLogRowMapperTest {
             holder.itemView.layout(0, 0, 420, holder.itemView.measuredHeight)
             val root = holder.itemView as android.view.ViewGroup
             val header = (0 until root.childCount).mapNotNull { index ->
-                root.getChildAt(index).findViewById<TextView>(R.id.field)
+                root.getChildAt(index) as? TextView
             }.single { it.tag == ConnectionLogField.TIME_APP_PROTOCOL }
             assertTrue(header.lineCount > 1)
-            assertTrue(header.text.toString().endsWith("${sharedApps.names.joinToString(", ")} (TCP) → "))
+            assertTrue(header.text.toString().replace('\u00a0', ' ').endsWith("${sharedApps.names.joinToString(", ")} (TCP) → "))
             assertEquals(1, header.text.count { it == '→' })
-            assertEquals("", (header.parent as android.view.ViewGroup).findViewById<TextView>(R.id.separator).text.toString())
+        }
+    }
+
+    @Test fun wrappedHeadersKeepTheWholeProtocolWithTheirArrow() {
+        names.updateAppUidToNames(listOf(ApplicationData(name = "Google Calendar Sync", uid = 10125)))
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            for (width in listOf(240, 420, 637)) {
+                val list = RecyclerView(context).apply {
+                    layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
+                    layout(0, 0, width, 800)
+                }
+                val holder = ConnectionLogsAdapter(36f).createViewHolder(list, 0)
+                for (protocol in listOf(ConnectionProtocol.TCP, ConnectionProtocol.UDP)) {
+                    val row = mapper.map(listOf(ConnectionLogRecord(System.currentTimeMillis(),
+                        emptyList(), uid = 10125, destination = "9.9.9.9", port = 53,
+                        protocol = protocol))).single()
+                    for (size in listOf(20f, 28f, 36f, 42f)) {
+                        holder.bind(row, size)
+                        holder.itemView.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED))
+                        holder.itemView.layout(0, 0, width, holder.itemView.measuredHeight)
+                        val header = holder.itemView.findViewWithTag<TextView>(ConnectionLogField.TIME_APP_PROTOCOL)
+                        val text = header.text.toString()
+                        val protocolStart = text.lastIndexOf('(')
+                        val arrow = text.indexOf('→')
+                        assertTrue(protocolStart >= 0 && arrow > protocolStart)
+                        val line = header.layout.getLineForOffset(arrow)
+                        for (offset in protocolStart..arrow) {
+                            assertEquals("Protocol and arrow split at $width px / $size px: $text",
+                                line, header.layout.getLineForOffset(offset))
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -249,16 +349,20 @@ class ConnectionLogRowMapperTest {
             for (size in listOf(20f, 28f, 42f)) {
                 holder.bind(row, size)
                 val root = holder.itemView as android.view.ViewGroup
-                val header = root.getChildAt(1).findViewById<TextView>(R.id.field)
-                val separator = root.getChildAt(2).findViewById<TextView>(R.id.separator)
-                for (view in listOf(header, separator)) {
+                val header = root.getChildAt(1) as TextView
+                val hostname = root.getChildAt(2) as TextView
+                for (view in listOf(header, hostname)) {
                     val text = view.text as android.text.Spanned
                     val span = text.getSpans(0, text.length, android.text.style.ReplacementSpan::class.java).single()
-                    val bitmap = android.graphics.Bitmap.createBitmap(160, 120, android.graphics.Bitmap.Config.ARGB_8888)
+                    val spanWidth = kotlin.math.ceil(view.paint.measureText(text,
+                        text.getSpanStart(span), text.getSpanEnd(span))).toInt()
+                    val bitmap = android.graphics.Bitmap.createBitmap(spanWidth + 110, 120, android.graphics.Bitmap.Config.ARGB_8888)
                     try {
                         val canvas = android.graphics.Canvas(bitmap)
                         val paint = android.graphics.Paint(view.paint).apply { color = android.graphics.Color.BLACK }
                         canvas.drawText("x", 10f, 80f, paint)
+                        val arrow = text.indexOf('→')
+                        val arrowX = 90f + paint.measureText(text, text.getSpanStart(span), arrow)
                         span.draw(canvas, text, text.getSpanStart(span), text.getSpanEnd(span), 90f, 0, 80, 120, paint)
                         fun inkCenter(left: Int, right: Int): Float {
                             var first = bitmap.height
@@ -275,7 +379,7 @@ class ConnectionLogRowMapperTest {
                             return (first + last) / 2f
                         }
                         assertEquals("Arrow ink should align with the lowercase text body at $size px",
-                            inkCenter(0, 70), inkCenter(80, 160), 1f)
+                            inkCenter(0, 70), inkCenter(kotlin.math.ceil(arrowX).toInt(), bitmap.width), 1f)
                     } finally {
                         bitmap.recycle()
                     }

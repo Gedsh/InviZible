@@ -21,8 +21,6 @@ package pan.alexander.tordnscrypt.domain.log_reader
 
 import pan.alexander.tordnscrypt.di.logreader.LogReaderScope
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractor
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
-import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
 import pan.alexander.tordnscrypt.domain.connection_records.OnConnectionLogRecordsUpdatedListener
 import pan.alexander.tordnscrypt.domain.log_reader.dnscrypt.DNSCryptInteractor
@@ -43,7 +41,6 @@ class LogReaderInteractors @Inject constructor(
     DNSCryptInteractorInterface,
     TorInteractorInterface,
     ITPDInteractorInterface,
-    ConnectionRecordsInteractorInterface,
     ConnectionLogRecordsInteractor {
 
     private val dnsCryptInteractor = DNSCryptInteractor(modulesLogRepository)
@@ -93,15 +90,6 @@ class LogReaderInteractors @Inject constructor(
 
     override fun <T: OnITPDHtmlUpdatedListener> removeOnITPDHtmlUpdatedListener(onITPDHtmlUpdatedListener: T) {
         itpdHtmlInteractor.removeListener(onITPDHtmlUpdatedListener)
-    }
-
-    override fun <T: OnConnectionRecordsUpdatedListener> addOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) {
-        connectionRecordsInteractor.addListener(onConnectionRecordsUpdatedListener)
-        logReaderLoop.startLogsParser()
-    }
-
-    override fun <T: OnConnectionRecordsUpdatedListener> removeOnConnectionRecordsUpdatedListener(onConnectionRecordsUpdatedListener: T) {
-        connectionRecordsInteractor.removeListener(onConnectionRecordsUpdatedListener)
     }
 
     override fun clearConnectionRecords() {

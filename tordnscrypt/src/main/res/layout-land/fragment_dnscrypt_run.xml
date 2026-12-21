@@ -51,27 +51,13 @@
         android:layout_marginTop="7dp"
         android:layout_marginBottom="8dp" />
 
-    <ScrollView
-        android:id="@+id/svDNSCryptLog"
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/rvDNSCryptLog"
         android:layout_width="match_parent"
-        android:layout_height="match_parent"
-        android:background="@drawable/logs_scroll_view_selector">
-
-        <androidx.appcompat.widget.LinearLayoutCompat
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <androidx.appcompat.widget.AppCompatTextView
-                android:id="@+id/tvDNSCryptLog"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:fontFamily="sans-serif-medium"
-                android:textIsSelectable="false"
-                android:textSize="@dimen/fragment_log_text_size"
-                android:typeface="monospace" />
-        </androidx.appcompat.widget.LinearLayoutCompat>
-    </ScrollView>
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:scrollbars="vertical"
+        android:background="@drawable/logs_scroll_view_selector" />
 
 
 </androidx.appcompat.widget.LinearLayoutCompat>

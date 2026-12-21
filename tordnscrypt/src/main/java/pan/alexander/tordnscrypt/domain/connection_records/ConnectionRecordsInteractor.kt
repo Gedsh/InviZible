@@ -37,13 +37,10 @@ import javax.inject.Named
 class ConnectionRecordsInteractor @Inject constructor(
     private val connectionRecordsRepository: ConnectionRecordsRepository,
     private val converter: dagger.Lazy<ConnectionRecordsConverter>,
-    private var parser: ConnectionRecordsParser,
     @param:Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
     private val defaultPreferences: dagger.Lazy<SharedPreferences>
 ) {
     private val applicationContext = App.instance.applicationContext
-    private val listeners =
-        ConcurrentHashMap<Class<*>, WeakReference<OnConnectionRecordsUpdatedListener>>()
     private val recordListeners =
         ConcurrentHashMap<Class<*>, WeakReference<OnConnectionLogRecordsUpdatedListener>>()
 
@@ -55,27 +52,13 @@ class ConnectionRecordsInteractor @Inject constructor(
         recordListeners.remove(listener.javaClass)
     }
 
-    fun <T : OnConnectionRecordsUpdatedListener> addListener(listener: T?) {
-        listener?.let { listeners[it.javaClass] = WeakReference(it) }
-    }
-
-    fun <T : OnConnectionRecordsUpdatedListener> removeListener(listener: T?) {
-        listener?.let { listeners.remove(it.javaClass) }
-        //stopConverter()
-    }
-
     fun hasAnyListener(): Boolean {
-        listeners.forEach { (key, reference) ->
-            if (reference.get() == null) {
-                listeners.remove(key, reference)
-            }
-        }
         recordListeners.forEach { (key, reference) ->
             if (reference.get() == null) {
                 recordListeners.remove(key, reference)
             }
         }
-        return listeners.isNotEmpty() || recordListeners.isNotEmpty()
+        return recordListeners.isNotEmpty()
     }
 
     fun convertRecords() {
@@ -138,32 +121,10 @@ class ConnectionRecordsInteractor @Inject constructor(
         if (recordListeners.isNotEmpty()) {
             notifyRecordListeners(ConnectionLogRecord.snapshot(connectionRecords))
         }
-        if (listeners.isNotEmpty()) {
-            val records = try {
-                parser.formatLines(connectionRecords)
-            } catch (e: Exception) {
-                loge("ConnectionRecordsInteractor formatLines", e, true)
-                return
-            }
-            notifyListeners(records)
-        }
     }
 
     private fun notifyEmptyRecords() {
-        notifyListeners("")
         notifyRecordListeners(emptyList())
-    }
-
-    private fun notifyListeners(records: String) {
-        listeners.forEach { listener ->
-            val target = listener.value.get()
-            if (target?.isActive() == true) {
-                target.onConnectionRecordsUpdated(records)
-            } else {
-                listeners.remove(listener.key, listener.value)
-
-            }
-        }
     }
 
     private fun notifyRecordListeners(records: List<ConnectionLogRecord>) {

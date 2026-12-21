@@ -22,6 +22,7 @@ import pan.alexander.tordnscrypt.AcceptedAgreementRule
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
+import pan.alexander.tordnscrypt.connection_logs.ConnectionLogRow
 import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsAdapter
 import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsFragment
 import pan.alexander.tordnscrypt.connection_logs.onConnectionRecordsUpdated
@@ -57,7 +58,7 @@ class MainTabsTest {
     private fun awaitBottom(scenario: ActivityScenario<MainActivity>, last: String) {
         await(scenario) {
             val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
-            (list.adapter as ConnectionLogsAdapter).currentList.lastOrNull()?.record?.domains?.single() == last
+            (list.adapter as ConnectionLogsAdapter).currentList.filterIsInstance<ConnectionLogRow>().lastOrNull()?.record?.domains?.single() == last
                 && list.canScrollVertically(-1) && !list.canScrollVertically(1)
         }
     }
@@ -113,7 +114,7 @@ class MainTabsTest {
                         assertTrue(list.canScrollVertically(-1) && list.canScrollVertically(1))
                         assertFalse(log(it).presenter.isAutoScrollAllowed())
                         if (phase == 0) {
-                            assertFalse((list.adapter as ConnectionLogsAdapter).currentList.any { row -> row.record.domains == listOf("Queued 0") })
+                            assertFalse((list.adapter as ConnectionLogsAdapter).currentList.filterIsInstance<ConnectionLogRow>().any { row -> row.record.domains == listOf("Queued 0") })
                         }
                         list.scrollToPosition(list.adapter!!.itemCount - 1)
                     }

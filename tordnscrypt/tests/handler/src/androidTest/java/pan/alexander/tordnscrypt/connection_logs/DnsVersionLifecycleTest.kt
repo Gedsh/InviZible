@@ -19,7 +19,7 @@ import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.TopFragment
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentView
-import pan.alexander.tordnscrypt.domain.connection_records.ConnectionRecordsInteractorInterface
+import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor
 import pan.alexander.tordnscrypt.domain.log_reader.DNSCryptInteractorInterface
 import pan.alexander.tordnscrypt.domain.log_reader.LogDataModel
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
@@ -78,9 +78,9 @@ class DnsVersionLifecycleTest {
                                 as DNSCryptInteractorInterface
                         }
                         presenter.connectionRecordsInteractor = dagger.Lazy {
-                            Proxy.newProxyInstance(ConnectionRecordsInteractorInterface::class.java.classLoader,
-                                arrayOf(ConnectionRecordsInteractorInterface::class.java)) { _, _, _ -> null }
-                                as ConnectionRecordsInteractorInterface
+                            Proxy.newProxyInstance(ConnectionLogRecordsInteractor::class.java.classLoader,
+                                arrayOf(ConnectionLogRecordsInteractor::class.java)) { _, _, _ -> null }
+                                as ConnectionLogRecordsInteractor
                         }
                         presenter.onStart()
                         assertEquals("Startup render must initially miss the unavailable view", 0, versionRenders)

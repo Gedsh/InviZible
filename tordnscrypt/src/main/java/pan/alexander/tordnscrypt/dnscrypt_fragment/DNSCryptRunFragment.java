@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.dnscrypt_fragment;
@@ -33,24 +33,22 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import android.text.Spanned;
 import android.view.LayoutInflater;
-import android.view.MotionEvent;
-import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
 import android.widget.Button;
 import android.widget.ProgressBar;
-import android.widget.ScrollView;
 import android.widget.TextView;
 
 import pan.alexander.tordnscrypt.App;
 import pan.alexander.tordnscrypt.MainActivity;
 import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.TopFragment;
+import pan.alexander.tordnscrypt.connection_logs.CombinedLogsView;
+import pan.alexander.tordnscrypt.connection_logs.ConnectionLogsPresenter;
+import pan.alexander.tordnscrypt.databinding.FragmentDnscryptRunBinding;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.root.RootExecService;
 
-import static android.util.TypedValue.COMPLEX_UNIT_PX;
 import static pan.alexander.tordnscrypt.TopFragment.DNSCryptVersion;
 import static pan.alexander.tordnscrypt.TopFragment.TOP_BROADCAST;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.FAULT;
@@ -61,27 +59,30 @@ import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 
 import com.google.android.material.divider.MaterialDivider;
 
+import javax.inject.Inject;
 
-public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentView, View.OnClickListener,
-        ViewTreeObserver.OnScrollChangedListener, View.OnTouchListener {
+
+public class DNSCryptRunFragment
+        extends Fragment
+        implements DNSCryptFragmentView, View.OnClickListener {
 
 
     private Button btnDNSCryptStart;
     private TextView tvDNSStatus;
     private ProgressBar pbDNSCrypt;
     private MaterialDivider divDNSCrypt;
-    private TextView tvDNSCryptLog;
-    private ScrollView svDNSCryptLog;
     private BroadcastReceiver receiver;
 
     private DNSCryptFragmentPresenter presenter;
+    @Inject
+    public ConnectionLogsPresenter connectionLogsPresenter;
+    private CombinedLogsView combinedLogs;
 
 
     public DNSCryptRunFragment() {
     }
 
 
-    @SuppressLint({"SetTextI18n", "ClickableViewAccessibility"})
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, ViewGroup container,
                              Bundle savedInstanceState) {
@@ -94,7 +95,8 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
             throw e;
         }
 
-        btnDNSCryptStart = view.findViewById(R.id.btnDNSCryptStart);
+        FragmentDnscryptRunBinding binding = FragmentDnscryptRunBinding.bind(view);
+        btnDNSCryptStart = binding.btnDNSCryptStart;
 
         // MainFragment owns the portrait presenters.
         if (btnDNSCryptStart == null) {
@@ -104,23 +106,18 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
         btnDNSCryptStart.setOnClickListener(this);
         btnDNSCryptStart.requestFocus();
 
-        pbDNSCrypt = view.findViewById(R.id.pbDNSCrypt);
-        divDNSCrypt = view.findViewById(R.id.divDNSCrypt);
-
-        tvDNSCryptLog = view.findViewById(R.id.tvDNSCryptLog);
-
-        svDNSCryptLog = view.findViewById(R.id.svDNSCryptLog);
-
-        if (svDNSCryptLog != null) {
-            svDNSCryptLog.setOnTouchListener(this);
-
-            ViewTreeObserver observer = svDNSCryptLog.getViewTreeObserver();
-            if (observer != null) {
-                observer.addOnScrollChangedListener(this);
-            }
+        pbDNSCrypt = binding.pbDNSCrypt;
+        divDNSCrypt = binding.divDNSCrypt;
+        if (binding.rvDNSCryptLog != null) {
+            App.getInstance().getSubcomponentsManager().initLogReaderDaggerSubcomponent().inject(this);
+            combinedLogs = new CombinedLogsView(binding.rvDNSCryptLog, connectionLogsPresenter, allowed -> {
+                if (presenter != null) {
+                    presenter.dnsCryptLogAutoScrollingAllowed(allowed);
+                }
+            });
         }
 
-        tvDNSStatus = view.findViewById(R.id.tvDNSStatus);
+        tvDNSStatus = binding.tvDNSStatus;
 
         setDNSCryptLogViewText();
 
@@ -158,9 +155,21 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
     public void onResume() {
         super.onResume();
 
+        if (combinedLogs != null) {
+            combinedLogs.start();
+        }
+
         if (TopFragment.logsTextSize != 0f) {
             setLogsTextSize(TopFragment.logsTextSize);
         }
+    }
+
+    @Override
+    public void onPause() {
+        if (combinedLogs != null) {
+            combinedLogs.stop();
+        }
+        super.onPause();
     }
 
     @Override
@@ -185,26 +194,19 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
     @Override
     public void onDestroyView() {
         super.onDestroyView();
 
-        if (svDNSCryptLog != null) {
-            svDNSCryptLog.setOnTouchListener(null);
-
-            ViewTreeObserver observer = svDNSCryptLog.getViewTreeObserver();
-            if (observer != null) {
-                observer.removeOnScrollChangedListener(this);
-            }
+        if (combinedLogs != null) {
+            combinedLogs.close();
+            combinedLogs = null;
         }
 
         btnDNSCryptStart = null;
         tvDNSStatus = null;
         pbDNSCrypt = null;
         divDNSCrypt = null;
-        tvDNSCryptLog = null;
-        svDNSCryptLog = null;
 
         receiver = null;
 
@@ -272,12 +274,16 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
     @Override
     @SuppressLint("SetTextI18n")
     public void setDNSCryptLogViewText() {
-        tvDNSCryptLog.setText(getText(R.string.tvDNSDefaultLog) + " " + DNSCryptVersion);
+        if (combinedLogs != null) {
+            combinedLogs.setModuleText(getText(R.string.tvDNSDefaultLog) + " " + DNSCryptVersion, true);
+        }
     }
 
     @Override
     public void setDNSCryptLogViewText(Spanned text) {
-        tvDNSCryptLog.setText(text);
+        if (combinedLogs != null) {
+            combinedLogs.setModuleText(text, false);
+        }
     }
 
     @Override
@@ -300,67 +306,17 @@ public class DNSCryptRunFragment extends Fragment implements DNSCryptFragmentVie
     }
 
     @Override
-    public void onScrollChanged() {
-        if (presenter != null && svDNSCryptLog != null) {
-            presenter.dnsCryptLogAutoScrollingAllowed(!svDNSCryptLog.canScrollVertically(1)
-                    || !svDNSCryptLog.canScrollVertically(-1));
-        }
-    }
-
-    @Override
     public void scrollDNSCryptLogViewToBottom() {
-        if (svDNSCryptLog == null) {
-            return;
+        if (combinedLogs != null) {
+            combinedLogs.scrollToBottom();
         }
-
-        svDNSCryptLog.post(() -> {
-
-            if (svDNSCryptLog == null) {
-                return;
-            }
-
-            svDNSCryptLog.computeScroll();
-
-            int delta = 0;
-
-            int childIndex = svDNSCryptLog.getChildCount() - 1;
-
-            if (childIndex < 0) {
-                return;
-            }
-
-            View lastChild = svDNSCryptLog.getChildAt(childIndex);
-
-            if (lastChild != null) {
-                int bottom = lastChild.getBottom() + svDNSCryptLog.getPaddingBottom();
-                int sy = svDNSCryptLog.getScrollY();
-                int sh = svDNSCryptLog.getHeight();
-                delta = bottom - (sy + sh);
-            }
-
-            if (delta > 0) {
-                svDNSCryptLog.smoothScrollBy(0, delta);
-            }
-        });
     }
 
     @Override
     public void setLogsTextSize(float size) {
-        if (tvDNSCryptLog != null) {
-            tvDNSCryptLog.setTextSize(COMPLEX_UNIT_PX, size);
+        if (combinedLogs != null) {
+            combinedLogs.setTextSize(size);
         }
     }
 
-    @SuppressLint("ClickableViewAccessibility")
-    @Override
-    public boolean onTouch(View view, MotionEvent motionEvent) {
-        if (presenter != null && motionEvent.getPointerCount() == 2) {
-            ScaleGestureDetector detector = presenter.getScaleGestureDetector();
-            if (detector != null) {
-                detector.onTouchEvent(motionEvent);
-                return true;
-            }
-        }
-        return false;
-    }
 }
