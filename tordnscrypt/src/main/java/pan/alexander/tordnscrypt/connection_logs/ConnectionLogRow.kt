@@ -35,7 +35,8 @@ data class ConnectionLogPart(
     val field: ConnectionLogField,
     val text: String,
     val separator: String = " → ",
-    val boldRange: IntRange? = null
+    val boldRange: IntRange? = null,
+    val icon: ConnectionLogIcon? = null
 )
 
 data class ConnectionLogRow(

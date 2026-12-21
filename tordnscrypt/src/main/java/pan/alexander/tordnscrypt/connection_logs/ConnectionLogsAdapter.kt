@@ -20,6 +20,7 @@
 package pan.alexander.tordnscrypt.connection_logs
 
 import android.graphics.Typeface
+import android.content.res.ColorStateList
 import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.StyleSpan
@@ -33,6 +34,7 @@ import androidx.recyclerview.widget.ListAdapter
 import androidx.recyclerview.widget.RecyclerView
 import pan.alexander.tordnscrypt.databinding.ItemConnectionLogBinding
 import pan.alexander.tordnscrypt.databinding.ItemConnectionLogPartBinding
+import kotlin.math.roundToInt
 
 class ConnectionLogsAdapter(private var textSize: Float) :
     ListAdapter<ConnectionLogRow, ConnectionLogsAdapter.Holder>(RowsDiff) {
@@ -72,9 +74,12 @@ class ConnectionLogsAdapter(private var textSize: Float) :
             for ((index, part) in parts.withIndex()) {
                 val value = row.parts.getOrNull(index)
                 part.root.visibility = if (value == null) View.GONE else View.VISIBLE
+                part.root.tag = value?.field
+                bindIcon(part, value?.icon, size, color)
                 if (value == null) {
                     part.field.text = ""
                     part.field.tag = null
+                    part.separator.text = ""
                     continue
                 }
                 val header = value.field == ConnectionLogField.TIME_APP_PROTOCOL
@@ -87,14 +92,15 @@ class ConnectionLogsAdapter(private var textSize: Float) :
                 part.separator.text = styledText(separator, separator.indexOf('→'))
                 part.separator.setTextColor(color)
                 part.separator.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
-                part.field.text = styledText(
+                part.field.visibility = if (value.icon == null) View.VISIBLE else View.GONE
+                part.field.text = if (value.icon != null) "" else styledText(
                     text,
                     if (header && value.separator.contains('→')) value.text.length + value.separator.indexOf(
                         '→'
                     ) else -1,
                     value.boldRange
                 )
-                part.field.tag = value.field
+                part.field.tag = if (value.icon == null) value.field else null
                 part.field.setTextColor(color)
                 part.field.setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
                 part.field.maxWidth =
@@ -103,6 +109,39 @@ class ConnectionLogsAdapter(private var textSize: Float) :
             binding.fieldsFlow.referencedIds = parts
                 .take(row.parts.size)
                 .map { it.root.id }.toIntArray()
+        }
+
+        private fun bindIcon(part: ItemConnectionLogPartBinding, icon: ConnectionLogIcon?, size: Float, rowColor: Int) {
+            val view = part.icon
+            if (icon == null) {
+                view.visibility = View.GONE
+                view.setImageDrawable(null)
+                view.imageTintList = null
+                view.contentDescription = null
+                view.tag = null
+                return
+            }
+            view.visibility = View.VISIBLE
+            if (view.tag != icon) {
+                view.setImageResource(icon.drawable)
+                view.contentDescription = icon.description
+                view.tag = icon
+            }
+            val tint = if (icon == ConnectionLogIcon.DIRECT) {
+                rowColor
+            } else {
+                ContextCompat.getColor(itemView.context, icon.color)
+            }
+            if (view.imageTintList?.defaultColor != tint) {
+                view.imageTintList = ColorStateList.valueOf(tint)
+            }
+            val pixels = size.roundToInt().coerceAtLeast(1)
+            if (view.layoutParams.width != pixels || view.layoutParams.height != pixels) {
+                view.layoutParams = view.layoutParams.apply {
+                    width = pixels
+                    height = pixels
+                }
+            }
         }
 
         private fun styledText(

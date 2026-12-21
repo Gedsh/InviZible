@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.MotionEvent
 import android.widget.TextView
+import android.widget.ImageView
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
@@ -16,6 +17,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager.widget.ViewPager
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import pan.alexander.tordnscrypt.AcceptedAgreementRule
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
@@ -33,8 +36,12 @@ import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOG
 
 @RunWith(AndroidJUnit4::class)
 class ConnectionLogsEmptyStateTest {
+    @get:Rule val acceptedAgreement = AcceptedAgreementRule()
+
     private fun pinch(list: RecyclerView) {
         val start = SystemClock.uptimeMillis()
+        val initialSpan = list.width * 0.2f
+        val finalSpan = list.width * 0.7f
         val properties = Array(2) { index -> MotionEvent.PointerProperties().apply {
             id = index
             toolType = MotionEvent.TOOL_TYPE_FINGER
@@ -51,13 +58,13 @@ class ConnectionLogsEmptyStateTest {
             list.dispatchTouchEvent(event)
             event.recycle()
         }
-        send(MotionEvent.ACTION_DOWN, 1, 80f, 0)
-        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 80f, 16)
+        send(MotionEvent.ACTION_DOWN, 1, initialSpan, 0)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, initialSpan, 16)
         for (step in 1..6) {
-            send(MotionEvent.ACTION_MOVE, 2, 80f + step * 30f, 16L + step * 16)
+            send(MotionEvent.ACTION_MOVE, 2, initialSpan + (finalSpan - initialSpan) * step / 6, 16L + step * 16)
         }
-        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, 260f, 128)
-        send(MotionEvent.ACTION_UP, 1, 260f, 144)
+        send(MotionEvent.ACTION_POINTER_UP or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), 2, finalSpan, 128)
+        send(MotionEvent.ACTION_UP, 1, finalSpan, 144)
     }
 
     private fun log(activity: MainActivity): ConnectionLogsFragment? {
@@ -86,6 +93,16 @@ class ConnectionLogsEmptyStateTest {
         return (0 until row.childCount).mapNotNull { index ->
             row.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
                 ?.findViewById<TextView>(R.id.field)
+                ?.takeIf { it.visibility == View.VISIBLE }
+        }
+    }
+
+    private fun icons(list: RecyclerView): List<ImageView> {
+        val row = list.getChildAt(0) as android.view.ViewGroup
+        return (0 until row.childCount).mapNotNull { index ->
+            row.getChildAt(index).takeIf { it.visibility == View.VISIBLE }
+                ?.findViewById<ImageView>(R.id.icon)
+                ?.takeIf { it.visibility == View.VISIBLE }
         }
     }
 
@@ -155,22 +172,31 @@ class ConnectionLogsEmptyStateTest {
                     assertEquals(listOf("example.com", "cdn.example.com"),
                         views.filter { field -> field.tag == ConnectionLogField.HOSTNAME }.map { field -> field.text.toString() })
                     assertEquals("2001:db8::1:443", views.single { field -> field.tag == ConnectionLogField.DESTINATION_PORT }.text.toString())
-                    assertEquals("tor", views.single { field -> field.tag == ConnectionLogField.DIRECTION }.text.toString())
+                    assertEquals(ConnectionLogIcon.TOR, icons(list).single().tag)
+                    assertEquals("Via Tor", icons(list).single().contentDescription)
                     assertTrue(views.all { field -> field.isTextSelectable })
                     assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryDnsUsed) })
                     val before = views.first().textSize
                     pinch(list)
-                    assertTrue("Pinch zoom must work over selectable fields", TopFragment.logsTextSize > before)
+                    val minimumSpan = if (android.os.Build.VERSION.SDK_INT >= 29) {
+                        android.view.ViewConfiguration.get(it).scaledMinimumScalingSpan
+                    } else {
+                        -1
+                    }
+                    assertTrue("Pinch zoom must work over selectable fields: before=$before, after=${TopFragment.logsTextSize}, minimumSpan=$minimumSpan",
+                        TopFragment.logsTextSize > before)
                     log(it)!!.presenter.onConnectionRecordsUpdated(listOf(packet.copy(
                         blocked = true, decision = RoutingDecision.BLOCKED)))
                 }
                 await(scenario) {
-                    fields(it.findViewById(R.id.rvConnectionLog)).any { field -> field.tag == ConnectionLogField.DECISION }
+                    icons(it.findViewById(R.id.rvConnectionLog)).any { icon -> icon.tag == ConnectionLogIcon.BLOCKED }
                 }
                 scenario.onActivity {
                     val views = fields(it.findViewById(R.id.rvConnectionLog))
                     assertTrue(views.none { field -> field.tag == ConnectionLogField.DIRECTION })
-                    assertEquals("blocked", views.single { field -> field.tag == ConnectionLogField.DECISION }.text.toString())
+                    val icon = icons(it.findViewById(R.id.rvConnectionLog)).single()
+                    assertEquals(ConnectionLogIcon.BLOCKED, icon.tag)
+                    assertEquals("Blocked", icon.contentDescription)
                     assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryBlocked) })
                 }
                 scenario.moveToState(Lifecycle.State.CREATED)

@@ -180,10 +180,11 @@ class ConnectionLogRowMapperTest {
                         val field = child.findViewById<TextView>(R.id.field)
                         val separator = child.findViewById<TextView>(R.id.separator)
                         assertSame(field, child.getChildAt(0))
-                        assertSame(separator, child.getChildAt(1))
-                        assertTrue("Separator must follow its field", separator.left >= field.right)
-                        assertTrue("Separator must be vertically centered beside its field",
-                            kotlin.math.abs((separator.top + separator.bottom) - (field.top + field.bottom)) <= 1)
+                        assertSame(separator, child.getChildAt(2))
+                        val content = if (field.visibility == View.VISIBLE) field else child.findViewById<View>(R.id.icon)
+                        assertTrue("Separator must follow its content", separator.left >= content.right)
+                        assertTrue("Separator must be vertically centered beside its content",
+                            kotlin.math.abs((separator.top + separator.bottom) - (content.top + content.bottom)) <= 1)
                     }
                 }
             }
@@ -192,9 +193,15 @@ class ConnectionLogRowMapperTest {
                 decision = RoutingDecision.BLOCKED))).single(), 32f)
             val fields = (0 until root.childCount).mapNotNull { index ->
                 root.getChildAt(index).takeIf { it.visibility == View.VISIBLE }?.findViewById<TextView>(R.id.field)
+                    ?.takeIf { it.visibility == View.VISIBLE }
             }
             assertTrue(fields.none { it.tag == ConnectionLogField.DIRECTION || it.tag == ConnectionLogField.HOSTNAME })
-            assertEquals("blocked", fields.single { it.tag == ConnectionLogField.DECISION }.text.toString())
+            val icon = (0 until root.childCount).mapNotNull { index ->
+                root.getChildAt(index).takeIf { it.visibility == View.VISIBLE }?.findViewById<View>(R.id.icon)
+                    ?.takeIf { it.visibility == View.VISIBLE }
+            }.single()
+            assertEquals(ConnectionLogIcon.BLOCKED, icon.tag)
+            assertEquals("Blocked", icon.contentDescription)
             assertTrue(fields.all { it.textSize == 32f && it.currentTextColor == context.getColor(R.color.liveLogEntryBlocked) })
         }
     }

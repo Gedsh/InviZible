@@ -65,6 +65,10 @@
     <color name="liveLogEntryNoDns">@color/colorOrange</color>
     <color name="liveLogEntryDnsUnused">@color/colorGrey</color>
     <color name="liveLogEntryDnsUsed">@color/colorGreen</color>
+    <color name="connectionLogTor">#7D4698</color>
+    <color name="connectionLogDnscrypt">#1976D2</color>
+    <color name="connectionLogI2p">#A36B00</color>
+    <color name="connectionLogProxy">#546E7A</color>
     <color name="itemDnsServerRelayTextButton">@color/colorGreyBlue</color>
     <color name="colorChipIconTorify">@color/colorGreen</color>
     <color name="colorChipIconDirectUdp">@color/colorAccent</color>

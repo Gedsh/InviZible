@@ -17,6 +17,8 @@ import androidx.viewpager.widget.ViewPager
 import com.google.android.material.tabs.TabLayout
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import pan.alexander.tordnscrypt.AcceptedAgreementRule
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
@@ -29,6 +31,8 @@ import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOG
 
 @RunWith(AndroidJUnit4::class)
 class MainTabsTest {
+    @get:Rule val acceptedAgreement = AcceptedAgreementRule()
+
     private fun log(activity: MainActivity): ConnectionLogsFragment {
         val pager = activity.findViewById<ViewPager>(R.id.viewPager)
         val adapter = pager.adapter as ViewPagerAdapter

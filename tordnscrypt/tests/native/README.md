@@ -35,10 +35,21 @@ closes and relaunches the activity with DNSCrypt stopped and Tor/I2P running, th
 recreates it; alignment checks use the naturally initialized DNS label.
 Display-only lifecycle/animation fixtures use proxy mode while simulating module
 states to avoid VPN startup and restore the previous mode afterward.
+Activity fixtures accept the agreement through its app preference before launch
+and restore the previous value afterward, avoiding manual dialog interaction.
 Portrait LOG uses a RecyclerView with a combined timestamp/app/protocol header
 (preserving the bold app name) and separate selectable fields for each hostname,
-destination, route and outcome. The header arrow stays inline after the protocol,
-including for multiline shared-UID app names. Other separators follow their fields
+destination, route and outcome.
+Portrait direction and blocked/failed words are rendered as static vector icons;
+their labels remain available to accessibility services. Icons follow the current
+log text size, retain dedicated light/dark colors, and reuse their ImageViews.
+The direct-route icon follows the row color, including when its view is reused.
+Blocked rows still omit direction, and domain-only rows never gain a direction.
+`ConnectionLogIconsTest` covers all enum combinations, theme tints, accessibility,
+zoom sizing, drawable reuse, icon/text recycling and distinct vector rendering.
+It writes synthetic light/dark row previews into the test app's cache directory.
+The header arrow stays inline after the protocol, including for multiline shared-UID
+app names. Other separators follow their fields
 and stay vertically centered beside multiline text so wrapped lines
 retain the original order.
 Arrow spans center the visible glyph against lowercase text-body ink rather than the

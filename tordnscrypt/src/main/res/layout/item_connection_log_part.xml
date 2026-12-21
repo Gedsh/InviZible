@@ -14,6 +14,16 @@
         android:textIsSelectable="true"
         android:saveEnabled="false" />
 
+    <androidx.appcompat.widget.AppCompatImageView
+        android:id="@+id/icon"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:contentDescription="@null"
+        android:importantForAccessibility="yes"
+        android:saveEnabled="false"
+        android:scaleType="fitCenter"
+        android:visibility="gone" />
+
     <TextView
         android:id="@+id/separator"
         android:layout_width="wrap_content"

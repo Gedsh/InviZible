@@ -11,6 +11,8 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.viewpager.widget.ViewPager
 import org.junit.Assert.*
 import org.junit.Test
+import org.junit.Rule
+import pan.alexander.tordnscrypt.AcceptedAgreementRule
 import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.MainActivity
 import pan.alexander.tordnscrypt.R
@@ -30,6 +32,8 @@ import java.lang.reflect.Proxy
 
 @RunWith(AndroidJUnit4::class)
 class DnsVersionLifecycleTest {
+    @get:Rule val acceptedAgreement = AcceptedAgreementRule()
+
     @Test fun startupRenderingWaitsForViewsWithoutChangingRecoveryState() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val modules = ConnectionLogModuleStates(useProxyMode = true)

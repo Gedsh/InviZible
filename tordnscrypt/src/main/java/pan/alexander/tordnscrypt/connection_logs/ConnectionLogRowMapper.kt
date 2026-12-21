@@ -124,23 +124,23 @@ class ConnectionLogRowMapper @Inject constructor(
             ) {
                 val route = when (record.direction) {
                     RoutingDirection.UNSPECIFIED -> null
-                    RoutingDirection.DIRECT -> "direct"
-                    RoutingDirection.TOR -> "tor"
-                    RoutingDirection.PROXY -> "proxy"
-                    RoutingDirection.DNSCRYPT -> "dnscrypt"
-                    RoutingDirection.I2P -> "i2p"
+                    RoutingDirection.DIRECT -> ConnectionLogIcon.DIRECT
+                    RoutingDirection.TOR -> ConnectionLogIcon.TOR
+                    RoutingDirection.PROXY -> ConnectionLogIcon.PROXY
+                    RoutingDirection.DNSCRYPT -> ConnectionLogIcon.DNSCRYPT
+                    RoutingDirection.I2P -> ConnectionLogIcon.I2P
                 }
                 if (route != null) {
-                    parts.add(ConnectionLogPart(ConnectionLogField.DIRECTION, route))
+                    parts.add(ConnectionLogPart(ConnectionLogField.DIRECTION, route.label, icon = route))
                 }
             }
             val outcome = when (record.decision) {
                 RoutingDecision.UNSPECIFIED, RoutingDecision.ALLOWED -> null
-                RoutingDecision.BLOCKED -> "blocked"
-                RoutingDecision.BLOCKED_OR_FAILED -> "blocked/failed"
+                RoutingDecision.BLOCKED -> ConnectionLogIcon.BLOCKED
+                RoutingDecision.BLOCKED_OR_FAILED -> ConnectionLogIcon.BLOCKED_OR_FAILED
             }
             if (outcome != null) {
-                parts.add(ConnectionLogPart(ConnectionLogField.DECISION, outcome))
+                parts.add(ConnectionLogPart(ConnectionLogField.DECISION, outcome.label, icon = outcome))
             }
             val color = when {
                 record.blocked -> R.color.liveLogEntryBlocked
