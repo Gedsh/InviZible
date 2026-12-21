@@ -43,11 +43,11 @@
     <string name="message_no_root_used">Puoi utilizzare InviZible Pro in modalità VPN locale oppure con applicazioni che dispongono di un proprio proxy o di una funzione VPN locale in modalità proxy.</string>
     <string name="message_no_root_used_kitkat">Puoi usare InviZible Pro con applicazioni che dispongono di un proprio proxy o di una funzione VPN locale in modalità proxy.</string>
     <string name="write_file_error">"Salva file di Errore!"</string>
-    <string name="drawer_menu_commonSettings">"Impostazioni Comuni"</string>
+    <string name="drawer_menu_commonSettings">Impostazioni generali</string>
     <string name="drawer_menu_DNSSettings">"Impostazioni DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Impostazioni Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Impostazioni I2P"</string>
-    <string name="drawer_menu_fastSettings">"Impostazioni Veloci"</string>
+    <string name="drawer_menu_fastSettings">Impostazioni rapide</string>
     <string name="drawer_menu_backup">"Backup &amp; Ripristino"</string>
     <string name="drawer_menu_about">"Informazioni"</string>
     <string name="drawer_menu_help">"Registri"</string>
@@ -237,7 +237,7 @@
     <string name="pref_routing_clearnet_app">"App da bypassare con InviZible"</string>
     <string name="country_select_select_all">"Seleziona tutto"</string>
     <string name="country_select_unselect_all">"Rimuovi Selezione"</string>
-    <string name="pref_itpd_common">Impostazioni comuni</string>
+    <string name="pref_itpd_common">Impostazioni generali</string>
     <string name="pref_itpd_com_incom_connect">Connessioni in entrata</string>
     <string name="pref_itpd_com_port_summ">Porta per le connessioni in entrata (predefinita: auto (casuale)).</string>
     <string name="pref_itpd_com_host_summ">IP esterno del router per le connessioni in entrata (predefinito: auto se SSU2 è abilitato).</string>
@@ -280,8 +280,8 @@
     <string name="helper_dnscrypt_stopped">"Sembra che DNSCrypt sia stato terminato dal sistema android. La tua connessione internet è stata reimpostata. Controlla le impostazioni del dispositivo!"</string>
     <string name="helper_tor_stopped">"Sembra che Tor sia stato terminato dal sistema. La tua connessione internet è stata reimpostata. Controlla le impostazioni del dispositivo!"</string>
     <string name="helper_itpd_stopped">"Sembra che I2P sia stato terminato dal sistema. Controlla le impostazioni del dispositivo!"</string>
-    <string name="helper_dnscrypt_no_internet">"Sembra che DNSCrypt NON POSSA connettersi a INTERNET."</string>
-    <string name="helper_tor_use_bridges">Sembra che Tor non riesca a connettersi a internet. Il tuo ISP potrebbe bloccare l\'utilizzo di Tor. Prova a usare i Bridge. Li puoi trovare in MENU -&gt; Impostazioni Rapide -&gt; Bridges</string>
+    <string name="helper_dnscrypt_no_internet">Sembra che DNSCrypt non possa connettersi ad internet. Pupi provare a scegliere un altro server DNSCrypt. Li puoi trovare in MENU → Impostazioni rapide → Seleziona server DNSCrypt</string>
+    <string name="helper_tor_use_bridges">Sembra che Tor non riesca a connettersi a internet. Il tuo ISP potrebbe bloccare l\'utilizzo di Tor. Prova a usare i Tor Bridge. Li puoi trovare in MENU → Impostazioni rapide → Bridges</string>
     <string name="action_mode_child_lock">"Controllo Bambini"</string>
     <string name="action_mode_dialog_message_lock">"Puoi limitare l'utilizzo di questa applicazione. Per favore inserisci una password, o utilizza quella precedente."</string>
     <string name="action_mode_dialog_message_unlock">"Inserire password."</string>
@@ -495,7 +495,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">"Mostra solo le app che possono connettersi a Internet."</string>
     <string name="pref_common_kill_switch">"Kill switch"</string>
     <string name="pref_common_kill_switch_summ">"Blocca la connessione internet quando Tor, DNSCrypt e Purple I2P vengono arrestati."</string>
-    <string name="notification_internet_blocked_message">"Connessione internet bloccata a causa del Kill switch. Avvia Tor, DNSCrypt o I2P per consentire la connessione. Oppure disabilita il Kill switch nelle Impostazioni Comuni."</string>
+    <string name="notification_internet_blocked_message">Connessione internet bloccata a causa del Kill switch. Avvia Tor, DNSCrypt o I2P per consentire la connessione. Oppure disabilita il Kill switch nelle Impostazioni generali.</string>
     <string name="list_is_empty">L\'Elenco è Vuoto</string>
     <string name="pref_common_use_busybox_auto">"Automatico"</string>
     <string name="pref_common_use_busybox_device">"Usa il BusyBox del dispositivo"</string>
@@ -506,7 +506,7 @@
     <string name="pref_common_wait_iptables">"Attendo chiusura xtables"</string>
     <string name="pref_common_wait_iptables_summ">Aspetta fino a quando non viene ottenuta la chiusura esclusiva degli iptables per evitare la modifica concorrente delle regole iptables</string>
     <string name="connectivity_check">"Controllo connettività Internet"</string>
-    <string name="pref_fast_logs">"Registri in tempo reale"</string>
+    <string name="pref_fast_logs">Registri in tempo reale</string>
     <string name="pref_fast_logs_summ">"Mostra i registri di connettività delle app nella scheda LOG"</string>
     <string name="pref_dnscrypt_http3_summ">"Abilita supporto per HTTP/3 (DoH3, HTTP over QUIC). Nota che, come DNSCrypt ma in modo diverso da altre versioni HTTP, questa opzione usa UDP e (solitamente) la porta 443 invece del TCP."</string>
     <string name="pref_itpd_com_ssu2_summ">"Abilita protocollo di trasporto SSU2 (utilizza UPD)."</string>

@@ -43,11 +43,11 @@
     <string name="message_no_root_used">"Voit käyttää InviZible Prota paikallisen VPN-tilan kanssa tai sovelluksissa, joissa on omat proxyt tai paikallinen VPN-ominaisuus proxy-tilassa."</string>
     <string name="message_no_root_used_kitkat">"Voit käyttää InviZible Prota sovelluksissa, joissa on oma proxy tai paikallinen VPN-ominaisuus proxy-tilassa."</string>
     <string name="write_file_error">"Tiedoston tallennus virhe!"</string>
-    <string name="drawer_menu_commonSettings">"Yleiset asetukset"</string>
+    <string name="drawer_menu_commonSettings">Yleiset asetukset</string>
     <string name="drawer_menu_DNSSettings">"DNSCrypt asetukset"</string>
     <string name="drawer_menu_TorSettings">"Tor asetukset"</string>
     <string name="drawer_menu_I2PDSettings">"I2P asetukset"</string>
-    <string name="drawer_menu_fastSettings">"Pika-asetukset"</string>
+    <string name="drawer_menu_fastSettings">Pika-asetukset</string>
     <string name="drawer_menu_backup">"Varmuuskopio &amp; Palautus"</string>
     <string name="drawer_menu_about">"Tietoja"</string>
     <string name="drawer_menu_help">"Lokit"</string>
@@ -484,7 +484,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">"Only apps that can connect to the Internet are shown."</string>
     <string name="pref_common_kill_switch">"Kill switch"</string>
     <string name="pref_common_kill_switch_summ">"Block internet connection when Tor, DNSCrypt and Purple I2P are stopped"</string>
-    <string name="notification_internet_blocked_message">"Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in Common Settings."</string>
+    <string name="notification_internet_blocked_message">Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in Common Settings.</string>
     <string name="list_is_empty">"List is Empty"</string>
     <string name="pref_common_use_busybox_auto">"Auto"</string>
     <string name="pref_common_use_busybox_device">"Use device BusyBox"</string>
@@ -495,6 +495,6 @@
     <string name="pref_common_wait_iptables">"Wait for the xtables lock"</string>
     <string name="pref_common_wait_iptables_summ">Wait until the exclusive iptables lock can be obtained to prevent concurrent modification of iptables rules.</string>
     <string name="connectivity_check">"Internet connectivity check"</string>
-    <string name="pref_fast_logs">"Real-time logs"</string>
+    <string name="pref_fast_logs">Real-time logs</string>
     <string name="pref_fast_logs_summ">"Show application connection logs in the LOG tab"</string>
 </resources>
