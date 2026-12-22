@@ -51,6 +51,7 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
     private var binding: FragmentConnectionLogsBinding? = null
     private var adapter: ConnectionLogsAdapter? = null
     private var zoom: ScaleGestureDetector? = null
+    private var tailScroller: LogTailScroller? = null
     @Volatile
     private var displayVersion = 0L
     private var listVersion = 0L
@@ -82,6 +83,7 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
     private val scrollListener = object : RecyclerView.OnScrollListener() {
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
             if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                tailScroller?.cancel(stopScrolling = false)
                 followingUpdate = false
             }
             if (!followingUpdate) {
@@ -137,6 +139,7 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
             itemAnimator = null
             addOnScrollListener(scrollListener)
         }
+        tailScroller = LogTailScroller(currentBinding.rvConnectionLog)
         showEmptyLog()
         zoom = ScaleGestureDetector(
             requireContext(),
@@ -182,7 +185,7 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
 
     fun onScrollChanged() {
         val list = binding?.rvConnectionLog ?: return
-        val allowed = !list.canScrollVertically(1) || !list.canScrollVertically(-1)
+        val allowed = !hasRecords || !list.canScrollVertically(1) || !list.canScrollVertically(-1)
         if (!allowed && presenter.isAutoScrollAllowed()) {
             displayVersion++
             listVersion++
@@ -212,6 +215,8 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
                 onDisplayed()
                 return@post
             }
+            val animate = hasRecords
+            currentBinding.rvConnectionLog.preserveFocusAfterLayout = animate
             followingUpdate = true
             val update = ++listVersion
             adapter?.submitList(records) {
@@ -228,26 +233,25 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
                 currentBinding.tvConnectionLog.visibility = View.GONE
                 currentBinding.rvConnectionLog.visibility = View.VISIBLE
                 onDisplayed()
-                currentBinding.rvConnectionLog.post {
-                    if (view === currentView
-                        && version == displayVersion
-                        && update == listVersion
-                        && isResumed
-                        && presenter.isAutoScrollAllowed()
-                    ) {
-                        currentBinding.rvConnectionLog.scrollToPosition(records.lastIndex)
+                tailScroller?.follow(
+                    isCurrent = {
+                        view === currentView && version == displayVersion && update == listVersion
+                            && isResumed && presenter.isAutoScrollAllowed()
+                    },
+                    animate = animate,
+                    onFinished = {
+                        currentBinding.rvConnectionLog.preserveFocusAfterLayout = true
+                        followingUpdate = false
+                        onScrollChanged()
                     }
-                    currentBinding.rvConnectionLog.post {
-                        if (view === currentView && version == displayVersion && update == listVersion) {
-                            followingUpdate = false
-                        }
-                    }
-                }
+                )
             }
         }
     }
 
     private fun clearRows() {
+        tailScroller?.cancel()
+        binding?.rvConnectionLog?.preserveFocusAfterLayout = true
         listVersion++
         hasRecords = false
         followingUpdate = false
@@ -298,7 +302,9 @@ class ConnectionLogsFragment : Fragment(), ConnectionLogsPresenter.View {
         }
         binding?.tvConnectionLog?.setOnTouchListener(null)
         clearRows()
+        tailScroller?.close()
         adapter = null
+        tailScroller = null
         binding = null
         zoom = null
         super.onDestroyView()

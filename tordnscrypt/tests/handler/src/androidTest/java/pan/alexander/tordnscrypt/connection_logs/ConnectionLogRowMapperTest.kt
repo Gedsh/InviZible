@@ -252,7 +252,8 @@ class ConnectionLogRowMapperTest {
                         assertEquals(value.text + value.separator, field.text.toString().removeSuffix("tor").replace('\u00a0', ' '))
                         val arrow = field.text.indexOf('→')
                         assertTrue(arrow >= 0)
-                        assertEquals(field.lineCount - 1, field.layout.getLineForOffset(arrow))
+                        assertEquals("Arrow must remain on the final line for ${field.tag} at $width px / $size px",
+                            field.lineCount - 1, field.layout.getLineForOffset(arrow))
                         assertEquals("Arrow must share the final content line at $width px / $size px",
                             field.layout.getLineForOffset(value.text.lastIndex),
                             field.layout.getLineForOffset(arrow))

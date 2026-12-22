@@ -73,8 +73,29 @@ landscape dots animation or LOG explanation text. The DNS presenter creates its
 zoom detector only in portrait; landscape gestures belong to `CombinedLogsView`.
 `CombinedLogsViewTest` covers
 mixed rows, spans, scaling, overlapping updates, paused scrolling, disabled logging,
-rotation and subscription cleanup. Its narrow-column hostname fixture saves
-`landscape-inline-arrows.png` in the test app cache for visual inspection.
+rotation and subscription cleanup.
+The landscape list shows its focus frame for D-pad navigation, not touch input;
+selectable log fields retain touch focus. The same UI test exercises both modes.
+Its narrow-column hostname fixture saves
+`landscape-inline-arrows.png` in the test app cache for visual inspection when
+the device supports instrumentation screenshots.
+Both log views preserve a surviving visible row while a list diff is laid out, then
+smoothly follow the new tail.
+The final easing step lasts at least 250 ms, matching the module tabs' usual
+scroll duration; frame probes also check that short updates do not finish abruptly.
+Initial population and updates without a surviving
+visible anchor snap into place without scrolling through old history.
+Returning to portrait LOG explicitly treats the first snapshot after the wave as
+initial population, even if RecyclerView retains old child views. Focus restoration
+is skipped for that layout so an old selectable field cannot scroll it away again.
+The first visible frame is checked at the bottom without animation after leaving from the tail or
+while reading older records.
+Following stays active until
+scrolling becomes idle and stops when the user drags or the view pauses. Frame
+probes cover appending while evicting the oldest record from a full list in both
+orientations, checking forward animation without a backward frame or scroll.
+`LogTailScrollerTest` also exercises the shared scroller in narrow and wide
+viewports without depending on module state or device rotation support.
 DNS output regressions also cover changed
 lines of the same length without repeating unchanged renders.
 The DNS presenter only subscribes to DNSCrypt output; connection display uses the
@@ -83,6 +104,8 @@ legacy formatting, colors, DNS-only entries, route suppression for blocked recor
 and tethering labels. `ConnectionLogRowMapperTest` covers expected formatting,
 snapshot detachment, bounded history, the combined header and app-name emphasis,
 recycled fields and long-address wrapping.
+Arrow separators use nonbreaking spacing on both sides so an inline route icon
+stays with the arrow on narrow rows, including older Android text layouts.
 It also covers late app-name updates and cancellation while row mapping is running.
 Switching tabs does not clear source history, add a polling loop or create another
 record converter. Scroll-to-pause and shared text-size zoom are preserved. `ViewPagerAdapterTest`,

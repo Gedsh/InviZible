@@ -6,6 +6,9 @@ import android.os.Process
 import android.os.SystemClock
 import android.text.SpannedString
 import android.text.Spanned
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.text.HtmlCompat
 import androidx.preference.PreferenceManager
@@ -32,7 +35,7 @@ import pan.alexander.tordnscrypt.domain.connection_records.entities.RoutingDirec
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING
 import pan.alexander.tordnscrypt.utils.enums.ModuleState.STOPPED
 import pan.alexander.tordnscrypt.utils.enums.OperationMode.PROXY_MODE
-import pan.alexander.tordnscrypt.utils.enums.OperationMode.ROOT_MODE
+import pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CONNECTION_LOGS
 
 @RunWith(AndroidJUnit4::class)
@@ -134,6 +137,7 @@ class CombinedLogsViewTest {
                 scenario.onActivity { it.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE }
                 await(scenario, "Initial landscape") { it.resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
                     && it.findViewById<RecyclerView>(R.id.rvDNSCryptLog) != null }
+                await(scenario, "App initialization") { !TopFragment.initTasksRequired }
                 lateinit var list: RecyclerView
                 lateinit var combined: CombinedLogsView
                 lateinit var adapter: ConnectionLogsAdapter
@@ -142,16 +146,18 @@ class CombinedLogsViewTest {
                     uid = Process.myUid(), destination = "2600:9000:a61f:527c:8e4a:4b48:bbfd:c9bb", port = 443, protocol = 6,
                     hasDns = true, direction = RoutingDirection.PROXY)
                 scenario.onActivity { activity ->
+                    list = activity.findViewById(R.id.rvDNSCryptLog)
                     val fragment = activity.supportFragmentManager.fragments
-                        .filterIsInstance<DNSCryptRunFragment>().single()
+                        .filterIsInstance<DNSCryptRunFragment>().single {
+                            it.view?.findViewById<RecyclerView>(R.id.rvDNSCryptLog) === list
+                        }
                     (fragment.presenter as pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter).onStop()
                     val field = DNSCryptRunFragment::class.java.getDeclaredField("combinedLogs").apply { isAccessible = true }
                     (field.get(fragment) as CombinedLogsView).close()
-                    list = activity.findViewById(R.id.rvDNSCryptLog)
                     combined = CombinedLogsView(list, presenter) { }
                     field.set(fragment, combined)
                     combined.setModuleText("DNSCrypt version", true)
-                    states.setMode(ROOT_MODE)
+                    states.setMode(VPN_MODE)
                     firewall.set(states.status, RUNNING)
                     combined.start()
                     adapter = list.adapter as ConnectionLogsAdapter
@@ -165,15 +171,50 @@ class CombinedLogsViewTest {
                     val field = list.findViewWithTag<TextView>(ConnectionLogField.HOSTNAME)
                     field != null && field.lineCount > 1
                 }
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+                scenario.onActivity {
+                    val descendantFocusability = list.descendantFocusability
+                    try {
+                        list.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+                        assertTrue("D-pad navigation must be able to focus the log list", list.requestFocus())
+                    } finally {
+                        list.descendantFocusability = descendantFocusability
+                    }
+                    assertTrue(list.isFocused)
+                    assertTrue(list.background.state.contains(android.R.attr.state_focused))
+                }
+                val location = IntArray(2)
+                scenario.onActivity { list.getLocationOnScreen(location) }
+                val touchTime = SystemClock.uptimeMillis()
+                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                    val event = MotionEvent.obtain(touchTime, SystemClock.uptimeMillis(), action,
+                        location[0] + 8f, location[1] + 8f, 0)
+                    try {
+                        instrumentation.sendPointerSync(event)
+                    } finally {
+                        event.recycle()
+                    }
+                }
+                scenario.onActivity {
+                    assertTrue(list.isInTouchMode)
+                    assertFalse("Touch interaction must not retain the D-pad frame", list.isFocused)
+                    assertFalse(list.background.state.contains(android.R.attr.state_focused))
+                    val field = list.findViewWithTag<TextView>(ConnectionLogField.HOSTNAME)
+                    assertTrue("Connection fields must remain selectable", field.isTextSelectable)
+                    assertTrue("Touch users must still be able to focus selectable text", field.requestFocus())
+                    assertFalse(list.isFocused)
+                }
                 instrumentation.waitForIdleSync()
-                val screenshot = requireNotNull(instrumentation.uiAutomation.takeScreenshot())
-                try {
-                    java.io.File(instrumentation.targetContext.cacheDir, "landscape-inline-arrows.png")
-                        .outputStream().use { output ->
-                            assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
-                        }
-                } finally {
-                    screenshot.recycle()
+                val screenshot = instrumentation.uiAutomation.takeScreenshot()
+                if (screenshot != null) {
+                    try {
+                        java.io.File(instrumentation.targetContext.cacheDir, "landscape-inline-arrows.png")
+                            .outputStream().use { output ->
+                                assertTrue(screenshot.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, output))
+                            }
+                    } finally {
+                        screenshot.recycle()
+                    }
                 }
                 scenario.onActivity {
                     assertEquals(ConnectionLogIcon.PROXY, adapter.currentList.filterIsInstance<ConnectionLogRow>().single().parts.last().icon)
@@ -187,9 +228,23 @@ class CombinedLogsViewTest {
                     list.post { combined.setModuleText("DNSCrypt latest", false) }
                 }
                 await(scenario, "Follow 200 records") { adapter.currentList.count { it is ConnectionLogRow } == 200
-                    && adapter.currentList.filterIsInstance<DnsCryptLogRow>().single().text.toString() == "DNSCrypt latest"
-                    && !list.canScrollVertically(1) }
+                    && adapter.currentList.filterIsInstance<DnsCryptLogRow>().singleOrNull()?.text?.toString() == "DNSCrypt latest"
+                    && !list.canScrollVertically(1) && list.scrollState == RecyclerView.SCROLL_STATE_IDLE }
+                lateinit var tailProbe: TailScrollProbe
                 scenario.onActivity {
+                    tailProbe = TailScrollProbe(list, 200L)
+                    presenter.onConnectionRecordsUpdated((2..201).map { packet.copy(time = it.toLong()) })
+                }
+                await(scenario, "Smooth bounded-tail update") {
+                    adapter.currentList.filterIsInstance<ConnectionLogRow>().lastOrNull()?.record?.time == 201L
+                        && !list.canScrollVertically(1) && list.scrollState == RecyclerView.SCROLL_STATE_IDLE
+                }
+                scenario.onActivity {
+                    try {
+                        tailProbe.assertSmoothForwardScroll()
+                    } finally {
+                        tailProbe.close()
+                    }
                     (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(80, 0)
                 }
                 await(scenario, "Pause in middle") { !presenter.isAutoScrollAllowed() }

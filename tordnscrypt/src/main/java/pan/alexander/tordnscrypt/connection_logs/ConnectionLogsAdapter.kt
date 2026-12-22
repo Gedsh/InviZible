@@ -107,7 +107,7 @@ class ConnectionLogsAdapter(private var textSize: Float) :
                     continue
                 }
                 val separator = if (value.separator.startsWith(" →")) {
-                    value.separator.replaceFirst(' ', '\u00a0')
+                    value.separator.replace(' ', '\u00a0')
                 } else {
                     value.separator
                 }

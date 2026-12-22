@@ -51,7 +51,7 @@ class CombinedLogsView(
     private var followingUpdate = false
     private var pendingDisplayed: (() -> Unit)? = null
     private var renderVersion = 0L
-    private var scrollVersion = 0L
+    private val tailScroller = LogTailScroller(list)
     private val preferenceChanged = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == CONNECTION_LOGS) {
             generation++
@@ -61,6 +61,7 @@ class CombinedLogsView(
     private val scroll = object : RecyclerView.OnScrollListener() {
         override fun onScrollStateChanged(recyclerView: RecyclerView, newState: Int) {
             if (newState == RecyclerView.SCROLL_STATE_DRAGGING) {
+                tailScroller.cancel(stopScrolling = false)
                 followingUpdate = false
             }
             updateAutoScroll()
@@ -92,6 +93,7 @@ class CombinedLogsView(
     }
 
     init {
+        list.isFocusableInTouchMode = false
         list.layoutManager = LinearLayoutManager(list.context).apply { stackFromEnd = true }
         list.adapter = connections
         list.itemAnimator = null
@@ -112,6 +114,7 @@ class CombinedLogsView(
     }
 
     fun stop() {
+        tailScroller.cancel()
         active = false
         generation++
         renderVersion++
@@ -125,6 +128,7 @@ class CombinedLogsView(
 
     fun close() {
         stop()
+        tailScroller.close()
         list.removeOnScrollListener(scroll)
         list.removeOnItemTouchListener(touch)
         list.adapter = null
@@ -168,19 +172,18 @@ class CombinedLogsView(
     }
 
     fun scrollToBottom() {
-        val version = generation
-        val scroll = ++scrollVersion
-        list.post {
-            if (active && version == generation && scroll == scrollVersion && presenter.isAutoScrollAllowed()
-                && connections.itemCount != 0) {
-                list.scrollToPosition(connections.itemCount - 1)
-            }
-            list.post {
-                if (version == generation && scroll == scrollVersion && pendingDisplayed == null) {
-                    followingUpdate = false
-                }
-            }
+        if (!active || !presenter.isAutoScrollAllowed()) {
+            return
         }
+        followingUpdate = true
+        val version = generation
+        tailScroller.follow(
+            isCurrent = { active && version == generation && presenter.isAutoScrollAllowed() },
+            onFinished = {
+                followingUpdate = false
+                updateAutoScroll()
+            }
+        )
     }
 
     private fun updateAutoScroll() {

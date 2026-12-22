@@ -6,10 +6,12 @@ import android.os.SystemClock
 import android.view.Gravity
 import android.view.View
 import android.view.MotionEvent
+import android.view.ViewTreeObserver
 import android.widget.TextView
 import androidx.lifecycle.Lifecycle
 import androidx.preference.PreferenceManager
 import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -203,6 +205,77 @@ class ConnectionLogsEmptyStateTest {
                     assertEquals("blocked", iconLabels(it.findViewById(R.id.rvConnectionLog)).single())
                     assertTrue(views.last().contentDescription.endsWith("Blocked"))
                     assertTrue(views.all { field -> field.currentTextColor == it.getColor(R.color.liveLogEntryBlocked) })
+                }
+                scenario.onActivity {
+                    log(it)!!.presenter.onConnectionRecordsUpdated((1..200).map { time -> packet.copy(time = time.toLong()) })
+                }
+                await(scenario) {
+                    val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                    list.adapter!!.itemCount == 200 && !list.canScrollVertically(1)
+                        && list.scrollState == RecyclerView.SCROLL_STATE_IDLE
+                }
+                lateinit var tailProbe: TailScrollProbe
+                scenario.onActivity {
+                    tailProbe = TailScrollProbe(it.findViewById(R.id.rvConnectionLog), 200L)
+                    log(it)!!.presenter.onConnectionRecordsUpdated((2..201).map { time -> packet.copy(time = time.toLong()) })
+                }
+                await(scenario) {
+                    val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                    (list.adapter as ConnectionLogsAdapter).currentList.filterIsInstance<ConnectionLogRow>()
+                        .lastOrNull()?.record?.time == 201L && !list.canScrollVertically(1)
+                        && list.scrollState == RecyclerView.SCROLL_STATE_IDLE
+                }
+                scenario.onActivity {
+                    try {
+                        tailProbe.assertSmoothForwardScroll()
+                    } finally {
+                        tailProbe.close()
+                    }
+                }
+                for (readingOlderRecords in listOf(false, true)) {
+                    if (readingOlderRecords) {
+                        scenario.onActivity {
+                            val list = it.findViewById<RecyclerView>(R.id.rvConnectionLog)
+                            (list.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(80, 0)
+                        }
+                        await(scenario) { log(it)?.presenter?.isAutoScrollAllowed() == false }
+                    }
+                    scenario.onActivity { it.findViewById<ViewPager>(R.id.viewPager).setCurrentItem(0, false) }
+                    await(scenario) { log(it)?.isResumed == false }
+                    scenario.onActivity {
+                        val pager = it.findViewById<ViewPager>(R.id.viewPager)
+                        pager.setCurrentItem((pager.adapter as ViewPagerAdapter)
+                            .getPagePosition(ViewPagerAdapter.PagerTitle.LOG), false)
+                    }
+                    await(scenario) {
+                        log(it)?.isResumed == true && it.findViewById<RecyclerView>(R.id.rvConnectionLog).visibility == View.GONE
+                    }
+                    var firstFrame: Pair<Boolean, Int>? = null
+                    lateinit var restoredList: RecyclerView
+                    lateinit var firstDraw: ViewTreeObserver.OnPreDrawListener
+                    scenario.onActivity {
+                        restoredList = it.findViewById(R.id.rvConnectionLog)
+                        firstDraw = ViewTreeObserver.OnPreDrawListener {
+                            if (firstFrame == null && restoredList.visibility == View.VISIBLE
+                                && restoredList.childCount > 0 && !restoredList.isLayoutRequested) {
+                                firstFrame = !restoredList.canScrollVertically(1) to restoredList.scrollState
+                            }
+                            true
+                        }
+                        restoredList.viewTreeObserver.addOnPreDrawListener(firstDraw)
+                        log(it)!!.presenter.onConnectionRecordsUpdated((2..201).map { time -> packet.copy(time = time.toLong()) })
+                    }
+                    try {
+                        await(scenario) { firstFrame != null }
+                        scenario.onActivity {
+                            assertEquals("Returning to LOG must reveal the bottom immediately; readingOlderRecords=$readingOlderRecords",
+                                true to RecyclerView.SCROLL_STATE_IDLE, firstFrame)
+                        }
+                    } finally {
+                        scenario.onActivity {
+                            restoredList.viewTreeObserver.removeOnPreDrawListener(firstDraw)
+                        }
+                    }
                 }
                 scenario.moveToState(Lifecycle.State.CREATED)
                 scenario.moveToState(Lifecycle.State.RESUMED)
