@@ -47,7 +47,7 @@
     <string name="drawer_menu_DNSSettings">"Ustawienia DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Ustawienia Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Ustawienia I2P"</string>
-    <string name="drawer_menu_fastSettings">Szybkie ustawienia</string>
+    <string name="drawer_menu_fastSettings">"Szybkie ustawienia"</string>
     <string name="drawer_menu_backup">Zapisz &amp; Przywróć kopie</string>
     <string name="drawer_menu_about">"O programie"</string>
     <string name="drawer_menu_help">"Logi"</string>
@@ -281,7 +281,7 @@
     <string name="helper_tor_stopped">Wygląda na to ze system android wyłączył Tor. Połączenie internetowe zostało przywrócone. Sprawdź ustawienia urządzenia!</string>
     <string name="helper_itpd_stopped">Wygląda na to, że system android wyłączył I2P. Sprawdź ustawienia urządzenia!</string>
     <string name="helper_dnscrypt_no_internet">Wygląda na to, że DNSCrypt nie może połączyć się z Internetem. Możesz spróbować wybrać inne serwery DNSCrypt. Można je znaleźć w MENU -&gt; Szybkie ustawienia -&gt; Wybierz serwery DNSCrypt</string>
-    <string name="helper_tor_use_bridges">Wygląda na to, że Tor nie może połączyć się z Internetem. Dostawca usług internetowych może blokować połączenia z Torem. Możesz spróbować użyć mostów Tor. Można je znaleźć w MENU -&gt; Szybkie ustawienia -&gt; Mosty</string>
+    <string name="helper_tor_use_bridges">"Wygląda na to, że Tor nie może połączyć się z Internetem. Dostawca usług internetowych może blokować połączenia z Torem. Możesz spróbować użyć mostów Tor. Można je znaleźć w MENU -&gt; Szybkie ustawienia -&gt; Mosty"</string>
     <string name="action_mode_child_lock">Blokada rodzicielska</string>
     <string name="action_mode_dialog_message_lock">Możesz zablokować kontrolę nad tą aplikacją. Wprowadź hasło lub użyj poprzedniego.</string>
     <string name="action_mode_dialog_message_unlock">Wprowadź hasło.</string>

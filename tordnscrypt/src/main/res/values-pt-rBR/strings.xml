@@ -45,11 +45,11 @@
     <!-- Fuzzy -->
     <string name="message_no_root_used_kitkat">"No modo proxy, você pode utilizar o InviZible Pro com aplicativos que contêm recursos próprios de proxy ou função de VPN local."</string>
     <string name="write_file_error">"Salvar aquivo de Erro!"</string>
-    <string name="drawer_menu_commonSettings">Configurações comuns</string>
+    <string name="drawer_menu_commonSettings">"Configurações comuns"</string>
     <string name="drawer_menu_DNSSettings">"Configurações do DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Configurações do Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Configurações do I2P"</string>
-    <string name="drawer_menu_fastSettings">Configurações rápidas</string>
+    <string name="drawer_menu_fastSettings">"Configurações rápidas"</string>
     <string name="drawer_menu_backup">"Backup &amp; Restauração"</string>
     <string name="drawer_menu_about">"Sobre"</string>
     <string name="drawer_menu_help">Registros</string>
@@ -500,7 +500,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">"Somente aplicativos que podem se conectar à Internet são mostrados."</string>
     <string name="pref_common_kill_switch">Interruptor de desligamento</string>
     <string name="pref_common_kill_switch_summ">"Bloquear a conexão à Internet quando Tor, DNSCrypt e Purple I2P forem interrompidos"</string>
-    <string name="notification_internet_blocked_message">Internet bloqueada devido ao Kill switch. Inicie o Tor, DNSCrypt ou I2P para permitir a conexão, ou desabilite o Kill switch em Configurações Comuns.</string>
+    <string name="notification_internet_blocked_message">"Internet bloqueada devido ao Kill switch. Inicie o Tor, DNSCrypt ou I2P para permitir a conexão, ou desabilite o Kill switch em Configurações Comuns."</string>
     <string name="list_is_empty">"A lista está vazia"</string>
     <string name="pref_common_use_busybox_auto">"Auto"</string>
     <string name="pref_common_use_busybox_device">Usar BusyBox do dispositivo</string>

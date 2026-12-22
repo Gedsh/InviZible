@@ -43,11 +43,11 @@
     <string name="message_no_root_used">"Invizible ProをVPN ModeでローカルVPNまたは、Proxy Modeでローカルプロキシとして使用できます"</string>
     <string name="message_no_root_used_kitkat">"You can use InviZible Pro with applications with own proxy or local VPN feature in proxy mode."</string>
     <string name="write_file_error">"ファイルの保存でエラーが発生しました！"</string>
-    <string name="drawer_menu_commonSettings">一般設定</string>
+    <string name="drawer_menu_commonSettings">"一般設定"</string>
     <string name="drawer_menu_DNSSettings">"DNSCrypt 設定"</string>
     <string name="drawer_menu_TorSettings">"Tor 設定"</string>
     <string name="drawer_menu_I2PDSettings">"I2P 設定"</string>
-    <string name="drawer_menu_fastSettings">基本設定</string>
+    <string name="drawer_menu_fastSettings">"基本設定"</string>
     <string name="drawer_menu_backup">"バックアップ &amp; 復元"</string>
     <string name="drawer_menu_about">"このアプリについて"</string>
     <string name="drawer_menu_help">"ログ"</string>
@@ -280,8 +280,8 @@
     <string name="helper_dnscrypt_stopped">"DNSCryptがAndroidシステムによってキルされたようです。インターネット接続は復元さらました。端末の設定をご確認ください！"</string>
     <string name="helper_tor_stopped">"TorがAndroidシステムによってキルされたようです。インターネット接続は復元さらました。端末の設定をご確認ください！"</string>
     <string name="helper_itpd_stopped">"I2PがAndroidシステムによってキルされたようです。インターネット接続は復元さらました。端末の設定をご確認ください！"</string>
-    <string name="helper_dnscrypt_no_internet">DNSCryptがインターネットに接続できません。</string>
-    <string name="helper_tor_use_bridges">Torがインターネットに接続できません。恐らくISPがTorへの接続をブロックしています。ブリッジの使用をお試しください。メニュー→Fast設定→ブリッジから設定できます。</string>
+    <string name="helper_dnscrypt_no_internet">"DNSCryptがインターネットに接続できません。"</string>
+    <string name="helper_tor_use_bridges">"Torがインターネットに接続できません。恐らくISPがTorへの接続をブロックしています。ブリッジの使用をお試しください。メニュー→Fast設定→ブリッジから設定できます。"</string>
     <string name="action_mode_child_lock">"チャイルドロック"</string>
     <string name="action_mode_dialog_message_lock">"このアプリの操作をロックできます。パスワードを入力してください"</string>
     <string name="action_mode_dialog_message_unlock">"パスワードを入力してください。"</string>
@@ -484,7 +484,7 @@
     <string name="pref_firewall_show_all_apps_off_summ">"Only apps that can connect to the Internet are shown."</string>
     <string name="pref_common_kill_switch">"Kill switch"</string>
     <string name="pref_common_kill_switch_summ">"Block internet connection when Tor, DNSCrypt and Purple I2P are stopped"</string>
-    <string name="notification_internet_blocked_message">Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in Common Settings.</string>
+    <string name="notification_internet_blocked_message">"Internet blocked due to the Kill switch. Start Tor, DNSCrypt or I2P to allow the connection. Or disable the Kill switch in General Settings."</string>
     <string name="list_is_empty">"List is Empty"</string>
     <string name="pref_common_use_busybox_auto">"Auto"</string>
     <string name="pref_common_use_busybox_device">"Use device BusyBox"</string>
@@ -495,6 +495,6 @@
     <string name="pref_common_wait_iptables">"Wait for the xtables lock"</string>
     <string name="pref_common_wait_iptables_summ">Wait until the exclusive iptables lock can be obtained to prevent concurrent modification of iptables rules.</string>
     <string name="connectivity_check">"Internet connectivity check"</string>
-    <string name="pref_fast_logs">Real-time logs</string>
+    <string name="pref_fast_logs">"Real-time logs"</string>
     <string name="pref_fast_logs_summ">"Show application connection logs in the LOG tab"</string>
 </resources>

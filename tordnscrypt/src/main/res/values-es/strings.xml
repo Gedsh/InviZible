@@ -47,7 +47,7 @@
     <string name="drawer_menu_DNSSettings">"Configuración de DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Configuración de Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Configuración de I2P"</string>
-    <string name="drawer_menu_fastSettings">Configuración rápida</string>
+    <string name="drawer_menu_fastSettings">"Configuración rápida"</string>
     <string name="drawer_menu_backup">"Copia y restauración"</string>
     <string name="drawer_menu_about">"Sobre"</string>
     <string name="drawer_menu_help">"Registros"</string>

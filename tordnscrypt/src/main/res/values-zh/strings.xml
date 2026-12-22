@@ -46,11 +46,11 @@
     <string name="message_no_root_used">"您可以在本地 VPN 模式使用 InviZible Pro，或在代理模式下使用具有代理或本地 VPN 功能的应用。"</string>
     <string name="message_no_root_used_kitkat">"您可以在代理模式下通过具有代理或本地 VPN 功能的应用使用 InviZible Pro。"</string>
     <string name="write_file_error">"保存文件出错！"</string>
-    <string name="drawer_menu_commonSettings">通用设置</string>
+    <string name="drawer_menu_commonSettings">"通用设置"</string>
     <string name="drawer_menu_DNSSettings">"DNSCrypt 设置"</string>
     <string name="drawer_menu_TorSettings">"Tor 设置"</string>
     <string name="drawer_menu_I2PDSettings">"I2P 设置"</string>
-    <string name="drawer_menu_fastSettings">快速设置</string>
+    <string name="drawer_menu_fastSettings">"快速设置"</string>
     <string name="drawer_menu_backup">"备份 &amp; 恢复"</string>
     <string name="drawer_menu_about">"关于"</string>
     <string name="drawer_menu_help">"日志"</string>
