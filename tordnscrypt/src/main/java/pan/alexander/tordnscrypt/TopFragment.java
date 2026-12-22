@@ -792,14 +792,16 @@ public class TopFragment extends Fragment
         }
     }
 
-    public void checkNewVer(Context context, boolean showProgressDialog) {
+    public synchronized void checkNewVer(Context context, boolean showProgressDialog) {
 
-        if (pathVars.get().getAppVersion().endsWith("p")
-                || pathVars.get().getAppVersion().startsWith("f")) {
+        if (context == null
+                || (updateCheckTask != null && !updateCheckTask.isCompleted())
+                || isStateSaved()) {
             return;
         }
 
-        if (context == null || updateCheckTask != null || isStateSaved()) {
+        if (pathVars.get().getAppVersion().endsWith("p")
+                || pathVars.get().getAppVersion().startsWith("f")) {
             return;
         }
 
@@ -827,26 +829,33 @@ public class TopFragment extends Fragment
         }
     }
 
-    public void downloadUpdate(String fileName, String updateStr, String message, String hash) {
+    public synchronized void downloadUpdate(String fileName, String updateStr, String message, String hash) {
 
         if (handler == null) {
             return;
         }
 
+        Job task = updateCheckTask;
         handler.post(() -> {
-            Context context = getActivity();
-            if (context == null)
-                return;
+            synchronized (TopFragment.this) {
+                if (task != updateCheckTask) {
+                    return;
+                }
+                Context context = getActivity();
+                if (context == null) {
+                    return;
+                }
 
-            cancelCheckUpdatesTask();
-            dismissCheckUpdatesDialog();
+                cancelCheckUpdatesTask();
+                dismissCheckUpdatesDialog();
 
-            preferenceRepository.get().setStringPreference("LastUpdateResult", context.getString(R.string.update_found));
+                preferenceRepository.get().setStringPreference("LastUpdateResult", context.getString(R.string.update_found));
 
-            if (isAdded() && !isStateSaved()) {
-                DialogFragment newUpdateDialogFragment = NewUpdateDialogFragment.newInstance(message, updateStr, fileName, hash);
-                newUpdateDialogFragment.setCancelable(false);
-                newUpdateDialogFragment.show(getParentFragmentManager(), NewUpdateDialogFragment.TAG_NOT_FRAG);
+                if (isAdded() && !isStateSaved()) {
+                    DialogFragment newUpdateDialogFragment = NewUpdateDialogFragment.newInstance(message, updateStr, fileName, hash);
+                    newUpdateDialogFragment.setCancelable(false);
+                    newUpdateDialogFragment.show(getParentFragmentManager(), NewUpdateDialogFragment.TAG_NOT_FRAG);
+                }
             }
         });
     }
@@ -858,11 +867,10 @@ public class TopFragment extends Fragment
         }
     }
 
-    private void cancelCheckUpdatesTask() {
+    private synchronized void cancelCheckUpdatesTask() {
         if (updateCheckTask != null && !updateCheckTask.isCompleted()) {
             updateCheckTask.cancel(new CancellationException());
         }
-        updateCheckTask = null;
     }
 
     public void showUpdateResultMessage(Activity activity) {
@@ -881,19 +889,28 @@ public class TopFragment extends Fragment
         }
     }
 
-    public void showUpdateMessage(Activity activity, final String message) {
+    public synchronized void showUpdateMessage(Activity activity, final String message) {
         if (activity.isFinishing() || handler == null || isStateSaved()) {
             return;
         }
 
+        Job task = updateCheckTask;
         cancelCheckUpdatesTask();
 
-        handler.post(this::dismissCheckUpdatesDialog);
+        handler.post(() -> {
+            synchronized (TopFragment.this) {
+                if (task == updateCheckTask) {
+                    dismissCheckUpdatesDialog();
+                }
+            }
+        });
 
         handler.postDelayed(() -> {
-            if (!activity.isFinishing() && !isStateSaved()) {
-                DialogFragment commandResult = NotificationDialogFragment.newInstance(message);
-                commandResult.show(getParentFragmentManager(), "NotificationDialogFragment");
+            synchronized (TopFragment.this) {
+                if (task == updateCheckTask && !activity.isFinishing() && !isStateSaved()) {
+                    DialogFragment commandResult = NotificationDialogFragment.newInstance(message);
+                    commandResult.show(getParentFragmentManager(), "NotificationDialogFragment");
+                }
             }
         }, 500);
 

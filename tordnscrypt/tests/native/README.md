@@ -2283,6 +2283,18 @@ before recreation, ensuring its completed-job handling cannot leave the window o
 That test stops its progress animation before lifecycle transitions so Android's
 UI-idle waits complete on older versions without changing device animation settings.
 
+`UpdateCheckAdmissionTest` verifies that manual and automatic requests cannot start
+another update check while the previous job is running or finishing cancellation.
+Completed, failed and fully cancelled jobs permit another attempt. Start and cancel
+handling share a lock, and cancellation retains the job until its work finishes.
+Admission tests stop requests before dependency initialization or network access.
+Result-callback cases queue update-found and delayed-message results, then replace
+the originating job before callbacks run. They verify that stale callbacks cannot
+cancel the replacement, close its progress dialog, overwrite its saved result, or
+show an old result dialog. Current callbacks still close progress and show results.
+These cases use a SettingsActivity host with TopFragment held at CREATED; no update
+request, modules or VPN are started.
+
 The same app instrumentation source directory also contains boot-recovery
 regressions. `BootCompleteManagerTest` records service requests without launching
 them and verifies that VPN/TTL recovery targets the manifest-declared `ServiceVPN`,
