@@ -21,6 +21,7 @@ package pan.alexander.tordnscrypt.dialogs;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.DialogInterface;
 import android.graphics.RenderEffect;
 import android.graphics.Shader;
 import android.os.Build;
@@ -45,7 +46,9 @@ public abstract class ExtendedDialogFragment extends DialogFragment {
     public Handler handler;
 
     private int waitForOpenCounter = 2;
-    private int waitForCloseCounter = 3;
+    private boolean dismissPending;
+    private boolean dialogAlreadyDismissed;
+    private boolean destroyingDialogView;
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -99,7 +102,12 @@ public abstract class ExtendedDialogFragment extends DialogFragment {
             dialog.setDismissMessage(null);
         }
 
-        super.onDestroyView();
+        destroyingDialogView = true;
+        try {
+            super.onDestroyView();
+        } finally {
+            destroyingDialogView = false;
+        }
     }
 
     @Override
@@ -172,14 +180,45 @@ public abstract class ExtendedDialogFragment extends DialogFragment {
     @Override
     public void dismiss() {
         if (isStateSaved()) {
-            if (waitForCloseCounter > 0 && handler != null) {
-                handler.postDelayed(this::dismiss, 100);
-                waitForCloseCounter--;
-            } else {
-                super.dismissAllowingStateLoss();
-            }
+            dismissPending = true;
+            return;
+        }
+        dismissPending = false;
+        Dialog dialog = getDialog();
+        if (dialogAlreadyDismissed && dialog != null) {
+            dialogAlreadyDismissed = false;
+            // The window callback already reached subclasses; only remove the fragment.
+            super.onDismiss(dialog);
         } else {
+            dialogAlreadyDismissed = false;
             super.dismiss();
+        }
+    }
+
+    @Override
+    public void dismissAllowingStateLoss() {
+        dismiss();
+    }
+
+    @Override
+    public void onDismiss(@NonNull DialogInterface dialog) {
+        if (destroyingDialogView) {
+            super.onDismiss(dialog);
+        } else if (dialog == getDialog()) {
+            if (isStateSaved()) {
+                dismissPending = true;
+                dialogAlreadyDismissed = true;
+            } else {
+                super.onDismiss(dialog);
+            }
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (dismissPending) {
+            dismiss();
         }
     }
 

@@ -2268,6 +2268,21 @@ notification remains immediate. Receiver tests check the request reasons,
 and service recovery tests ensure rejected requests cannot protect a stopped
 service from cleanup. Coalescing adds no polling or periodic timer.
 
+`ExtendedDialogFragmentTest` covers retained-dialog restoration after a dismissal
+request arrives with fragment state already saved. Dismissal is deferred until
+resume instead of retrying on a timer or removing with state loss. Both explicit
+`dismissAllowingStateLoss()` calls and window cancellation/dismissal follow this
+rule. Normal rotation teardown does not request dismissal, and deferred window
+removal does not repeat subclass `onDismiss` callbacks. Tests use an isolated
+fragment host for the saved-state sequence and real SettingsActivity windows for
+background/resume and activity recreation; no modules or VPN are started.
+Real-window cases also recreate the stopped activity with dismissal or cancellation
+already pending, then verify removal on resume and absence after another recreation.
+The update-check progress dialog has dedicated coverage with its job cancelled
+before recreation, ensuring its completed-job handling cannot leave the window open.
+That test stops its progress animation before lifecycle transitions so Android's
+UI-idle waits complete on older versions without changing device animation settings.
+
 The same app instrumentation source directory also contains boot-recovery
 regressions. `BootCompleteManagerTest` records service requests without launching
 them and verifies that VPN/TTL recovery targets the manifest-declared `ServiceVPN`,
