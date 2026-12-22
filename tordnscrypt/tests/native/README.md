@@ -74,8 +74,12 @@ zoom detector only in portrait; landscape gestures belong to `CombinedLogsView`.
 `CombinedLogsViewTest` covers
 mixed rows, spans, scaling, overlapping updates, paused scrolling, disabled logging,
 rotation and subscription cleanup.
-The landscape list shows its focus frame for D-pad navigation, not touch input;
-selectable log fields retain touch focus. The same UI test exercises both modes.
+The landscape list is a single D-pad focus target with a focus frame, like the Tor
+and I2P logs. Landscape module text and connection fields are not selectable;
+portrait fields retain selection. Up/Down scroll the focused panel by half a page,
+and Up at the beginning returns focus to Start. Touch scrolling does not show the
+focus frame. `LandscapeLogDpadTest` exercises actual key events for module output
+and mixed connection rows, including pausing and resuming live following.
 Its narrow-column hostname fixture saves
 `landscape-inline-arrows.png` in the test app cache for visual inspection when
 the device supports instrumentation screenshots.

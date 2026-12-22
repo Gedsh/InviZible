@@ -21,6 +21,7 @@ package pan.alexander.tordnscrypt.connection_logs
 
 import android.content.SharedPreferences
 import android.text.SpannedString
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import androidx.preference.PreferenceManager
@@ -99,6 +100,22 @@ class CombinedLogsView(
         list.itemAnimator = null
         list.addOnScrollListener(scroll)
         list.addOnItemTouchListener(touch)
+        list.setOnKeyListener { _, keyCode, event ->
+            val direction = when (keyCode) {
+                KeyEvent.KEYCODE_DPAD_UP -> -1
+                KeyEvent.KEYCODE_DPAD_DOWN -> 1
+                else -> 0
+            }
+            if (event.action == KeyEvent.ACTION_DOWN && direction != 0
+                && list.canScrollVertically(direction)) {
+                tailScroller.cancel()
+                followingUpdate = false
+                list.smoothScrollBy(0, direction * (list.height / 2).coerceAtLeast(1))
+                true
+            } else {
+                false
+            }
+        }
     }
 
     fun start() {
@@ -131,6 +148,7 @@ class CombinedLogsView(
         tailScroller.close()
         list.removeOnScrollListener(scroll)
         list.removeOnItemTouchListener(touch)
+        list.setOnKeyListener(null)
         list.adapter = null
         connections.submitList(emptyList())
         rows = emptyList()

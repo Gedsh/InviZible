@@ -18,6 +18,7 @@
         android:clickable="true"
         android:enabled="false"
         android:focusable="true"
+        android:nextFocusDown="@id/rvDNSCryptLog"
         android:fontFamily="sans-serif-medium"
         android:minHeight="@dimen/run_btns_min_width"
         android:singleLine="true"
@@ -56,6 +57,9 @@
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1"
+        android:descendantFocusability="blocksDescendants"
+        android:focusable="true"
+        android:nextFocusUp="@id/btnDNSCryptStart"
         android:scrollbars="vertical"
         android:background="@drawable/logs_scroll_view_selector" />
 

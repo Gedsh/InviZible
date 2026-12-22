@@ -8,7 +8,6 @@ import android.text.SpannedString
 import android.text.Spanned
 import android.view.KeyEvent
 import android.view.MotionEvent
-import android.view.ViewGroup
 import android.widget.TextView
 import androidx.core.text.HtmlCompat
 import androidx.preference.PreferenceManager
@@ -173,13 +172,7 @@ class CombinedLogsViewTest {
                 }
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
                 scenario.onActivity {
-                    val descendantFocusability = list.descendantFocusability
-                    try {
-                        list.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
-                        assertTrue("D-pad navigation must be able to focus the log list", list.requestFocus())
-                    } finally {
-                        list.descendantFocusability = descendantFocusability
-                    }
+                    assertTrue("D-pad navigation must be able to focus the log list", list.requestFocus())
                     assertTrue(list.isFocused)
                     assertTrue(list.background.state.contains(android.R.attr.state_focused))
                 }
@@ -200,8 +193,8 @@ class CombinedLogsViewTest {
                     assertFalse("Touch interaction must not retain the D-pad frame", list.isFocused)
                     assertFalse(list.background.state.contains(android.R.attr.state_focused))
                     val field = list.findViewWithTag<TextView>(ConnectionLogField.HOSTNAME)
-                    assertTrue("Connection fields must remain selectable", field.isTextSelectable)
-                    assertTrue("Touch users must still be able to focus selectable text", field.requestFocus())
+                    assertFalse("Landscape connection fields must not be selectable", field.isTextSelectable)
+                    assertFalse("Landscape fields must not take focus from the panel", field.isFocusable)
                     assertFalse(list.isFocused)
                 }
                 instrumentation.waitForIdleSync()

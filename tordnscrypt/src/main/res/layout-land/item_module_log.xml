@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/moduleLog"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:fontFamily="sans-serif-medium"
+    android:saveEnabled="false"
+    android:textIsSelectable="false"
+    android:textSize="@dimen/fragment_log_text_size"
+    android:typeface="monospace" />
