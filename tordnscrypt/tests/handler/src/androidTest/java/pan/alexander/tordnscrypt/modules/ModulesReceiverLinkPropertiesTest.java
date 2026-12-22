@@ -645,6 +645,58 @@ public final class ModulesReceiverLinkPropertiesTest {
         }
     }
 
+    @Test public void unsupportedDns64PrefixCannotBeWrittenToConfig() throws Exception {
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.seedPrefix("64:ff9b::/96");
+            Method update = fixture.callback.getClass().getDeclaredMethod(
+                    "updateDNSCryptNat64Prefix", boolean.class, String.class);
+            update.setAccessible(true);
+            for (String prefix : Arrays.asList("2001:db8::/80", "2001:db8::/128",
+                    "192.0.2.0/32", "2001:db8::", "fe80::%wlan0/64")) {
+                assertFalse(prefix, (boolean) update.invoke(fixture.callback, true, prefix));
+                fixture.assertPrefix("64:ff9b::/96");
+            }
+        }
+    }
+
+    @Test public void nat64MetadataAcceptsOnlySupportedIpv6Prefixes() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
+        try (Fixture fixture = new Fixture(false, null)) {
+            Method get = fixture.callback.getClass().getDeclaredMethod("getNat64Prefix", LinkProperties.class);
+            get.setAccessible(true);
+            LinkProperties properties = properties();
+            for (int mask : new int[]{32, 40, 48, 56, 64, 96}) {
+                IpPrefix prefix = prefix("2001:db8::/" + mask);
+                // Bypass Android versions that only permit /96 in their setter.
+                setField(properties, "mNat64Prefix", prefix);
+                assertEquals(prefix.toString(), get.invoke(fixture.callback, properties));
+            }
+            for (String value : Arrays.asList("2001:db8::/80", "2001:db8::/128", "192.0.2.0/32")) {
+                setField(properties, "mNat64Prefix", prefix(value));
+                assertEquals(value, "", get.invoke(fixture.callback, properties));
+            }
+        }
+    }
+
+    @Test public void unsupportedNat64MetadataDisablesOldPrefixWithoutRepeatedReloads() throws Exception {
+        Assume.assumeTrue(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q);
+        try (Fixture fixture = new Fixture(false, null)) {
+            fixture.seedPrefix("64:ff9b::/96");
+            LinkProperties properties = properties();
+            setField(properties, "mNat64Prefix", prefix("2001:db8::/80"));
+            fixture.deliver(properties);
+            fixture.executePending();
+            assertFalse(fixture.preferences.getBoolean(DNSCRYPT_DNS64, true));
+            assertEquals(Collections.singletonList("#prefix = ['64:ff9b::/96']"),
+                    FileManager.readTextFileSynchronous(fixture.context, fixture.config.getAbsolutePath()));
+            int reloads = fixture.commands.size();
+            setField(properties, "mNat64Prefix", prefix("2001:db8::/128"));
+            fixture.deliver(properties);
+            fixture.assertReloads(reloads);
+            assertTrue(fixture.scheduledWork.isEmpty());
+        }
+    }
+
     @Test public void pendingNat64ReconciliationCanReturnToSavedPrefix() throws Exception {
         try (Fixture fixture = new Fixture(true, null)) {
             fixture.seedPrefix("64:ff9b::/96");
@@ -779,6 +831,19 @@ public final class ModulesReceiverLinkPropertiesTest {
             parcel.writeLong(Long.MAX_VALUE);
             parcel.setDataPosition(0);
             return LinkAddress.CREATOR.createFromParcel(parcel);
+        } finally {
+            parcel.recycle();
+        }
+    }
+
+    private static IpPrefix prefix(String value) throws Exception {
+        String[] parts = value.split("/");
+        Parcel parcel = Parcel.obtain();
+        try {
+            parcel.writeByteArray(InetAddress.getByName(parts[0]).getAddress());
+            parcel.writeInt(Integer.parseInt(parts[1]));
+            parcel.setDataPosition(0);
+            return IpPrefix.CREATOR.createFromParcel(parcel);
         } finally {
             parcel.recycle();
         }

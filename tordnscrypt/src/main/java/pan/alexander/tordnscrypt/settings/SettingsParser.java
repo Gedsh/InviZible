@@ -35,13 +35,13 @@ import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.settings.dnscrypt_settings.PreferencesDNSFragment;
 import pan.alexander.tordnscrypt.settings.itpd_settings.PreferencesITPDFragment;
 import pan.alexander.tordnscrypt.settings.tor_preferences.PreferencesTorFragment;
+import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.enums.FileOperationsVariants;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.utils.filemanager.OnTextFileOperationsCompleteListener;
 
 import static pan.alexander.tordnscrypt.utils.Constants.IPv4_REGEX;
 import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX;
-import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX_WITH_MASK;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.loge;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_BOOTSTRAP_RESOLVERS;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.DNSCRYPT_LISTEN_PORT;
@@ -140,8 +140,8 @@ public class SettingsParser implements OnTextFileOperationsCompleteListener {
                     for (String dns64Prefix: val.split(", ?")) {
                         dns64Prefix = dns64Prefix
                                 .replace("[", "").replace("]", "")
-                                .replace("'", "").replace("\"", "");
-                        if (dns64Prefix.matches(IPv6_REGEX_WITH_MASK)) {
+                                .replace("'", "").replace("\"", "").trim();
+                        if (Utils.isValidDns64Prefix(dns64Prefix)) {
                             if (dns64Prefixes.length() != 0) {
                                 dns64Prefixes.append(", ");
                             }

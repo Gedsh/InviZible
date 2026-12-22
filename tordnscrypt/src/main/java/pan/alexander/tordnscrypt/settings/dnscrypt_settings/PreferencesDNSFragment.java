@@ -54,6 +54,7 @@ import pan.alexander.tordnscrypt.domain.dns_rules.DnsRuleType;
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.remote.UpdateRemoteRulesWorkManager;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
+import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.vpn.service.VpnBuilder;
 
@@ -63,7 +64,6 @@ import static pan.alexander.tordnscrypt.utils.Constants.DNSCRYPT_RELAYS_SOURCE_I
 import static pan.alexander.tordnscrypt.utils.Constants.DNSCRYPT_RESOLVERS_SOURCE_IPV6;
 import static pan.alexander.tordnscrypt.utils.Constants.IPv4_REGEX;
 import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX;
-import static pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX_WITH_MASK;
 import static pan.alexander.tordnscrypt.utils.Constants.LOOPBACK_ADDRESS;
 import static pan.alexander.tordnscrypt.utils.Constants.MAX_PORT_NUMBER;
 import static pan.alexander.tordnscrypt.utils.Constants.META_ADDRESS;
@@ -497,19 +497,17 @@ public class PreferencesDNSFragment extends PreferenceFragmentCompat
                 return true;
             } else if (Objects.equals(preference.getKey().trim(), DNSCRYPT_DNS64_PREFIX)) {
                 StringBuilder dns64Prefixes = new StringBuilder("[");
-                for (String dns64Prefix : newValue.toString().split(", ?")) {
-                    if (dns64Prefix.matches(IPv6_REGEX_WITH_MASK)) {
-                        if (!dns64Prefixes.toString().equals("[")) {
-                            dns64Prefixes.append(", ");
-                        }
-                        dns64Prefixes.append("'").append(dns64Prefix).append("'");
+                for (String dns64Prefix : newValue.toString().split(",", -1)) {
+                    dns64Prefix = dns64Prefix.trim();
+                    if (!Utils.isValidDns64Prefix(dns64Prefix)) {
+                        return false;
                     }
+                    if (dns64Prefixes.length() > 1) {
+                        dns64Prefixes.append(", ");
+                    }
+                    dns64Prefixes.append("'").append(dns64Prefix).append("'");
                 }
                 dns64Prefixes.append("]");
-
-                if (dns64Prefixes.toString().equals("[]")) {
-                    return false;
-                }
 
                 boolean locked = false;
                 for (int i = 0; i < key_toml.size(); i++) {

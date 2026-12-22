@@ -113,6 +113,7 @@ import pan.alexander.tordnscrypt.utils.connectionchecker.NetworkChecker;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNReason;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
+import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.filemanager.FileManager;
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys;
 import pan.alexander.tordnscrypt.utils.privatedns.PrivateDnsProxyManager;
@@ -838,20 +839,15 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
                 if (isRootMode() || isDNSCryptBlockIPv6()) {
                     return "";
                 }
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                        && linkProperties.getNat64Prefix() != null) {
-                    return linkProperties.getNat64Prefix().toString();
-                }
-                String description = linkProperties.toString();
-                if (description.contains("Nat64Prefix:")) {
-                    Pattern pattern = Pattern.compile("Nat64Prefix: +(" + IPv6_REGEX_NO_BOUNDS + "/\\d+)");
-                    Matcher matcher = pattern.matcher(description);
-                    if (matcher.find()) {
-                        String prefix = matcher.group(1);
-                        return prefix == null ? "" : prefix;
+                String prefix = "";
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    if (linkProperties.getNat64Prefix() != null) {
+                        prefix = linkProperties.getNat64Prefix().toString();
                     }
+                } else {
+                    return Utils.getNat64PrefixFromLegacyLinkProperties(linkProperties.toString());
                 }
-                return "";
+                return Utils.isValidDns64Prefix(prefix) ? prefix : "";
             }
 
             private void manageNat64AndDns(
@@ -1141,6 +1137,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             }
 
             boolean updateDNSCryptNat64Prefix(boolean active, String prefix) {
+                if (active && !Utils.isValidDns64Prefix(prefix)) {
+                    return false;
+                }
                 boolean consumed = false;
                 Pattern pattern = Pattern.compile("#?prefix ?= ?\\['" + IPv6_REGEX_NO_BOUNDS + "/\\d+']");
                 List<String> conf = FileManager.readTextFileSynchronous(

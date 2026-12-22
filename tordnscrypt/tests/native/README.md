@@ -2186,6 +2186,26 @@ writes, rechecks changes arriving during I/O, and restarts DNSCrypt after writes
 complete. Regressions execute queued work against an isolated configuration file
 and assert both file and preference contents, including a handover while the
 worker is blocked on file I/O. This adds no polling or extra periodic wakeups.
+DNS64 admission accepts only IPv6 /32, /40, /48, /56, /64 and /96 prefixes.
+The shared `Utils.isValidDns64Prefix()` validator and legacy text reader compile
+their patterns lazily once, with thread-safe initialization, and perform no DNS
+lookups. Unsupported NAT64 metadata is treated as absent before
+caching: it removes an old DNS64 prefix without
+repeated reloads when invalid values change. Active configuration writes also
+reject unsupported prefixes. The settings editor rejects the entire invalid list;
+the settings reader displays only supported entries without migrating hand-edited
+configuration files. Regressions cover every supported length, malformed and
+scoped addresses, prefix removal, unchanged invalid metadata and both prefix-source
+paths (the legacy description on Android 10 and public getter on Android 11+).
+The legacy LinkProperties text reader removes a nonempty interface-name or numeric
+scope between the IPv6 address and prefix length before validation (for example,
+`64:ff9b::%rmnet_data0/96` becomes `64:ff9b::/96`). It reads only the explicit
+`Nat64Prefix:` field; ordinary scoped link addresses never supply a DNS64 prefix.
+Manual settings continue to reject scopes. Synthetic regressions cover named and
+numeric scopes, malformed tokens and unsupported prefix lengths.
+The two metadata-injection regressions need `am instrument --no-hidden-api-checks`
+on Android 9+ to populate the private fixture field. This flag is limited to the
+test process; production never accesses that field or changes hidden-API policy.
 DNS restart decisions preserve the distinction between an unknown previous DNS
 list (`null`) and a known empty list. An initial observation with no previous
 DNS information does not request a DNS-based restart. With both lists known,

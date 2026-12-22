@@ -49,6 +49,7 @@ import pan.alexander.tordnscrypt.settings.tor_bridges.PreferencesTorBridges
 import pan.alexander.tordnscrypt.utils.Constants.DNS_DEFAULT_UID
 import pan.alexander.tordnscrypt.utils.Constants.HOST_NAME_REGEX
 import pan.alexander.tordnscrypt.utils.Constants.IPv4_REGEX
+import pan.alexander.tordnscrypt.utils.Constants.IPv6_REGEX_NO_CAPTURING
 import pan.alexander.tordnscrypt.utils.Constants.NETWORK_STACK_DEFAULT_UID
 import pan.alexander.tordnscrypt.utils.appexit.AppExitDetectService
 import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission
@@ -73,6 +74,33 @@ import kotlin.math.roundToInt
 object Utils {
 
     const val MAX_SOCKS_ARG_LENGTH = 500
+
+    private val dns64PrefixPattern by lazy {
+        Pattern.compile("(?:$IPv6_REGEX_NO_CAPTURING)/(?:32|40|48|56|64|96)")
+    }
+    private val legacyNat64PrefixPattern by lazy {
+        Pattern.compile("Nat64Prefix: +([^\\s%/}]+)(?:%[^\\s%/}]+)?(/\\d+)(?=[\\s}]|$)")
+    }
+
+    @JvmStatic
+    fun isValidDns64Prefix(prefix: String?): Boolean =
+        prefix != null && '%' !in prefix && dns64PrefixPattern.matcher(prefix).matches()
+
+    @JvmStatic
+    fun getNat64PrefixFromLegacyLinkProperties(description: String): String {
+        val matcher = legacyNat64PrefixPattern.matcher(description)
+        if (!matcher.find()) {
+            return ""
+        }
+        val address = matcher.group(1) ?: return ""
+        val mask = matcher.group(2) ?: return ""
+        val prefix = address + mask
+        return if (isValidDns64Prefix(prefix)) {
+            prefix
+        } else {
+            ""
+        }
+    }
 
     fun getScreenOrientationOld(activity: Activity): Int {
         val getOrient: Display = activity.windowManager.defaultDisplay
