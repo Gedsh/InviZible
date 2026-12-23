@@ -14,12 +14,13 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.apps
 
 import kotlinx.coroutines.*
+import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.di.CoroutinesModule
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -28,6 +29,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val APPS_HANDLING_MAX_TIME_SEC = 60
 
@@ -70,11 +72,13 @@ class InstalledAppNamesStorage @Inject constructor(
     fun updateAppUidToNames() {
         if (inProgress.compareAndSet(false, true)) {
             coroutineScope.launch {
-                withTimeout(APPS_HANDLING_MAX_TIME_SEC * 1000L) {
+                withTimeout((APPS_HANDLING_MAX_TIME_SEC * 1000L).milliseconds) {
                     try {
-                        InstalledApplicationsManager.Builder()
-                            .build()
-                            .getInstalledApps()
+                        val apps = App.instance.daggerComponent.getAppInventory().get()
+                            .getApplications(App.instance, null)
+                        if (apps.complete) {
+                            updateAppUidToNames(apps.apps)
+                        }
                     } catch (e: Exception) {
                         loge("InstalledAppNamesStorage updateAppUidToNames", e)
                     } finally {

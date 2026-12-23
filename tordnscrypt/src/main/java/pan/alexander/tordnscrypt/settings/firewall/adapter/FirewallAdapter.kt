@@ -23,7 +23,6 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.Color
-import android.graphics.drawable.Drawable
 import android.text.Html
 import android.view.LayoutInflater
 import android.view.View
@@ -42,6 +41,7 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.firewall.FirewallAppModel
 import pan.alexander.tordnscrypt.settings.firewall.toIntSet
+import pan.alexander.tordnscrypt.utils.apps.AppIconLoader
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_NEWLY_INSTALLED
@@ -51,7 +51,7 @@ import java.util.Locale
 class FirewallAdapter(
     context: Context,
     defaultPreferences: SharedPreferences,
-    preferences: PreferenceRepository,
+    private val preferences: PreferenceRepository,
     private val onLanClicked: (uid: Int) -> Unit,
     private val onWiFiClicked: (uid: Int) -> Unit,
     private val onGsmClicked: (uid: Int) -> Unit,
@@ -60,14 +60,13 @@ class FirewallAdapter(
     private val onSortFinished: () -> Unit
 ) : RecyclerView.Adapter<FirewallAdapter.FirewallViewHolder>() {
 
-    private val diff = AsyncListDiffer(this, FirewallAdapterRecyclerItemDiffCallback()).also {
-        it.addListListener { _, _ ->
-            onSortFinished()
-        }
-    }
+    private val icons = AppIconLoader(context, iconSize = context.resources.getDimensionPixelSize(R.dimen.firewall_app_icon_size))
+
+    private val diff = AsyncListDiffer(this, FirewallAdapterRecyclerItemDiffCallback())
 
     private val appsNewlyInstalledSavedSet =
         preferences.getStringSetPreference(APPS_NEWLY_INSTALLED).toIntSet()
+            .toMutableSet()
             .also { preferences.setStringSetPreference(APPS_NEWLY_INSTALLED, setOf()) }
     private val showAllApps = defaultPreferences.getBoolean(FIREWALL_SHOWS_ALL_APPS, false)
 
@@ -100,13 +99,18 @@ class FirewallAdapter(
     }
 
     @UiThread
-    fun updateItems(firewallApps: Set<FirewallAppModel>, sortMethod: SortMethod) {
+    fun updateItems(firewallApps: Set<FirewallAppModel>, sortMethod: SortMethod, scrollToTop: Boolean = true) {
+        val discovered = preferences.getStringSetPreference(APPS_NEWLY_INSTALLED).toIntSet()
+        if (discovered.isNotEmpty()) {
+            appsNewlyInstalledSavedSet.addAll(discovered)
+            preferences.setStringSetPreference(APPS_NEWLY_INSTALLED, setOf())
+        }
         diff.submitList(
             firewallApps.map {
                 AdapterItem(
                     uid = it.applicationData.uid,
                     label = it.applicationData.toString(),
-                    icon = it.applicationData.icon,
+                    pack = it.applicationData.pack,
                     system = it.applicationData.system,
                     archived = it.applicationData.archived,
                     disabled = it.applicationData.disabled,
@@ -128,15 +132,19 @@ class FirewallAdapter(
                     SortMethod.BY_UID -> comparatorByUid
                 }
             )
-        )
+        ) {
+            if (scrollToTop) {
+                onSortFinished()
+            }
+        }
     }
 
     fun sortByName() {
-        diff.submitList(diff.currentList.sortedWith(comparatorByName))
+        diff.submitList(diff.currentList.sortedWith(comparatorByName), onSortFinished)
     }
 
     fun sortByUid() {
-        diff.submitList(diff.currentList.sortedWith(comparatorByUid))
+        diff.submitList(diff.currentList.sortedWith(comparatorByUid), onSortFinished)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FirewallViewHolder {
@@ -157,6 +165,32 @@ class FirewallAdapter(
 
     override fun onBindViewHolder(holder: FirewallViewHolder, position: Int) {
         holder.bind(position)
+    }
+
+    override fun onViewAttachedToWindow(holder: FirewallViewHolder) {
+        super.onViewAttachedToWindow(holder)
+        holder.bindIcon()
+    }
+
+    override fun onViewDetachedFromWindow(holder: FirewallViewHolder) {
+        holder.clearIcon()
+        super.onViewDetachedFromWindow(holder)
+    }
+
+    override fun onViewRecycled(holder: FirewallViewHolder) {
+        holder.clearIcon()
+        super.onViewRecycled(holder)
+    }
+
+    fun refreshIcons(list: RecyclerView) {
+        icons.clearCache()
+        for (index in 0 until list.childCount) {
+            (list.getChildViewHolder(list.getChildAt(index)) as? FirewallViewHolder)?.bindIcon()
+        }
+    }
+
+    fun close() {
+        icons.close()
     }
 
     override fun getItemCount(): Int {
@@ -205,6 +239,21 @@ class FirewallAdapter(
             ?.also { it.setOnClickListener(this) }
         private val tvAppName = itemView.findViewById<TextView>(R.id.tvAppName)
 
+        fun bindIcon() {
+            val view = imgAppIconFirewall ?: return
+            val position = bindingAdapterPosition
+            if (itemView.isAttachedToWindow && position != RecyclerView.NO_POSITION) {
+                val item = getItem(position)
+                icons.load(view, item.pack, item.uid)
+            } else {
+                icons.clear(view)
+            }
+        }
+
+        fun clearIcon() {
+            imgAppIconFirewall?.let { icons.clear(it) }
+        }
+
         fun bind(position: Int) {
 
             if (position < 0 || position > itemCount - 1) {
@@ -215,7 +264,7 @@ class FirewallAdapter(
 
             cardAppFirewall?.strokeColor = if (appFirewall.bypassed) colorRed else Color.TRANSPARENT
             tvExcludedEntirely.visibility = if (appFirewall.bypassed) View.VISIBLE else View.GONE
-            imgAppIconFirewall?.setImageDrawable(appFirewall.icon)
+            bindIcon()
             val description = StringBuilder().apply {
                 append(appFirewall.label)
                 if (appFirewall.user > 0) {
@@ -372,7 +421,7 @@ class FirewallAdapter(
     data class AdapterItem(
         val uid: Int,
         val label: String,
-        val icon: Drawable?,
+        val pack: String,
         val system: Boolean,
         val archived: Boolean,
         val disabled: Boolean,

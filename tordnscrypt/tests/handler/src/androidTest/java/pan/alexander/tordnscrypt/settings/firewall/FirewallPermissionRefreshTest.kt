@@ -64,7 +64,8 @@ class FirewallPermissionRefreshTest {
         val preferences = Preferences()
         BlockedInventory().use { scan ->
             val store = ViewModelStore()
-            val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher, App.instance.daggerComponent.getPathVars())
+            val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher,
+                App.instance.daggerComponent.getPathVars(), dagger.Lazy { pan.alexander.tordnscrypt.vpn.Rule.Inventory() })
             val offMain = AtomicBoolean()
             val ready = CountDownLatch(1)
             val observer = Observer<FirewallState> { if (it == FirewallState.Ready) ready.countDown() }
@@ -111,7 +112,8 @@ class FirewallPermissionRefreshTest {
         BlockedInventory().use { scan ->
             val store = ViewModelStore()
             val preferences = Preferences()
-            val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher, component.getPathVars())
+            val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher,
+                component.getPathVars(), dagger.Lazy { pan.alexander.tordnscrypt.vpn.Rule.Inventory() })
             val original = FirewallAppModel(
                 ApplicationData("Edited", "example.edited", 12345, null, false, true, false, false, false, 0),
                 true, true, true, true, true, false
@@ -128,6 +130,8 @@ class FirewallPermissionRefreshTest {
                 instrumentation.runOnMainSync {
                     retainViewModel(store, model)
                     model.appsCompleteSet.add(original)
+                    FirewallViewModel::class.java.getDeclaredField("completeInventory")
+                        .apply { isAccessible = true }.setBoolean(model, true)
                     model.appsAllowLan.add(12345)
                     state.value = FirewallState.Ready
                     model.firewallStateLiveData.observeForever(observer)

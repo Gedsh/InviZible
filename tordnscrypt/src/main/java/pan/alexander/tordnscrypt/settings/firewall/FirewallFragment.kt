@@ -98,6 +98,7 @@ class FirewallFragment : Fragment(),
     private var firewallSwitch: SwitchCompat? = null
 
     private val appsCurrentSet = ConcurrentSkipListSet<FirewallAppModel>()
+    private var renderedItemsVersion = -1L
 
     private var allowLanForAll = false
     private var allowWifiForAll = false
@@ -216,6 +217,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun observeFirewallState() {
+        viewModel.iconsVersionLiveData.observe(viewLifecycleOwner) {
+            firewallAdapter?.refreshIcons(binding.rvFirewallApps)
+        }
         viewModel.firewallStateLiveData.observe(viewLifecycleOwner) {
             when (it) {
                 FirewallState.Preparing -> firewallPreparing()
@@ -235,16 +239,19 @@ class FirewallFragment : Fragment(),
     }
 
     private fun firewallReady() {
+        binding.pbFirewallApp.isIndeterminate = false
+        binding.pbFirewallApp.visibility = View.GONE
+        appsListComplete = viewModel.isInventoryComplete
+        if (!appsListComplete || renderedItemsVersion == viewModel.itemsVersion) {
+            return
+        }
+        renderedItemsVersion = viewModel.itemsVersion
         val appListSize = appsCurrentSet.size
         allowLanForAll = viewModel.appsAllowLan.size == appListSize
         allowWifiForAll = viewModel.appsAllowWifi.size == appListSize
         allowGsmForAll = viewModel.appsAllowGsm.size == appListSize
         allowRoamingForAll = viewModel.appsAllowRoaming.size == appListSize
         allowVPNForAll = viewModel.appsAllowVpn.size == appListSize
-
-        binding.pbFirewallApp.isIndeterminate = false
-        binding.pbFirewallApp.visibility = View.GONE
-        appsListComplete = true
 
         val preferences = preferenceRepository.get()
         val firewallFirstStart = !preferences.getBoolPreference(FIREWALL_WAS_STARTED)
@@ -259,9 +266,9 @@ class FirewallFragment : Fragment(),
         }
 
         when {
-            binding.chipFirewallSystem.isChecked -> chipSelectSystemApps()
-            binding.chipFirewallUser.isChecked -> chipSelectUserApps()
-            else -> chipSelectAllApps()
+            binding.chipFirewallSystem.isChecked -> chipSelectSystemApps(scrollToTop = false)
+            binding.chipFirewallUser.isChecked -> chipSelectUserApps(scrollToTop = false)
+            else -> chipSelectAllApps(scrollToTop = false)
         }
 
         if (allowLanForAll || allowWifiForAll || allowGsmForAll
@@ -273,6 +280,10 @@ class FirewallFragment : Fragment(),
 
     override fun onResume() {
         super.onResume()
+
+        if (firewallEnabled) {
+            viewModel.refreshOnEntry()
+        }
 
         activity?.title = ""
 
@@ -339,11 +350,19 @@ class FirewallFragment : Fragment(),
         }
     }
 
+    override fun onStop() {
+        viewModel.screenStopped(activity?.isChangingConfigurations == true)
+        super.onStop()
+    }
+
     override fun onDestroyView() {
         super.onDestroyView()
 
         handler.get().removeCallbacksAndMessages(null)
 
+        firewallAdapter?.close()
+        binding.rvFirewallApps.adapter = null
+        renderedItemsVersion = -1L
         _binding = null
         firewallAdapter = null
     }
@@ -534,7 +553,7 @@ class FirewallFragment : Fragment(),
         updateTopIcons()
     }
 
-    private fun chipSelectAllApps() {
+    private fun chipSelectAllApps(scrollToTop: Boolean = true) {
         if (binding.rvFirewallApps.isComputingLayout || !appsListComplete) {
             return
         }
@@ -554,10 +573,10 @@ class FirewallFragment : Fragment(),
 
         }
 
-        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod())
+        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod(), scrollToTop)
     }
 
-    private fun chipSelectSystemApps() {
+    private fun chipSelectSystemApps(scrollToTop: Boolean = true) {
         if (binding.rvFirewallApps.isComputingLayout || !appsListComplete) {
             return
         }
@@ -584,10 +603,10 @@ class FirewallFragment : Fragment(),
         updateTopIconsData()
         updateTopIcons()
 
-        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod())
+        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod(), scrollToTop)
     }
 
-    private fun chipSelectUserApps() {
+    private fun chipSelectUserApps(scrollToTop: Boolean = true) {
         if (binding.rvFirewallApps.isComputingLayout || !appsListComplete) {
             return
         }
@@ -614,7 +633,7 @@ class FirewallFragment : Fragment(),
         updateTopIconsData()
         updateTopIcons()
 
-        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod())
+        firewallAdapter?.updateItems(appsCurrentSet, getSortMethod(), scrollToTop)
     }
 
     private fun updateTopIconsData() {

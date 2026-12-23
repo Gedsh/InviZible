@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.firewall
@@ -40,6 +40,7 @@ import androidx.preference.PreferenceManager
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.settings.SettingsActivity
+import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.proxy.CLEARNET_APPS_FOR_PROXY
 import pan.alexander.tordnscrypt.utils.Utils.areNotificationsNotAllowed
@@ -58,6 +59,7 @@ class FirewallNotification : BroadcastReceiver() {
 
     private val modulesStatus = ModulesStatus.getInstance()
     private val preferenceRepository = App.instance.daggerComponent.getPreferenceRepository()
+    private val appsPolicy = App.instance.daggerComponent.getInstalledAppsPolicy()
     private var notificationStartId = 102130
     private var newAppsAreAllowed = false
 
@@ -201,6 +203,17 @@ class FirewallNotification : BroadcastReceiver() {
             return
         }
 
+        if (!appsPolicy.get().packageAdded
+                (ApplicationData(
+                label,
+                packages[0],
+                uid,
+                system = system,
+                hasInternetPermission = useInternet))
+            ) {
+            return
+        }
+
         val title = try {
             String.format(context.getString(R.string.firewall_notification_allow_app_title), label)
         } catch (ignored: Exception) {
@@ -211,20 +224,12 @@ class FirewallNotification : BroadcastReceiver() {
 
         sendNotification(context, uid, notificationStartId + uid, message, title, message)
 
-        val preferences = preferenceRepository.get()
-
-        val appsNewlyInstalled = preferences.getStringSetPreference(APPS_NEWLY_INSTALLED)
-        preferences.setStringSetPreference(APPS_NEWLY_INSTALLED, appsNewlyInstalled.apply {
-            add(uid.toString())
-        })
-
         if (newAppsAreAllowed) {
-            addFirewallRule(context, uid)
+            modulesStatus.setIptablesRulesUpdateRequested(context, true)
         }
 
         logi("FirewallNotification package added UID $uid")
 
-        excludeTorSelfContainingAppFromTorIfNeeded(context, packages[0], uid)
     }
 
     private fun packageRemoved(context: Context, intent: Intent) {
@@ -233,8 +238,9 @@ class FirewallNotification : BroadcastReceiver() {
         val uid = intent.getIntExtra(Intent.EXTRA_UID, 0)
 
         if (intent.getBooleanExtra(Intent.EXTRA_DATA_REMOVED, false)) {
-            removeFirewallRule(context, uid)
-            removeTorRulesForUid(uid)
+            val pack = intent.data?.schemeSpecificPart ?: return
+            appsPolicy.get().packageRemoved(pack, uid)
+            modulesStatus.setIptablesRulesUpdateRequested(context, true)
         }
 
         logi("FirewallNotification package removed UID $uid")
@@ -242,33 +248,7 @@ class FirewallNotification : BroadcastReceiver() {
 
     private fun addFirewallRule(context: Context?, uid: Int) {
         if (uid > 0) {
-
-            val preferences = preferenceRepository.get()
-
-            val appsAllowLan = preferences.getStringSetPreference(APPS_ALLOW_LAN_PREF)
-            val appsAllowWifi = preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF)
-            val appsAllowGsm = preferences.getStringSetPreference(APPS_ALLOW_GSM_PREF)
-            val appsAllowRoaming = preferences.getStringSetPreference(APPS_ALLOW_ROAMING)
-            val appsAllowVpn = preferences.getStringSetPreference(APPS_ALLOW_VPN)
-
-
-            preferences.setStringSetPreference(
-                APPS_ALLOW_LAN_PREF,
-                appsAllowLan.apply { add(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_WIFI_PREF,
-                appsAllowWifi.apply { add(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_GSM_PREF,
-                appsAllowGsm.apply { add(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_ROAMING,
-                appsAllowRoaming.apply { add(uid.toString()) })
-            if (modulesStatus.isRootAvailable) {
-                preferences.setStringSetPreference(
-                    APPS_ALLOW_VPN,
-                    appsAllowVpn.apply { add(uid.toString()) })
-            }
+            appsPolicy.get().setAllowed(uid, true)
 
             if (context != null) {
                 modulesStatus.setIptablesRulesUpdateRequested(context, true)
@@ -296,33 +276,7 @@ class FirewallNotification : BroadcastReceiver() {
 
     private fun removeFirewallRule(context: Context?, uid: Int) {
         if (uid > 0) {
-
-            val preferences = preferenceRepository.get()
-
-            val appsAllowLan = preferences.getStringSetPreference(APPS_ALLOW_LAN_PREF)
-            val appsAllowWifi = preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF)
-            val appsAllowGsm = preferences.getStringSetPreference(APPS_ALLOW_GSM_PREF)
-            val appsAllowRoaming = preferences.getStringSetPreference(APPS_ALLOW_ROAMING)
-            val appsAllowVpn = preferences.getStringSetPreference(APPS_ALLOW_VPN)
-
-
-            preferences.setStringSetPreference(
-                APPS_ALLOW_LAN_PREF,
-                appsAllowLan.apply { remove(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_WIFI_PREF,
-                appsAllowWifi.apply { remove(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_GSM_PREF,
-                appsAllowGsm.apply { remove(uid.toString()) })
-            preferences.setStringSetPreference(
-                APPS_ALLOW_ROAMING,
-                appsAllowRoaming.apply { remove(uid.toString()) })
-            if (modulesStatus.isRootAvailable) {
-                preferences.setStringSetPreference(
-                    APPS_ALLOW_VPN,
-                    appsAllowVpn.apply { remove(uid.toString()) })
-            }
+            appsPolicy.get().setAllowed(uid, false)
 
             if (context != null) {
                 modulesStatus.setIptablesRulesUpdateRequested(context, true)

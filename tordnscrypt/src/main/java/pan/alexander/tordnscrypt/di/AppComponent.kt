@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.di
@@ -76,6 +76,8 @@ import pan.alexander.tordnscrypt.utils.web.TorRefreshIPsWork
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.remote.UpdateRemoteDnsRulesWorker
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.existing.RemixExistingDnsRulesWorker
 import pan.alexander.tordnscrypt.settings.itpd_settings.ITPDSubscriptionsFragment
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
+import pan.alexander.tordnscrypt.vpn.Rule
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHandler
 import javax.inject.Singleton
 
@@ -94,6 +96,8 @@ interface AppComponent {
 
     fun getPathVars(): dagger.Lazy<PathVars>
     fun getPreferenceRepository(): dagger.Lazy<PreferenceRepository>
+    fun getInstalledAppsPolicy(): dagger.Lazy<InstalledAppsPolicy>
+    fun getAppInventory(): dagger.Lazy<Rule.Inventory>
     fun getCachedExecutor(): CachedExecutor
     fun getCoroutineExecutor(): CoroutineExecutor
 

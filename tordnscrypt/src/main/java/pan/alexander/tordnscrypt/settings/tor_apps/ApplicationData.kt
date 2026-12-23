@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.settings.tor_apps
@@ -37,6 +37,15 @@ data class ApplicationData @JvmOverloads constructor(
 ) : Comparable<ApplicationData> {
 
     val names = ConcurrentSkipListSet(setOf(name))
+    val packages = ConcurrentSkipListSet(setOf(pack))
+
+    fun hasSameOwner(other: ApplicationData): Boolean =
+        uid == other.uid && packages.any { it in other.packages }
+
+    fun hasSameMetadata(other: ApplicationData): Boolean =
+        uid == other.uid && pack == other.pack && names == other.names && packages == other.packages
+            && system == other.system && hasInternetPermission == other.hasInternetPermission
+            && disabled == other.disabled && archived == other.archived && user == other.user
 
     fun addName(name: String) {
         names.add(name)

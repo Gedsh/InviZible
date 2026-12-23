@@ -29,6 +29,7 @@ import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
+import pan.alexander.tordnscrypt.vpn.Rule
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_DIRECT_UDP
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_BYPASS_VPN
 import java.lang.reflect.Proxy
@@ -59,16 +60,22 @@ class AppsRefreshTest {
         val repository = Proxy.newProxyInstance(
             PreferenceRepository::class.java.classLoader, arrayOf(PreferenceRepository::class.java)
         ) { _, method, args ->
-            check(method.name == "setStringSetPreference") { "Unexpected call ${method.name}" }
-            @Suppress("UNCHECKED_CAST")
-            saved[args[0] as String] = (args[1] as Set<String>).toSet()
-            null
+            when (method.name) {
+                "getStringSetPreference" -> saved[args[0]]?.toMutableSet() ?: mutableSetOf<String>()
+                "setStringSetPreference" -> {
+                    @Suppress("UNCHECKED_CAST")
+                    saved[args[0] as String] = (args[1] as Set<String>).toSet()
+                    null
+                }
+                else -> error("Unexpected call ${method.name}")
+            }
         } as PreferenceRepository
         val edited = ApplicationData("Edited", "example.edited", 12345, null, false, true, false, false, false, 0)
             .mapToTorAppData().apply { torifyApp = true; directUdp = true; excludeFromAll = true }
         BlockedInventory().use { scan ->
             val scope = CoroutineScope(SupervisorJob() + scan.dispatcher)
             val fragment = UnlockTorAppsFragment().apply {
+                appInventory = Rule.Inventory()
                 executor = CoroutineExecutor(scope, CoroutineExceptionHandler { _, error -> throw AssertionError(error) })
                 preferenceRepository = dagger.Lazy { repository }
                 defaultPreferences = dagger.Lazy { app.getSharedPreferences("tor-app-refresh-test", Context.MODE_PRIVATE) }
@@ -159,13 +166,18 @@ class AppsRefreshTest {
             excludeFromAll = true
         }
         val fragment = UnlockTorAppsFragment().apply {
+            appInventory = Rule.Inventory()
             executor = component.getCoroutineExecutor()
             preferenceRepository = component.getPreferenceRepository()
             defaultPreferences = dagger.Lazy { app.getSharedPreferences("tor-app-refresh-test", Context.MODE_PRIVATE) }
             handler = dagger.Lazy { Handler(Looper.getMainLooper()) }
             // A filtered list is empty while the backing list retains edited rows.
             savedAppsUnlockWhenSearch = CopyOnWriteArrayList(listOf(edited))
+            unlockAppsStr = pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.CLEARNET_APPS
         }
+        field(fragment, "setUnlockApps", hashSetOf<String>())
+        field(fragment, "setDirectUdpApps", hashSetOf<String>())
+        field(fragment, "setVpnBypassApps", hashSetOf<String>())
         val refresh = UnlockTorAppsFragment::class.java.getDeclaredMethod(
             "getDeviceApps", Set::class.java, Boolean::class.javaPrimitiveType
         ).apply { isAccessible = true }

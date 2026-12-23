@@ -91,7 +91,7 @@ class AppSortingTest {
 
     private fun firewallItems() = apps.map { data ->
         FirewallAdapter.AdapterItem(
-            uid = data.uid, label = data.toString(), icon = null, system = false,
+            uid = data.uid, label = data.toString(), pack = data.pack, system = false,
             archived = data.archived, disabled = data.disabled, user = 0,
             hasInternetPermission = true, lan = data.active, wifi = data.active,
             gsm = data.active, roaming = data.active, vpn = data.active,

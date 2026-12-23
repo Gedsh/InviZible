@@ -29,6 +29,8 @@ import androidx.lifecycle.MutableLiveData
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
@@ -45,15 +47,19 @@ import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
+import pan.alexander.tordnscrypt.vpn.Rule
 import java.util.concurrent.ConcurrentSkipListSet
 import javax.inject.Inject
 import javax.inject.Named
 
 class FirewallViewModel @Inject constructor(
     private val preferenceRepository: dagger.Lazy<PreferenceRepository>,
-    @Named(DISPATCHER_COMPUTATION)
+    @param:Named(DISPATCHER_COMPUTATION)
     private val dispatcherComputation: CoroutineDispatcher,
-    private val pathVars: dagger.Lazy<PathVars>
+    private val pathVars: dagger.Lazy<PathVars>,
+    private val inventory: dagger.Lazy<Rule.Inventory> = dagger.Lazy {
+        App.instance.daggerComponent.getAppInventory().get()
+    }
 ) : ViewModel(), InstalledApplicationsManager.OnAppAddListener {
 
     private val firewallStateMutableLiveData = MutableLiveData<FirewallState>()
@@ -72,6 +78,15 @@ class FirewallViewModel @Inject constructor(
 
     val criticalSystemUids = hashSetOf<Int>()
     private val appsLock = Mutex()
+    private var loadTask: Job? = null
+    private var refreshPending = false
+    private var refreshOnNextEntry = true
+    private var completeInventory = false
+    val isInventoryComplete: Boolean get() = completeInventory
+    var itemsVersion = 0L
+        private set
+    private val iconsVersionMutableLiveData = MutableLiveData(0L)
+    val iconsVersionLiveData: LiveData<Long> get() = iconsVersionMutableLiveData
     private val broadcasts = LocalBroadcastManager.getInstance(App.instance)
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) =
@@ -85,8 +100,28 @@ class FirewallViewModel @Inject constructor(
     fun getDeviceApps() = getDeviceApps(initialLoading = true)
 
     fun getDeviceApps(initialLoading: Boolean) {
-        viewModelScope.launch {
-            appsLock.withLock { tryGetDeviceApps(initialLoading) }
+        refreshOnNextEntry = false
+        if (loadTask?.isActive == true) {
+            refreshPending = true
+            return
+        }
+        loadTask = viewModelScope.launch {
+            do {
+                refreshPending = false
+                appsLock.withLock { tryGetDeviceApps(initialLoading && appsCompleteSet.isEmpty()) }
+            } while (refreshPending)
+        }
+    }
+
+    fun refreshOnEntry() {
+        if (refreshOnNextEntry) {
+            getDeviceApps(appsCompleteSet.isEmpty())
+        }
+    }
+
+    fun screenStopped(changingConfiguration: Boolean) {
+        if (!changingConfiguration) {
+            refreshOnNextEntry = true
         }
     }
 
@@ -96,14 +131,8 @@ class FirewallViewModel @Inject constructor(
 
     private suspend fun tryGetDeviceApps(initialLoading: Boolean) {
         try {
-            // Keep the live objects so edits made while discovery runs survive the refresh.
-            val previous = if (initialLoading) {
-                emptyMap()
-            } else {
-                appsCompleteSet.associateBy { it.applicationData.uid }
-            }
-
-            if (initialLoading) {
+            val loadingInitially = initialLoading && appsCompleteSet.isEmpty()
+            if (loadingInitially) {
                 appsCompleteSet.clear()
                 appsAllowLan.clear()
                 appsAllowWifi.clear()
@@ -146,38 +175,27 @@ class FirewallViewModel @Inject constructor(
                 }
             }
 
-            val builder = InstalledApplicationsManager.Builder()
-                .showSpecialApps(true)
-                .setIconRequired()
-            if (initialLoading) builder.setOnAppAddListener(this)
-            val (installedApps, complete) = withContext(dispatcherComputation) {
-                val manager = builder.build()
-                manager.getInstalledApps() to manager.isInventoryComplete
-            }
-            if (!initialLoading && (installedApps.isEmpty() || !complete)) return
-
-            criticalSystemUids.addAll(Utils.getCriticalSystemUids(pathVars.get().appUid))
-
-            val replacement = installedApps.map { applicationData ->
-                val existing = previous[applicationData.uid]
-                if (existing == null) {
-                    createFirewallAppModel(applicationData)
-                } else if (existing.applicationData.archived != applicationData.archived
-                    || existing.applicationData.disabled != applicationData.disabled
-                    || existing.bypassVPN && !appsBypassVpn.contains(applicationData.pack)
-                    || !existing.bypassVPN && appsBypassVpn.contains(applicationData.pack)) {
-                    existing.copy(
-                        applicationData = applicationData,
-                        bypassVPN = appsBypassVpn.contains(applicationData.pack)
-                    )
-                } else {
-                    existing
+            if (loadingInitially) {
+                val cached = withContext(dispatcherComputation) {
+                    inventory.get().getCachedApplications(App.instance)
+                }
+                if (cached != null) {
+                    applyInstalledApps(cached.apps)
+                    completeInventory = true
+                    firewallStateMutableLiveData.value = FirewallState.Ready
                 }
             }
-            // Publish together with UI edits and saving, never an empty/partially rebuilt list.
-            appsCompleteSet.clear()
-            appsCompleteSet.addAll(replacement)
-
+            val scan = withContext(dispatcherComputation) {
+                inventory.get().refreshApplications(App.instance,
+                    if (loadingInitially && !completeInventory) this@FirewallViewModel else null)
+            }
+            if (scan.complete) {
+                applyInstalledApps(scan.apps)
+                completeInventory = true
+                iconsVersionMutableLiveData.value = (iconsVersionMutableLiveData.value ?: 0) + 1
+            }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loge("FirewallViewModel getDeviceApps exception", e)
         } finally {
@@ -185,10 +203,74 @@ class FirewallViewModel @Inject constructor(
         }
     }
 
+    private fun applyInstalledApps(installed: List<ApplicationData>) {
+        val previous = appsCompleteSet.associateBy { it.applicationData.uid }
+        val preferences = preferenceRepository.get()
+        val lan = preferences.getStringSetPreference(APPS_ALLOW_LAN_PREF).toIntSet()
+        val wifi = preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF).toIntSet()
+        val gsm = preferences.getStringSetPreference(APPS_ALLOW_GSM_PREF).toIntSet()
+        val roaming = preferences.getStringSetPreference(APPS_ALLOW_ROAMING).toIntSet()
+        val vpn = preferences.getStringSetPreference(APPS_ALLOW_VPN).toIntSet()
+        if (modulesStatus.mode == OperationMode.VPN_MODE) {
+            appsBypassVpn.clear()
+            appsBypassVpn.addAll(preferences.getStringSetPreference(APPS_BYPASS_VPN))
+        }
+        fun selection(uid: Int, edited: Boolean?, oldSaved: Set<Int>, saved: Set<Int>): Boolean =
+            if (edited != null && edited != oldSaved.contains(uid)) {
+                edited
+            } else {
+                saved.contains(uid)
+            }
+
+        val applications = installed + InstalledApplicationsManager.getFirewallApplications(App.instance)
+        var changed = previous.size != applications.size
+        val replacement = applications.map { data ->
+                val uid = data.uid
+                val existing = previous[uid]?.takeIf { it.applicationData.hasSameOwner(data) }
+                val row = FirewallAppModel(data,
+                    selection(uid, existing?.allowLan, appsAllowLan, lan),
+                    selection(uid, existing?.allowWifi, appsAllowWifi, wifi),
+                    selection(uid, existing?.allowGsm, appsAllowGsm, gsm),
+                    selection(uid, existing?.allowRoaming, appsAllowRoaming, roaming),
+                    selection(uid, existing?.allowVPN, appsAllowVpn, vpn),
+                    appsBypassVpn.contains(data.pack))
+                val rowChanged = existing == null || !existing.applicationData.hasSameMetadata(data)
+                    || existing.allowLan != row.allowLan || existing.allowWifi != row.allowWifi
+                    || existing.allowGsm != row.allowGsm || existing.allowRoaming != row.allowRoaming
+                    || existing.allowVPN != row.allowVPN || existing.bypassVPN != row.bypassVPN
+                if (rowChanged) {
+                    changed = true
+                }
+                if (rowChanged) {
+                    row
+                } else {
+                    requireNotNull(existing)
+                }
+            }
+        if (changed) {
+            appsCompleteSet.clear()
+            appsCompleteSet.addAll(replacement)
+            itemsVersion++
+        }
+        appsAllowLan.clear()
+        appsAllowLan.addAll(lan)
+        appsAllowWifi.clear()
+        appsAllowWifi.addAll(wifi)
+        appsAllowGsm.clear()
+        appsAllowGsm.addAll(gsm)
+        appsAllowRoaming.clear()
+        appsAllowRoaming.addAll(roaming)
+        appsAllowVpn.clear()
+        appsAllowVpn.addAll(vpn)
+        criticalSystemUids.addAll(Utils.getCriticalSystemUids(pathVars.get().appUid))
+    }
+
     override fun onAppAdded(application: ApplicationData) {
         viewModelScope.launch {
-            appsCompleteSet.add(createFirewallAppModel(application))
-            firewallStateMutableLiveData.value = FirewallState.Preparing
+            if (!completeInventory) {
+                appsCompleteSet.add(createFirewallAppModel(application))
+                firewallStateMutableLiveData.value = FirewallState.Preparing
+            }
         }
     }
 
@@ -206,116 +288,68 @@ class FirewallViewModel @Inject constructor(
     }
 
     fun isFirewallChangesSavingRequired(): Boolean {
-        if (firewallStateLiveData.value is FirewallState.Preparing) {
+        if (!completeInventory || firewallStateLiveData.value is FirewallState.Preparing) {
             return false
         }
 
-        val appsAllowLanToSave = mutableSetOf<Int>()
-        val appsAllowWifiToSave = mutableSetOf<Int>()
-        val appsAllowGsmToSave = mutableSetOf<Int>()
-        val appsAllowRoamingToSave = mutableSetOf<Int>()
-        val appsAllowVpnToSave = mutableSetOf<Int>()
-
-        for (firewallAppModel: FirewallAppModel in appsCompleteSet) {
-            val uid = firewallAppModel.applicationData.uid
-            if (firewallAppModel.allowLan) {
-                appsAllowLanToSave.add(uid)
-            }
-            if (firewallAppModel.allowWifi) {
-                appsAllowWifiToSave.add(uid)
-            }
-            if (firewallAppModel.allowGsm) {
-                appsAllowGsmToSave.add(uid)
-            }
-            if (firewallAppModel.allowRoaming) {
-                appsAllowRoamingToSave.add(uid)
-            }
-            if (firewallAppModel.allowVPN) {
-                appsAllowVpnToSave.add(uid)
-            }
+        return appsCompleteSet.any { app ->
+            val uid = app.applicationData.uid
+            app.allowLan != (uid in appsAllowLan)
+                    || app.allowWifi != (uid in appsAllowWifi)
+                    || app.allowGsm != (uid in appsAllowGsm)
+                    || app.allowRoaming != (uid in appsAllowRoaming)
+                    || app.allowVPN != (uid in appsAllowVpn)
         }
-
-        var iptablesUpdateRequired = false
-
-        if (appsAllowLanToSave != appsAllowLan) {
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowWifiToSave != appsAllowWifi) {
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowGsmToSave != appsAllowGsm) {
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowRoamingToSave != appsAllowRoaming) {
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowVpnToSave != appsAllowVpn) {
-            iptablesUpdateRequired = true
-        }
-
-        return iptablesUpdateRequired
     }
 
     fun saveFirewallChanges() {
-
-        val appsAllowLanToSave = mutableSetOf<Int>()
-        val appsAllowWifiToSave = mutableSetOf<Int>()
-        val appsAllowGsmToSave = mutableSetOf<Int>()
-        val appsAllowRoamingToSave = mutableSetOf<Int>()
-        val appsAllowVpnToSave = mutableSetOf<Int>()
-
-        for (firewallAppModel: FirewallAppModel in appsCompleteSet) {
-            val uid = firewallAppModel.applicationData.uid
-            if (firewallAppModel.allowLan) {
-                appsAllowLanToSave.add(uid)
+        if (!completeInventory) {
+            return
+        }
+        App.instance.daggerComponent.getInstalledAppsPolicy().get().saveSelections {
+            val owners = inventory.get().getCachedApplications(App.instance)?.apps?.associateBy { it.uid }
+            val editable = appsCompleteSet.filter { app ->
+                app.applicationData.uid < 0 || owners == null
+                        || owners[app.applicationData.uid]?.hasSameOwner(app.applicationData) == true
             }
-            if (firewallAppModel.allowWifi) {
-                appsAllowWifiToSave.add(uid)
+            var changed = false
+            fun save(key: String, baseline: Set<Int>, selected: (FirewallAppModel) -> Boolean): MutableSet<Int> {
+                val preferences = preferenceRepository.get()
+                val saved = preferences.getStringSetPreference(key)
+                val updated = saved.toMutableSet()
+                for (app in editable) {
+                    val uid = app.applicationData.uid
+                    if (selected(app) != (uid in baseline)) {
+                        if (selected(app)) {
+                            updated.add(uid.toString())
+                        } else {
+                            updated.remove(uid.toString())
+                        }
+                    }
+                }
+                if (updated != saved) {
+                    preferences.setStringSetPreference(key, updated)
+                    changed = true
+                }
+                return updated.mapNotNull { it.toIntOrNull() }.toMutableSet()
             }
-            if (firewallAppModel.allowGsm) {
-                appsAllowGsmToSave.add(uid)
+            appsAllowLan = save(APPS_ALLOW_LAN_PREF, appsAllowLan) { it.allowLan }
+            appsAllowWifi = save(APPS_ALLOW_WIFI_PREF, appsAllowWifi) { it.allowWifi }
+            appsAllowGsm = save(APPS_ALLOW_GSM_PREF, appsAllowGsm) { it.allowGsm }
+            appsAllowRoaming = save(APPS_ALLOW_ROAMING, appsAllowRoaming) { it.allowRoaming }
+            appsAllowVpn = save(APPS_ALLOW_VPN, appsAllowVpn) { it.allowVPN }
+            for (app in editable) {
+                val uid = app.applicationData.uid
+                app.allowLan = uid in appsAllowLan
+                app.allowWifi = uid in appsAllowWifi
+                app.allowGsm = uid in appsAllowGsm
+                app.allowRoaming = uid in appsAllowRoaming
+                app.allowVPN = uid in appsAllowVpn
             }
-            if (firewallAppModel.allowRoaming) {
-                appsAllowRoamingToSave.add(uid)
+            if (changed && (modulesStatus.mode == OperationMode.ROOT_MODE
+                        || modulesStatus.mode == OperationMode.VPN_MODE)) {
+                modulesStatus.setIptablesRulesUpdateRequested(App.instance.applicationContext, true)
             }
-            if (firewallAppModel.allowVPN) {
-                appsAllowVpnToSave.add(uid)
-            }
-        }
-
-        var iptablesUpdateRequired = false
-        val preferences = preferenceRepository.get()
-
-
-        if (appsAllowLanToSave != appsAllowLan) {
-            appsAllowLan = appsAllowLanToSave
-            preferences.setStringSetPreference(APPS_ALLOW_LAN_PREF, appsAllowLan.toStringSet())
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowWifiToSave != appsAllowWifi) {
-            appsAllowWifi = appsAllowWifiToSave
-            preferences.setStringSetPreference(APPS_ALLOW_WIFI_PREF, appsAllowWifi.toStringSet())
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowGsmToSave != appsAllowGsm) {
-            appsAllowGsm = appsAllowGsmToSave
-            preferences.setStringSetPreference(APPS_ALLOW_GSM_PREF, appsAllowGsm.toStringSet())
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowRoamingToSave != appsAllowRoaming) {
-            appsAllowRoaming = appsAllowRoamingToSave
-            preferences.setStringSetPreference(APPS_ALLOW_ROAMING, appsAllowRoaming.toStringSet())
-            iptablesUpdateRequired = true
-        }
-        if (appsAllowVpnToSave != appsAllowVpn) {
-            appsAllowVpn = appsAllowVpnToSave
-            preferences.setStringSetPreference(APPS_ALLOW_VPN, appsAllowVpn.toStringSet())
-            iptablesUpdateRequired = true
-        }
-
-        if (iptablesUpdateRequired) {
-            modulesStatus
-                .setIptablesRulesUpdateRequested(App.instance.applicationContext, true)
         }
     }
 

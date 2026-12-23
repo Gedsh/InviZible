@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.apps
@@ -368,6 +368,7 @@ class InstalledApplicationsManager private constructor(
             && internet == previous.hasInternetPermission && archived == previous.archived
             && disabled == previous.disabled) {
             previous.addAllNames(app.names)
+            previous.packages.addAll(app.packages)
             return
         }
         val merged = app.copy(
@@ -379,6 +380,8 @@ class InstalledApplicationsManager private constructor(
         )
         merged.addAllNames(previous.names)
         merged.addAllNames(app.names)
+        merged.packages.addAll(previous.packages)
+        merged.packages.addAll(app.packages)
         apps[app.uid] = merged
     }
 
@@ -477,7 +480,11 @@ class InstalledApplicationsManager private constructor(
     }
 
     private fun getKnownApplications(): ArrayList<ApplicationData> {
-        val defaultIcon = ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
+        val defaultIcon = if (iconIsRequired) {
+            ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
+        } else {
+            null
+        }
         val userId = ownUID / UIDS_PER_USER
         val adb = getUidForName("adb", 1011 + userId * UIDS_PER_USER)
         val media = getUidForName("media", 1013 + userId * UIDS_PER_USER)
@@ -618,39 +625,12 @@ class InstalledApplicationsManager private constructor(
         }
 
         if (showSpecialApps) {
-            specialDataApps.add(
-                ApplicationData(
-                    "Internet time servers",
-                    "ntp",
-                    ApplicationData.SPECIAL_UID_NTP,
-                    defaultIcon,
-                    system = true,
-                    true,
-                    activeApps.contains(ApplicationData.SPECIAL_UID_NTP.toString())
-                )
-            )
-            specialDataApps.add(
-                ApplicationData(
-                    "A-GPS",
-                    "agps",
-                    ApplicationData.SPECIAL_UID_AGPS,
-                    defaultIcon,
-                    system = true,
-                    true,
-                    activeApps.contains(ApplicationData.SPECIAL_UID_AGPS.toString())
-                )
-            )
-            specialDataApps.add(
-                ApplicationData(
-                    context.getString(R.string.connectivity_check),
-                    "connectivitycheck.gstatic.com",
-                    ApplicationData.SPECIAL_UID_CONNECTIVITY_CHECK,
-                    defaultIcon,
-                    system = true,
-                    true,
-                    activeApps.contains(ApplicationData.SPECIAL_UID_CONNECTIVITY_CHECK.toString())
-                )
-            )
+            for (app in getFirewallApplications(context)) {
+                specialDataApps.add(app.copy(
+                    icon = defaultIcon,
+                    active = activeApps.contains(app.uid.toString())
+                ))
+            }
         }
 
         return specialDataApps
@@ -705,6 +685,17 @@ class InstalledApplicationsManager private constructor(
     }
 
     companion object {
+        @JvmStatic
+        fun getFirewallApplications(context: Context): List<ApplicationData> = listOf(
+            ApplicationData("Internet time servers", "ntp", ApplicationData.SPECIAL_UID_NTP,
+                system = true, hasInternetPermission = true),
+            ApplicationData("A-GPS", "agps", ApplicationData.SPECIAL_UID_AGPS,
+                system = true, hasInternetPermission = true),
+            ApplicationData(context.getString(R.string.connectivity_check),
+                "connectivitycheck.gstatic.com", ApplicationData.SPECIAL_UID_CONNECTIVITY_CHECK,
+                system = true, hasInternetPermission = true)
+        )
+
         private var captivePortalUidSearchingFinished = false
         private val portalUids = hashSetOf<Int>()
         fun getCaptivePortalUids(): Set<Int> {

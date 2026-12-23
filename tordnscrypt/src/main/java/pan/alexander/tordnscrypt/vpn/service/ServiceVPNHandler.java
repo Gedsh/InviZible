@@ -101,7 +101,8 @@ public class ServiceVPNHandler extends Handler {
     public Lazy<Handler> handler;
 
     private final List<Rule> listRule = new CopyOnWriteArrayList<>();
-    private final Rule.Inventory appInventory = new Rule.Inventory();
+    @Inject
+    public Rule.Inventory appInventory;
     @NonNull
     private final ServiceVPN serviceVPN;
     private ServiceVPN.Builder last_builder = null;

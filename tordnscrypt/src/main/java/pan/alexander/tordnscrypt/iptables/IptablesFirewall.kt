@@ -21,6 +21,7 @@ package pan.alexander.tordnscrypt.iptables
 
 import android.content.Context
 import android.content.SharedPreferences
+import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor
@@ -432,9 +433,7 @@ class IptablesFirewall @Inject constructor(
     private fun getIptables() = pathVars.iptablesPath.removeSuffix(" ")
 
     private fun getInstalledApps(): List<ApplicationData> =
-        InstalledApplicationsManager.Builder()
-            .build()
-            .getInstalledApps()
+        App.instance.daggerComponent.getAppInventory().get().getApplicationsForRules(context).apps
 
     fun getCriticalUidsAllowed() =
         preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF)

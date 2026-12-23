@@ -1982,33 +1982,64 @@ connectivity probe; normal dual-family DNS resolution and Tor's underlying IPv6
 connections remain supported.
 
 `pan.alexander.tordnscrypt.vpn.RuleInventoryTest` covers inventory reuse across
-VPN reloads. Each handler caches only UID/package/display-name identities, without
-icons or a Context, and creates fresh rules from current Tor/proxy preferences.
+VPN/root rules, app-name storage, firewall and Tor/proxy app-selection screens.
+A shared `Rule.Inventory` caches
+UID/package/names, system/Internet-permission flags, disabled/archived state and
+profile identity, without icons, a Context or selection state. Every caller gets
+fresh rules or mutable screen objects, including independent shared-UID name sets.
+Rules still use current Tor/proxy preferences.
 Firewall allowlists are still selected from current preferences on every reload.
 Package events, including updates that do not reload the VPN, and receiver
-registration invalidate the inventory. On API 24 and later, profile
+registration invalidate the inventory. A process-lifetime application-context
+observer also invalidates package/component changes, external-app availability and
+profile changes when the module service is stopped. Background reads expire complete
+metadata after 24 hours without a timer. Foreground screens display a
+compatible complete snapshot immediately, then refresh on each actual screen entry;
+rotation retains the list without starting another scan. Concurrent requests share
+one scan, and cached reads do not wait for enumeration. Failed/incomplete refreshes
+retain the complete displayed snapshot and its original expiry. Only changed
+metadata or selection flags republish rows; successful refreshes reload visible
+icons independently so icon-only changes do not rebuild the list.
+On API 24 and later, profile
 availability/unlock events also invalidate without restarting the VPN; those
 actions are neither registered nor handled on API 23. Profile membership, multi-user support,
 root availability, cross-profile permission and locale are checked on each read.
 An asynchronous cross-profile permission grant therefore refreshes the next read.
-Complete local-only inventories are cached even with multiple profiles and a
-granted cross-user permission. A profile contributes to the caching decision only
-when discovery actually returns application UIDs from it. This also allows reuse
-in Google Play builds without the permission. Synthetic kernel/root/native-system
-identities do not count as cross-profile applications. Inventories containing
-actual foreign application UIDs keep fresh enumeration because this profile's
-package broadcasts cannot invalidate the others reliably. If no foreign apps are
-visible, newly accessible apps are discovered on the next normal invalidation,
-profile/permission change, or handler recreation; no polling is added.
-Partial discovery results remain usable for the current reload but are not cached.
+Complete inventories are cached with multiple visible profiles as well. The same
+24-hour fallback applies when another profile's package broadcasts are unavailable;
+foreground entry still refreshes immediately. Profile, permission and locale changes
+make incompatible snapshots unavailable. Synthetic kernel/root/native-system
+identities remain part of the shared metadata.
+Partial discovery results remain usable for the current reload but do not replace
+the last complete cache or reconcile membership. Complete scans share a package/UID
+baseline with install/uninstall broadcasts. Added/removed owners reconcile existing
+new-app defaults and stale UID rules, then request the existing rule-update path;
+name/icon-only changes do not reload VPN. The first scan seeds the baseline without
+treating every installed app as new. Ownership is tracked separately per profile,
+including identical package names in different profiles. Hidden-profile owners
+remain available for later UID-reuse checks, while main-profile changes still
+reconcile when another profile disappears or discovery scope changes. Newly visible
+profiles seed their existing owners without applying new-app defaults to all apps.
+Shared-UID survivors keep their policy, while UID reuse does not inherit removed
+owners' permissions. Screens merge unsaved edits with current policy and save only
+actual edits, preserving undisplayed rules and rejecting edits for replaced owners.
+Rule readers wait for reconciliation, while cached display reads stay non-blocking.
+Scan publication/reconciliation, package-policy callbacks and invalidation share a
+commit lock. The generation is checked after final scope validation under that lock;
+package callbacks also invalidate it, so they cannot be overwritten by an older scan.
+Regressions cover invalidation during final validation, a concurrent package callback
+waiting for commit, profile disappearance plus main-profile changes, and ownership
+recovery after a hidden profile returns.
+`InstalledAppsPolicyTest` and `FirewallInventoryRefreshTest` cover those cases,
+cached-first editing, unchanged/failed refreshes and rotation/entry scheduling.
 Only the declared `INTERACT_ACROSS_USERS` permission is checked; no new permission
 is requested. Invalidation during a scan
 leaves that scan's version stale for the next read; failures and empty manager
-results are retried. The cache lives with the handler and adds no packet work,
+results are retried. The shared cache lives with the process and adds no packet work,
 timer or periodic scan. Cases cover preference changes, mutable result isolation,
-cache lifetime, lazy invalidation, scan races/failures, scope changes, local-only
-multi-profile reuse (including a work-profile context), cross-profile fallback
-and recovery, incomplete snapshots, package/profile
+cache lifetime, lazy invalidation, scan races/failures, scope changes, multi-profile
+reuse (including a work-profile context),
+cross-profile expiry and refresh, incomplete snapshots, package/profile
 dispatch and scope-dependent reuse of a real installed-app enumeration. Device package-manager
 broadcast delivery and actual profile creation/unlock are not simulated by these tests.
 The real-inventory case reports visible profiles, cross-user permission, scan
@@ -2020,6 +2051,35 @@ the current profile; results are diagnostic because private-profile access can
 be denied by the device. These probes do not change permissions or profile state.
 Inventory fixtures and per-user counters use API 23-compatible map lookups,
 without Java collection APIs that require a newer Android runtime.
+
+Tor/proxy and firewall rows contain no drawables. Firewall retains its NTP, AGPS
+and connectivity-check synthetic entries. `AppIconLoader` loads installed-resource
+icons off the main thread only for attached rows, renders them at the existing
+60 dp Tor/proxy or 40 dp firewall display size and uses a 1 MiB bitmap LRU cache per adapter. Package and UID
+identify each icon; inventory invalidation discards cached generations. An
+invalidation during an in-flight load requests a fresh icon for that still-visible
+row. Profile metadata/launcher icons and the legacy local-package fallback remain supported;
+synthetic or unavailable packages use the default icon. There is no disk cache.
+Detaching/recycling a row cancels its request and clears its drawable; destroying
+the view closes the loader and releases its cache. Late results cannot overwrite
+a recycled row or a closed screen. `AppIconLoaderTest` covers background loading,
+reuse, profile-separated keys, invalidation, late results, closure, fallback and
+real installed/default icons. Inventory cases cover reuse in both directions
+between screens and VPN rules, metadata/name isolation, incomplete scans and
+singleton injection. App-refresh and sorting regressions retain selection/state
+coverage; actual cross-profile icon access needs an appropriate device/profile.
+Mixed concurrent screen/VPN reads perform one scan. A real component-state change
+checks application-observer invalidation without registering a module-service
+receiver; the isolated app's component state is restored afterward.
+An independent receiver distinguishes missing device broadcasts from observer
+failures. Devices that omit component-change broadcasts skip that trigger;
+`inventoryChangedPackage` can instead name a temporary package installed while
+the focused observer test waits, validating the actual install-event path.
+The icon loader also verifies LRU eviction under memory pressure.
+`FirewallIconsTest` and `TorAppsIconsTest` open the real firewall and app-selection screens and waits for all
+attached rows' thumbnails after scrolling and activity recreation, including
+before optional screenshots. Runner argument
+`captureAppIcons=true` writes screenshots to the isolated test app's cache directory.
 
 `pan.alexander.tordnscrypt.utils.apps.InstalledAppsTest` exercises
 the production package-query and profile-mapping helpers with Android framework
@@ -2061,8 +2121,8 @@ Multiple activities for one package are deduplicated, while different packages
 sharing a UID still merge their names and state. Own-profile entries and records
 with a UID belonging to a different profile are excluded. Launcher access denial
 keeps the existing discovery results usable; unexpected service failures leave
-the scan incomplete. No polling, additional permission or retained inventory is
-introduced. Launcher enumeration does not guarantee coverage of disabled,
+the scan incomplete. Launcher enumeration adds no polling or permission.
+It does not guarantee coverage of disabled,
 non-launchable or hidden apps, so the existing candidate/ownership path remains.
 `InstalledAppsTest` covers real discovery with controlled package-manager inputs:
 uninstalled stopped records, disabled and force-stopped installed apps, shared-UID

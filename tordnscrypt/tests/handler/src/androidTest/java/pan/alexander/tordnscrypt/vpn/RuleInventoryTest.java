@@ -1,13 +1,16 @@
 package pan.alexander.tordnscrypt.vpn;
 
 import static org.junit.Assert.*;
+import static org.junit.Assume.assumeTrue;
 import static pan.alexander.tordnscrypt.proxy.ProxyFragmentKt.CLEARNET_APPS_FOR_PROXY;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*;
 
 import android.content.ComponentName;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.net.Uri;
@@ -16,6 +19,7 @@ import android.os.Build;
 import android.os.UserHandle;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.core.content.ContextCompat;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
@@ -43,6 +47,7 @@ import pan.alexander.tordnscrypt.modules.ModulesReceiver;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData;
 import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager;
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 
@@ -85,14 +90,27 @@ public final class RuleInventoryTest {
                         Set<String> saved = sets.get((String) args[0]);
                         return saved == null ? new HashSet<>() : new HashSet<>(saved);
                     }
+                    if (method.getName().equals("getBoolPreference")) {
+                        return false;
+                    }
+                    if (method.getName().equals("setStringSetPreference")) {
+                        @SuppressWarnings("unchecked") Set<String> saved = (Set<String>) args[1];
+                        sets.put((String) args[0], new HashSet<>(saved));
+                        return null;
+                    }
                     throw new AssertionError("Unexpected preference access: " + method.getName());
                 });
         final AtomicInteger loads = new AtomicInteger();
+        long now = 100;
+        final AtomicInteger completions = new AtomicInteger();
+        final List<Boolean> ruleUpdates = new ArrayList<>();
         volatile List<ApplicationData> installed = Arrays.asList(
                 app("First", "example.first", 10001), app("Second", "example.second", 10002));
         volatile boolean fail;
         boolean complete = true;
         volatile Runnable duringLoad;
+        volatile Runnable duringProfiles;
+        volatile Runnable duringReconcile;
         List<UserHandle> profiles = Collections.singletonList(android.os.Process.myUserHandle());
         final Rule.Inventory inventory = new Rule.Inventory(new Rule.Inventory.Source() {
             @Override public Rule.Inventory.Scan load() {
@@ -102,7 +120,20 @@ public final class RuleInventoryTest {
                 if (fail) throw new IllegalStateException("Injected inventory failure");
                 return new Rule.Inventory.Scan(installed, complete);
             }
-            @Override public List<UserHandle> profiles(Context context) { return profiles; }
+            @Override public List<UserHandle> profiles(Context context) {
+                if (duringProfiles != null) {
+                    duringProfiles.run();
+                }
+                return profiles;
+            }
+            @Override public long elapsedRealtime() { return now; }
+            @Override public void onComplete(List<ApplicationData> apps, boolean scopeChanged, boolean updateRules) {
+                if (duringReconcile != null) {
+                    duringReconcile.run();
+                }
+                completions.incrementAndGet();
+                ruleUpdates.add(updateRules);
+            }
         });
 
         Fixture() {
@@ -116,6 +147,267 @@ public final class RuleInventoryTest {
         @Override public void close() {
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             assertTrue(prefs.edit().clear().commit());
+        }
+    }
+
+    @Test public void backgroundCacheExpiresAfterOneDayWithoutATimer() {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            f.now += 24L * 60 * 60 * 1000 - 1;
+            f.rules();
+            assertEquals(1, f.loads.get());
+            f.now++;
+            f.rules();
+            assertEquals(2, f.loads.get());
+            assertEquals(Arrays.asList(false, false), f.ruleUpdates);
+        }
+    }
+
+    @Test public void foregroundRefreshRetainsRevisionUntilMetadataChangesAndRenewsExpiry() {
+        try (Fixture f = new Fixture()) {
+            Rule.Inventory.Scan first = f.inventory.getApplications(f.context, f.prefs, null);
+            f.now += 23L * 60 * 60 * 1000;
+            Rule.Inventory.Scan same = f.inventory.refreshApplications(f.context, null);
+            assertTrue(same.complete);
+            assertEquals(first.revision, same.revision);
+            f.now += 2L * 60 * 60 * 1000;
+            f.rules();
+            assertEquals(2, f.loads.get());
+            f.installed = Arrays.asList(app("Renamed", "example.first", 10001), f.installed.get(1));
+            Rule.Inventory.Scan renamed = f.inventory.refreshApplications(f.context, null);
+            assertTrue(renamed.revision > first.revision);
+            assertEquals(3, f.loads.get());
+            assertEquals(Arrays.asList(true, true, true), f.ruleUpdates);
+        }
+    }
+
+    @Test public void failedAndIncompleteForegroundRefreshKeepTheCompleteDisplayCache() {
+        try (Fixture f = new Fixture()) {
+            Rule.Inventory.Scan first = f.inventory.getApplications(f.context, f.prefs, null);
+            f.now += 24L * 60 * 60 * 1000;
+            f.fail = true;
+            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            Rule.Inventory.Scan cached = f.inventory.getCachedApplications(f.context);
+            assertNotNull(cached);
+            assertEquals(first.revision, cached.revision);
+            assertEquals(2, cached.apps.size());
+            f.fail = false;
+            f.complete = false;
+            f.installed = Collections.singletonList(f.installed.get(0));
+            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
+            assertEquals(1, f.completions.get());
+            f.rules();
+            assertEquals(4, f.loads.get());
+        }
+    }
+
+    @Test public void cachedForegroundReadDoesNotWaitForAnOngoingScan() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
+            f.duringLoad = () -> {
+                entered.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            };
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                java.util.concurrent.Future<Rule.Inventory.Scan> refresh = workers.submit(
+                        () -> f.inventory.refreshApplications(f.context, null));
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                java.util.concurrent.Future<Rule.Inventory.Scan> cached = workers.submit(
+                        () -> f.inventory.getCachedApplications(f.context));
+                assertEquals(2, cached.get(1, TimeUnit.SECONDS).apps.size());
+                release.countDown();
+                assertTrue(refresh.get(5, TimeUnit.SECONDS).complete);
+            } finally {
+                release.countDown();
+                workers.shutdownNow();
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test public void ruleReadersWaitForPolicyButCachedDisplayReadsDoNot() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            CountDownLatch reconciling = new CountDownLatch(1), release = new CountDownLatch(1);
+            f.duringReconcile = () -> {
+                reconciling.countDown();
+                await(release);
+            };
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                java.util.concurrent.Future<Rule.Inventory.Scan> refresh = workers.submit(
+                        () -> f.inventory.refreshApplications(f.context, null));
+                assertTrue(reconciling.await(5, TimeUnit.SECONDS));
+                assertNotNull(f.inventory.getCachedApplications(f.context));
+                java.util.concurrent.Future<List<Rule>> rules = workers.submit(f::rules);
+                try {
+                    rules.get(100, TimeUnit.MILLISECONDS);
+                    fail("Rules must not use new owners before their policy is reconciled");
+                } catch (java.util.concurrent.TimeoutException expected) {
+                    // The scan lock keeps policy and rule construction in order.
+                }
+                release.countDown();
+                assertTrue(refresh.get(5, TimeUnit.SECONDS).complete);
+                assertEquals(2, rules.get(5, TimeUnit.SECONDS).size());
+                assertEquals(2, f.loads.get());
+            } finally {
+                release.countDown();
+                workers.shutdownNow();
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test public void overlappingForegroundRefreshesShareTheCompletedScan() throws Exception {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            CountDownLatch scanning = new CountDownLatch(1), releaseScan = new CountDownLatch(1);
+            CountDownLatch secondEntered = new CountDownLatch(1), releaseSecond = new CountDownLatch(1);
+            f.duringLoad = () -> {
+                scanning.countDown();
+                await(releaseScan);
+            };
+            f.duringProfiles = () -> {
+                if (Thread.currentThread().getName().equals("inventory-second-refresh")) {
+                    secondEntered.countDown();
+                    await(releaseSecond);
+                }
+            };
+            java.util.concurrent.ExecutorService first = java.util.concurrent.Executors.newSingleThreadExecutor();
+            java.util.concurrent.ExecutorService second = java.util.concurrent.Executors.newSingleThreadExecutor(
+                    task -> new Thread(task, "inventory-second-refresh"));
+            try {
+                java.util.concurrent.Future<Rule.Inventory.Scan> one = first.submit(
+                        () -> f.inventory.refreshApplications(f.context, null));
+                assertTrue(scanning.await(5, TimeUnit.SECONDS));
+                java.util.concurrent.Future<Rule.Inventory.Scan> two = second.submit(
+                        () -> f.inventory.refreshApplications(f.context, null));
+                assertTrue(secondEntered.await(5, TimeUnit.SECONDS));
+                releaseScan.countDown();
+                assertTrue(one.get(5, TimeUnit.SECONDS).complete);
+                releaseSecond.countDown();
+                assertTrue(two.get(5, TimeUnit.SECONDS).complete);
+                assertEquals(1, f.loads.get());
+            } finally {
+                releaseScan.countDown();
+                releaseSecond.countDown();
+                first.shutdownNow();
+                second.shutdownNow();
+                assertTrue(first.awaitTermination(5, TimeUnit.SECONDS));
+                assertTrue(second.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(5, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test public void invalidationDuringFinalScopeValidationCannotCommitTheScan() {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            f.rules();
+            AtomicInteger scopes = new AtomicInteger();
+            f.duringProfiles = () -> {
+                if (scopes.incrementAndGet() == 3) {
+                    Rule.invalidateInstalledApps();
+                }
+            };
+            f.installed = Collections.singletonList(f.installed.get(0));
+            Rule.Inventory.Scan scan = f.inventory.refreshApplications(f.context, null);
+            assertFalse(scan.complete);
+            assertEquals(1, f.completions.get());
+            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
+        }
+    }
+
+    @Test public void packagePolicyUpdateDuringFinalValidationRejectsTheOlderScan() {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs);
+            policy.reconcile(f.installed, false);
+            f.rules();
+            f.duringReconcile = () -> policy.reconcile(f.installed, false);
+            AtomicInteger scopes = new AtomicInteger();
+            f.duringProfiles = () -> {
+                if (scopes.incrementAndGet() == 3) {
+                    assertTrue(policy.packageAdded(app("Added", "example.added", 10003)));
+                    policy.setAllowed(10003, true);
+                }
+            };
+            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            assertEquals(1, f.completions.get());
+            assertTrue(f.sets.get(pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_ALLOW_WIFI_PREF)
+                    .contains("10003"));
+        }
+    }
+
+    @Test public void packagePolicyUpdatesCannotOvertakeTheScanCommit() throws Exception {
+        try (Fixture f = new Fixture()) {
+            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs);
+            policy.reconcile(f.installed, false);
+            f.rules();
+            CountDownLatch committing = new CountDownLatch(1), release = new CountDownLatch(1);
+            f.duringReconcile = () -> {
+                committing.countDown();
+                await(release);
+                policy.reconcile(f.installed, false);
+            };
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            try {
+                java.util.concurrent.Future<Rule.Inventory.Scan> scan = workers.submit(
+                        () -> f.inventory.refreshApplications(f.context, null));
+                assertTrue(committing.await(5, TimeUnit.SECONDS));
+                java.util.concurrent.Future<Boolean> event = workers.submit(
+                        () -> policy.packageAdded(app("Added", "example.added", 10003)));
+                try {
+                    event.get(100, TimeUnit.MILLISECONDS);
+                    fail("Package policy must not overtake an in-progress scan commit");
+                } catch (java.util.concurrent.TimeoutException expected) {
+                    // The event must follow the complete scan, without losing its new owner.
+                }
+                release.countDown();
+                assertTrue(scan.get(5, TimeUnit.SECONDS).complete);
+                assertTrue(event.get(5, TimeUnit.SECONDS));
+                assertFalse(policy.packageAdded(app("Added", "example.added", 10003)));
+            } finally {
+                release.countDown();
+                workers.shutdownNow();
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test public void scopeChangeHidesTheCachedForegroundSnapshot() {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            assertNotNull(f.inventory.getCachedApplications(f.context));
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            assertNull(f.inventory.getCachedApplications(f.context));
+        }
+    }
+
+    @Test public void invalidatedScanDoesNotPublishOrReconcileItsIncompleteMembership() {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            f.duringLoad = Rule::invalidateInstalledApps;
+            f.installed = Collections.singletonList(f.installed.get(0));
+            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            assertEquals(1, f.completions.get());
+            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
         }
     }
 
@@ -155,6 +447,151 @@ public final class RuleInventoryTest {
             assertEquals("First", original.appName);
             assertTrue(original.apply);
             assertEquals(1, f.loads.get());
+        }
+    }
+
+    @Test public void screensReuseVpnMetadataWithoutSharingMutableStateOrIcons() {
+        try (Fixture f = new Fixture()) {
+            ApplicationData app = new ApplicationData("First", "example.first", 10001,
+                    new android.graphics.drawable.ColorDrawable(android.graphics.Color.RED),
+                    true, true, true, true, false, 0);
+            app.addName("Shared UID sibling");
+            f.installed = Collections.singletonList(app);
+            assertEquals("First, Shared UID sibling", f.rules().get(0).appName);
+            Rule.Inventory.Scan screen = f.inventory.getApplications(f.context, f.prefs, null);
+            assertTrue(screen.complete);
+            ApplicationData row = screen.apps.get(0);
+            assertEquals(10001, row.getUid());
+            assertEquals("example.first", row.getPack());
+            assertEquals(new HashSet<>(Arrays.asList("First", "Shared UID sibling")), row.getNames());
+            assertTrue(row.getSystem() && row.getHasInternetPermission() && row.getDisabled());
+            assertFalse(row.getArchived() || row.getActive());
+            assertNull(row.getIcon());
+            row.setActive(true);
+            row.addName("UI edit");
+            screen.apps.clear();
+            app.addName("Changed source");
+            Rule.Inventory.Scan next = f.inventory.getApplications(f.context, f.prefs, null);
+            assertFalse(next.apps.get(0).getActive());
+            assertEquals("First, Shared UID sibling", next.apps.get(0).toString());
+            assertEquals("First, Shared UID sibling", f.rules().get(0).appName);
+            assertEquals(1, f.loads.get());
+        }
+    }
+
+    @Test public void vpnReusesScreenMetadataAndStillReadsCurrentRoutingPreferences() {
+        try (Fixture f = new Fixture()) {
+            assertEquals(2, f.inventory.getApplications(f.context, f.prefs, null).apps.size());
+            f.set(CLEARNET_APPS, "10001");
+            assertFalse(f.rules().get(0).apply);
+            assertEquals(1, f.loads.get());
+        }
+    }
+
+    @Test public void incompleteScreenInventoryIsNotCached() {
+        try (Fixture f = new Fixture()) {
+            f.complete = false;
+            assertFalse(f.inventory.getApplications(f.context, f.prefs, null).complete);
+            f.complete = true;
+            assertTrue(f.inventory.getApplications(f.context, f.prefs, null).complete);
+            f.rules();
+            assertEquals(2, f.loads.get());
+        }
+    }
+
+    @Test public void torAndProxyScreensReceiveTheSameInjectedInventory() {
+        pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment tor =
+                new pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment();
+        pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment proxy =
+                new pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment();
+        pan.alexander.tordnscrypt.App.getInstance().getDaggerComponent().inject(tor);
+        pan.alexander.tordnscrypt.App.getInstance().getDaggerComponent().inject(proxy);
+        assertSame(tor.appInventory, proxy.appInventory);
+    }
+
+    @Test public void simultaneousScreenAndVpnReadsShareOneScan() throws Exception {
+        try (Fixture f = new Fixture()) {
+            CountDownLatch scanning = new CountDownLatch(1), release = new CountDownLatch(1);
+            java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
+            f.duringLoad = () -> {
+                scanning.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            };
+            try {
+                java.util.concurrent.Future<Integer> screen = workers.submit(() ->
+                        f.inventory.getApplications(f.context, f.prefs, null).apps.size());
+                assertTrue(scanning.await(5, TimeUnit.SECONDS));
+                java.util.concurrent.Future<Integer> vpn = workers.submit(() -> f.rules().size());
+                release.countDown();
+                assertEquals(2, screen.get(5, TimeUnit.SECONDS).intValue());
+                assertEquals(2, vpn.get(5, TimeUnit.SECONDS).intValue());
+                assertEquals(1, f.loads.get());
+            } finally {
+                release.countDown();
+                workers.shutdownNow();
+                assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
+    }
+
+    @Test public void applicationObserverInvalidatesWithoutAModuleServiceReceiver() {
+        try (Fixture f = new Fixture()) {
+            new Rule.Inventory(); // Register the production process-lifetime observer.
+            PackageManager packages = f.target.getPackageManager();
+            ComponentName component = new ComponentName(f.target,
+                    pan.alexander.tordnscrypt.settings.SettingsActivity.class);
+            int original = packages.getComponentEnabledSetting(component);
+            int changed = original == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
+            f.rules();
+            long version = Rule.getInstalledAppsVersion();
+            String changedPackage = InstrumentationRegistry.getArguments()
+                    .getString("inventoryChangedPackage", f.target.getPackageName());
+            boolean externalInstall = !changedPackage.equals(f.target.getPackageName());
+            CountDownLatch delivered = new CountDownLatch(1);
+            BroadcastReceiver probe = new BroadcastReceiver() {
+                @Override public void onReceive(Context context, Intent intent) {
+                    if (intent.getData() != null
+                            && changedPackage.equals(intent.getData().getSchemeSpecificPart())) {
+                        delivered.countDown();
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter(externalInstall
+                    ? Intent.ACTION_PACKAGE_ADDED : Intent.ACTION_PACKAGE_CHANGED);
+            filter.addDataScheme("package");
+            ContextCompat.registerReceiver(f.target, probe, filter, ContextCompat.RECEIVER_EXPORTED);
+            try {
+                if (!externalInstall) {
+                    packages.setComponentEnabledSetting(component, changed, PackageManager.DONT_KILL_APP);
+                }
+                long deadline = android.os.SystemClock.uptimeMillis() + (externalInstall ? 30000 : 15000);
+                while ((Rule.getInstalledAppsVersion() == version || delivered.getCount() != 0)
+                        && android.os.SystemClock.uptimeMillis() < deadline) {
+                    android.os.SystemClock.sleep(10);
+                }
+                if (externalInstall) {
+                    assertEquals("The platform must deliver the install broadcast", 0, delivered.getCount());
+                } else {
+                    assumeTrue("Device did not deliver the component-change broadcast to the independent receiver",
+                            delivered.getCount() == 0);
+                }
+                assertNotEquals("The registered package observer must invalidate the inventory",
+                        version, Rule.getInstalledAppsVersion());
+                f.rules();
+                assertEquals(2, f.loads.get());
+                assertTrue(f.commands.isEmpty());
+            } finally {
+                f.target.unregisterReceiver(probe);
+                if (!externalInstall) {
+                    packages.setComponentEnabledSetting(component, original, PackageManager.DONT_KILL_APP);
+                }
+            }
         }
     }
 
@@ -338,7 +775,7 @@ public final class RuleInventoryTest {
             f.installed = Arrays.asList(f.installed.get(3), app("Main app", "example.main", 10002));
             Rule.invalidateInstalledApps();
             f.rules(); f.rules();
-            assertEquals(3, f.loads.get());
+            assertEquals(2, f.loads.get());
         }
     }
 
@@ -356,10 +793,11 @@ public final class RuleInventoryTest {
             Rule.invalidateInstalledApps();
             assertEquals(10010002, f.rules().get(0).uid);
             f.rules();
-            assertEquals(3, f.loads.get());
+            assertEquals(2, f.loads.get());
             f.installed = Collections.singletonList(app("Local app", "example.local", 10001));
+            Rule.invalidateInstalledApps();
             f.rules(); f.rules();
-            assertEquals(4, f.loads.get());
+            assertEquals(3, f.loads.get());
         }
     }
 
@@ -378,7 +816,7 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void crossProfileEntriesKeepFreshEnumerationUntilOnlyLocalAppsRemain() {
+    @Test public void crossProfileEntriesUseDailyExpiryAndForegroundRefresh() {
         try (Fixture f = new Fixture()) {
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
             UserHandle main = android.os.Process.myUserHandle();
@@ -389,14 +827,15 @@ public final class RuleInventoryTest {
             f.installed = Collections.singletonList(app("New profile app", "example.profile", 10010001));
             assertEquals(10010001, f.rules().get(0).uid);
             f.installed = Collections.singletonList(app("Updated profile app", "example.updated", 10010002));
+            assertEquals(10010001, f.rules().get(0).uid);
+            assertEquals(2, f.loads.get());
+            f.now += 24L * 60 * 60 * 1000;
             assertEquals(10010002, f.rules().get(0).uid);
             assertEquals(3, f.loads.get());
-            f.fail = true;
-            assertTrue(f.rules().isEmpty());
-            f.fail = false;
             f.installed = Collections.singletonList(app("Local app", "example.local", 10001));
-            f.rules(); f.rules();
-            assertEquals(5, f.loads.get());
+            assertEquals(10001, f.inventory.refreshApplications(f.context, null).apps.get(0).getUid());
+            f.rules();
+            assertEquals(4, f.loads.get());
         }
     }
 
@@ -471,13 +910,7 @@ public final class RuleInventoryTest {
             });
             List<Rule> first = real.getRules(f.context, f.prefs, f.repository);
             assertFalse(first.isEmpty());
-            // Some devices expose work-profile packages even without cross-user permissions.
             int expectedLoads = lastScan.get().complete ? 1 : 2;
-            for (Rule rule : first) {
-                if (rule.uid >= android.os.Process.FIRST_APPLICATION_UID
-                        && rule.uid / 100_000 != f.ownUid / 100_000)
-                    expectedLoads = 2;
-            }
             List<Rule> second = real.getRules(f.context, f.prefs, f.repository);
             assertEquals(first.size(), second.size());
             for (int i = 0; i < first.size(); i++) {

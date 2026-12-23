@@ -47,6 +47,7 @@ import com.google.android.material.chip.ChipGroup;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.HashMap;
 import java.util.Map;
@@ -68,6 +69,7 @@ import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager;
 import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.integrity.Verifier;
+import pan.alexander.tordnscrypt.vpn.Rule;
 
 import static pan.alexander.tordnscrypt.TopFragment.TOP_BROADCAST;
 import static pan.alexander.tordnscrypt.proxy.ProxyFragmentKt.CLEARNET_APPS_FOR_PROXY;
@@ -99,7 +101,7 @@ public class UnlockTorAppsFragment extends Fragment
 
     private AppBarLayout appBarTorApps;
     RecyclerView rvListTorApps;
-    RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHolder> mAdapter;
+    TorAppsAdapter mAdapter;
 
     final CopyOnWriteArrayList<TorAppData> appsUnlock = new CopyOnWriteArrayList<>();
     private final BroadcastReceiver permissionReceiver = new BroadcastReceiver() {
@@ -107,7 +109,6 @@ public class UnlockTorAppsFragment extends Fragment
         public void onReceive(Context context, Intent intent) {
             inventoryRefreshRequired = true;
             if (rvListTorApps != null) {
-                inventoryRefreshRequired = false;
                 getDeviceApps(setUnlockApps, false);
             }
         }
@@ -123,6 +124,7 @@ public class UnlockTorAppsFragment extends Fragment
     private Job task;
     private Job refreshTask;
     private boolean inventoryRefreshRequired;
+    private boolean refreshOnNextEntry = true;
     private boolean destroyed;
     private final ReentrantLock reentrantLock = new ReentrantLock();
     private volatile boolean appsListComplete = false;
@@ -138,6 +140,8 @@ public class UnlockTorAppsFragment extends Fragment
     public Lazy<Handler> handler;
     @Inject
     public Lazy<Verifier> verifierLazy;
+    @Inject
+    public Rule.Inventory appInventory;
 
 
     public UnlockTorAppsFragment() {
@@ -226,35 +230,36 @@ public class UnlockTorAppsFragment extends Fragment
             return;
         }
 
-        rvListTorApps.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-        RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(context) {
+        if (mAdapter == null) {
+            rvListTorApps.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+            RecyclerView.LayoutManager mLayoutManager = new LinearLayoutManager(context) {
 
-            @Override
-            public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
-                if (!rvListTorApps.isInTouchMode()) {
-                    onScrollWhenInNonTouchMode(dy);
+                @Override
+                public int scrollVerticallyBy(int dy, RecyclerView.Recycler recycler, RecyclerView.State state) {
+                    if (!rvListTorApps.isInTouchMode()) {
+                        onScrollWhenInNonTouchMode(dy);
+                    }
+                    return super.scrollVerticallyBy(dy, recycler, state);
                 }
-                return super.scrollVerticallyBy(dy, recycler, state);
+
+                private void onScrollWhenInNonTouchMode(int dy) {
+                    appBarTorApps.setExpanded(dy <= 0, true);
+                }
+            };
+            rvListTorApps.setLayoutManager(mLayoutManager);
+
+            mAdapter = new TorAppsAdapter(this);
+            mAdapter.setHasStableIds(true);
+            rvListTorApps.setAdapter(mAdapter);
+            if (!appsUnlock.isEmpty()) {
+                syncAppsWithSelectedChips();
+                mAdapter.notifyDataSetChanged();
             }
+        }
 
-            private void onScrollWhenInNonTouchMode(int dy) {
-                appBarTorApps.setExpanded(dy <= 0, true);
-            }
-        };
-        rvListTorApps.setLayoutManager(mLayoutManager);
-
-        mAdapter = new TorAppsAdapter(this);
-        mAdapter.setHasStableIds(true);
-        rvListTorApps.setAdapter(mAdapter);
-
-        if (inventoryRefreshRequired) {
-            inventoryRefreshRequired = false;
-            getDeviceApps(setUnlockApps, false);
-        } else if (appsUnlock.isEmpty()) {
-            getDeviceApps(setUnlockApps);
-        } else {
-            syncAppsWithSelectedChips();
-            mAdapter.notifyDataSetChanged();
+        if (refreshOnNextEntry || inventoryRefreshRequired) {
+            refreshOnNextEntry = false;
+            getDeviceApps(setUnlockApps, appsUnlock.isEmpty());
         }
 
         executor.submit("UnlockTorAppsFragment verifier", () -> {
@@ -288,50 +293,71 @@ public class UnlockTorAppsFragment extends Fragment
     public void onStop() {
         super.onStop();
 
+        if (getActivity() != null && !getActivity().isChangingConfigurations()) {
+            refreshOnNextEntry = true;
+        }
+
         Context context = getActivity();
 
         if (context == null || !appsListComplete) {
             return;
         }
 
+        App.getInstance().getDaggerComponent().getInstalledAppsPolicy().get()
+                .saveSelections(() -> saveAppSelections(context));
+    }
+
+    private void saveAppSelections(Context context) {
         if (savedAppsUnlockWhenSearch != null) {
             appsUnlock.clear();
             appsUnlock.addAll(savedAppsUnlockWhenSearch);
         }
 
-        Set<String> setTorifyUidToSave = new HashSet<>();
-        Set<String> setDirectUdpUidToSave = new HashSet<>();
-        Set<String> setBypassVpnAppsToSave = new HashSet<>();
-        for (int i = 0; i < appsUnlock.size(); i++) {
-            TorAppData app = appsUnlock.get(i);
-            if (app.getTorifyApp()) {
-                setTorifyUidToSave.add(String.valueOf(app.getUid()));
+        Set<String> currentTorify = preferenceRepository.get().getStringSetPreference(unlockAppsStr);
+        Set<String> currentDirectUdp = preferenceRepository.get().getStringSetPreference(APPS_DIRECT_UDP);
+        Set<String> currentBypass = preferenceRepository.get().getStringSetPreference(APPS_BYPASS_VPN);
+        Set<String> setTorifyUidToSave = new HashSet<>(currentTorify);
+        Set<String> setDirectUdpUidToSave = new HashSet<>(currentDirectUdp);
+        Set<String> setBypassVpnAppsToSave = new HashSet<>(currentBypass);
+        Rule.Inventory.Scan cached = appInventory.getCachedApplications(context);
+        Map<Integer, ApplicationData> owners = new HashMap<>();
+        if (cached != null) {
+            for (ApplicationData app : cached.apps) {
+                owners.put(app.getUid(), app);
             }
-            if (setDirectUdpApps != null && app.getDirectUdp()) {
-                setDirectUdpUidToSave.add(String.valueOf(app.getUid()));
+        }
+        for (TorAppData app : appsUnlock) {
+            ApplicationData owner = owners.get(app.getUid());
+            if (cached != null && (owner == null || Collections.disjoint(owner.getPackages(), app.getPackages()))) {
+                continue;
             }
-            if (setVpnBypassApps != null && app.getExcludeFromAll()) {
-                setBypassVpnAppsToSave.add(app.getPack());
+            String uid = String.valueOf(app.getUid());
+            updateSelection(setTorifyUidToSave, uid, app.getTorifyApp(), setUnlockApps);
+            if (setDirectUdpApps != null) {
+                updateSelection(setDirectUdpUidToSave, uid, app.getDirectUdp(), setDirectUdpApps);
+            }
+            if (setVpnBypassApps != null) {
+                updateSelection(setBypassVpnAppsToSave, app.getPack(), app.getExcludeFromAll(), setVpnBypassApps);
             }
         }
 
         boolean settingsChanged = false;
 
-        if (!setTorifyUidToSave.equals(setUnlockApps)) {
+        if (!setTorifyUidToSave.equals(currentTorify)) {
             preferenceRepository.get().setStringSetPreference(unlockAppsStr, setTorifyUidToSave);
             setUnlockApps.clear();
             setUnlockApps.addAll(setTorifyUidToSave);
             settingsChanged = true;
         }
 
-        if (setDirectUdpApps != null && !setDirectUdpUidToSave.equals(setDirectUdpApps)) {
+        if (setDirectUdpApps != null && !setDirectUdpUidToSave.equals(currentDirectUdp)) {
             preferenceRepository.get().setStringSetPreference(APPS_DIRECT_UDP, setDirectUdpUidToSave);
             setDirectUdpApps.clear();
             setDirectUdpApps.addAll(setDirectUdpUidToSave);
             settingsChanged = true;
         }
 
-        if (setVpnBypassApps != null && !setBypassVpnAppsToSave.equals(setVpnBypassApps)) {
+        if (setVpnBypassApps != null && !setBypassVpnAppsToSave.equals(currentBypass)) {
             preferenceRepository.get().setStringSetPreference(APPS_BYPASS_VPN, setBypassVpnAppsToSave);
             setVpnBypassApps.clear();
             setVpnBypassApps.addAll(setBypassVpnAppsToSave);
@@ -352,10 +378,26 @@ public class UnlockTorAppsFragment extends Fragment
         }
     }
 
+    private static void updateSelection(Set<String> updated, String key, boolean selected, Set<String> baseline) {
+        if (selected != baseline.contains(key)) {
+            if (selected) {
+                updated.add(key);
+            } else {
+                updated.remove(key);
+            }
+        }
+    }
+
     @Override
     public void onDestroyView() {
         super.onDestroyView();
 
+        if (mAdapter != null) {
+            mAdapter.close();
+        }
+        if (rvListTorApps != null) {
+            rvListTorApps.setAdapter(null);
+        }
         chipTorAppsUser = null;
         chipTorAppsSystem = null;
         chipTorAppsAll = null;
@@ -551,6 +593,7 @@ public class UnlockTorAppsFragment extends Fragment
             }
 
             TorAppData torAppData = createTorAppData(application);
+            torAppData.setTorifyApp(setUnlockApps.contains(String.valueOf(application.getUid())));
             appsUnlock.add(0, torAppData);
             mAdapter.notifyItemInserted(0);
             rvListTorApps.scrollToPosition(0);
@@ -574,10 +617,10 @@ public class UnlockTorAppsFragment extends Fragment
 
     private void getDeviceApps(final Set<String> savedUnlockApps, boolean initialLoading) {
 
-        if (!initialLoading && refreshTask != null) {
-            refreshTask.cancel(new CancellationException());
+        if (task != null && task.isActive() || refreshTask != null && refreshTask.isActive()) {
+            return;
         }
-        Set<String> activeApps = new HashSet<>(savedUnlockApps);
+        inventoryRefreshRequired = false;
         Job submitted = executor.submit("UnlockTorAppsFragment getDeviceApps", () -> {
             try {
 
@@ -598,27 +641,27 @@ public class UnlockTorAppsFragment extends Fragment
                         appsListComplete = false;
                     }
 
-                    InstalledApplicationsManager.Builder builder = new InstalledApplicationsManager.Builder()
-                            .activeApps(activeApps)
-                            .setIconRequired();
-                    if (initialLoading) {
-                        builder.setOnAppAddListener(this);
+                    Rule.Inventory.Scan cached = initialLoading
+                            ? appInventory.getCachedApplications(App.getInstance()) : null;
+                    if (cached != null) {
+                        handler.get().post(() -> {
+                            if (!destroyed) {
+                                applyInstalledApps(cached.apps, true);
+                            }
+                        });
                     }
-                    InstalledApplicationsManager manager = builder.build();
-                    List<ApplicationData> installedApps = manager.getInstalledApps();
-                    if (!initialLoading && (installedApps.isEmpty() || !manager.isInventoryComplete())) {
+                    Rule.Inventory.Scan scan = appInventory.refreshApplications(App.getInstance(),
+                            initialLoading && cached == null ? this : null);
+                    if (!scan.complete) {
                         return null;
                     }
-
-                    boolean showAllApps = defaultPreferences.get().getBoolean(FIREWALL_SHOWS_ALL_APPS, false);
-                    if (!showAllApps) {
-                        installedApps = filterUserAppsWithoutInternetPermission(installedApps);
-                    }
-
-                    List<ApplicationData> result = installedApps;
+                    List<ApplicationData> result = scan.apps;
                     handler.get().post(() -> {
                         if (!destroyed) {
-                            applyInstalledApps(result, initialLoading);
+                            applyInstalledApps(result, false);
+                            if (mAdapter != null) {
+                                mAdapter.refreshIcons();
+                            }
                         }
                     });
 
@@ -639,11 +682,28 @@ public class UnlockTorAppsFragment extends Fragment
         } else {
             refreshTask = submitted;
         }
+        submitted.invokeOnCompletion(cause -> {
+            handler.get().post(() -> {
+                if (pbTorApp != null) {
+                    pbTorApp.setIndeterminate(false);
+                    pbTorApp.setVisibility(View.GONE);
+                }
+                if (!destroyed && inventoryRefreshRequired && isResumed()) {
+                    getDeviceApps(setUnlockApps, false);
+                }
+            });
+            return kotlin.Unit.INSTANCE;
+        });
 
     }
 
     private void applyInstalledApps(List<ApplicationData> installedApps, boolean initialLoading) {
         // Commit on the main thread so filtering, edits and onStop see a complete snapshot.
+        if (!defaultPreferences.get().getBoolean(FIREWALL_SHOWS_ALL_APPS, false)) {
+            installedApps = filterUserAppsWithoutInternetPermission(installedApps);
+        }
+        android.os.Parcelable scroll = rvListTorApps != null && rvListTorApps.getLayoutManager() != null
+                ? rvListTorApps.getLayoutManager().onSaveInstanceState() : null;
         Map<Integer, TorAppData> previous = new HashMap<>();
         if (!initialLoading) {
             List<TorAppData> existing = savedAppsUnlockWhenSearch == null
@@ -652,19 +712,51 @@ public class UnlockTorAppsFragment extends Fragment
                 previous.put(app.getUid(), app);
             }
         }
+        PreferenceRepository preferences = preferenceRepository.get();
+        Set<String> currentUnlock = preferences.getStringSetPreference(unlockAppsStr);
+        Set<String> currentDirect = setDirectUdpApps == null ? null
+                : preferences.getStringSetPreference(APPS_DIRECT_UDP);
+        Set<String> currentBypass = setVpnBypassApps == null ? null
+                : preferences.getStringSetPreference(APPS_BYPASS_VPN);
         List<TorAppData> replacement = new ArrayList<>(installedApps.size());
+        boolean changed = previous.size() != installedApps.size();
         for (ApplicationData data : installedApps) {
-            TorAppData app = previous.get(data.getUid());
-            if (app == null) {
-                app = createTorAppData(data);
-            } else if (app.getArchived() != data.getArchived() || app.getDisabled() != data.getDisabled()) {
-                TorAppData updated = createTorAppData(data);
-                updated.setTorifyApp(app.getTorifyApp());
-                updated.setDirectUdp(app.getDirectUdp());
-                updated.setExcludeFromAll(app.getExcludeFromAll());
-                app = updated;
+            TorAppData old = previous.get(data.getUid());
+            if (old != null && Collections.disjoint(old.getPackages(), data.getPackages())) {
+                old = null;
             }
-            replacement.add(app);
+            String uid = String.valueOf(data.getUid());
+            TorAppData app = createTorAppData(data);
+            app.setTorifyApp(mergeSelection(old == null ? null : old.getTorifyApp(),
+                    setUnlockApps.contains(uid), currentUnlock.contains(uid)));
+            if (currentDirect != null) {
+                app.setDirectUdp(mergeSelection(old == null ? null : old.getDirectUdp(),
+                        setDirectUdpApps.contains(uid), currentDirect.contains(uid)));
+            }
+            if (currentBypass != null) {
+                app.setExcludeFromAll(mergeSelection(old == null ? null : old.getExcludeFromAll(),
+                        setVpnBypassApps.contains(data.getPack()), currentBypass.contains(data.getPack())));
+            }
+            if (old != null && old.getPack().equals(data.getPack())
+                    && old.getNames().equals(data.getNames()) && old.getPackages().equals(data.getPackages())
+                    && old.getSystem() == data.getSystem()
+                    && old.getHasInternetPermission() == data.getHasInternetPermission()
+                    && old.getDisabled() == data.getDisabled() && old.getArchived() == data.getArchived()
+                    && old.getUser() == data.getUser()
+                    && old.getTorifyApp() == app.getTorifyApp() && old.getDirectUdp() == app.getDirectUdp()
+                    && old.getExcludeFromAll() == app.getExcludeFromAll()) {
+                replacement.add(old);
+            } else {
+                replacement.add(app);
+                changed = true;
+            }
+        }
+        setUnlockApps = currentUnlock;
+        setDirectUdpApps = currentDirect;
+        setVpnBypassApps = currentBypass;
+        appsListComplete = true;
+        if (!changed && !initialLoading) {
+            return;
         }
         appsUnlock.clear();
         appsUnlock.addAll(replacement);
@@ -679,7 +771,14 @@ public class UnlockTorAppsFragment extends Fragment
                 searchApps(searchText);
             }
             mAdapter.notifyDataSetChanged();
+            if (scroll != null && rvListTorApps.getLayoutManager() != null) {
+                rvListTorApps.getLayoutManager().onRestoreInstanceState(scroll);
+            }
         }
+    }
+
+    private static boolean mergeSelection(Boolean edited, boolean previous, boolean current) {
+        return edited != null && edited != previous ? edited : current;
     }
 
     private void syncAppsWithSelectedChips() {

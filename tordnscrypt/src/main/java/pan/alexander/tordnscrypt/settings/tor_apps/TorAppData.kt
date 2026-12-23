@@ -19,7 +19,6 @@
 
 package pan.alexander.tordnscrypt.settings.tor_apps
 
-import android.graphics.drawable.Drawable
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import java.util.ArrayList
@@ -30,7 +29,6 @@ data class TorAppData(
     val names: Set<String>,
     val pack: String,
     val uid: Int,
-    val icon: Drawable?,
     val system: Boolean,
     val disabled: Boolean = false,
     val archived: Boolean,
@@ -38,7 +36,8 @@ data class TorAppData(
     val hasInternetPermission: Boolean,
     var torifyApp: Boolean,
     var directUdp: Boolean,
-    var excludeFromAll: Boolean
+    var excludeFromAll: Boolean,
+    val packages: Set<String> = setOf(pack)
 ) {
 
     override fun equals(other: Any?): Boolean {
@@ -100,7 +99,6 @@ data class TorAppData(
                 names = names,
                 pack = pack,
                 uid = uid,
-                icon = icon,
                 system = system,
                 archived = archived,
                 disabled = disabled,
@@ -108,7 +106,8 @@ data class TorAppData(
                 hasInternetPermission = hasInternetPermission,
                 torifyApp = active,
                 directUdp = false,
-                excludeFromAll = false
+                excludeFromAll = false,
+                packages = packages.toSet()
             )
 
         private fun <T> sortListBy(list: CopyOnWriteArrayList<T>?, comparator: Comparator<T>) {

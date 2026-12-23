@@ -52,13 +52,16 @@ import com.google.android.material.chip.Chip;
 import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.Utils;
+import pan.alexander.tordnscrypt.utils.apps.AppIconLoader;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 
 class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHolder> {
     UnlockTorAppsFragment fragment;
+    private final AppIconLoader icons;
 
     TorAppsAdapter(UnlockTorAppsFragment fragment) {
         this.fragment = fragment;
+        icons = new AppIconLoader(fragment.requireContext());
     }
 
     @NonNull
@@ -81,6 +84,46 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
     @Override
     public void onBindViewHolder(@NonNull TorAppsViewHolder torAppsViewHolder, int position) {
         torAppsViewHolder.bind(position);
+    }
+
+    @Override
+    public void onViewRecycled(@NonNull TorAppsViewHolder holder) {
+        icons.clear(holder.imgTorApp);
+        super.onViewRecycled(holder);
+    }
+
+    @Override
+    public void onViewDetachedFromWindow(@NonNull TorAppsViewHolder holder) {
+        icons.clear(holder.imgTorApp);
+        super.onViewDetachedFromWindow(holder);
+    }
+
+    @Override
+    public void onViewAttachedToWindow(@NonNull TorAppsViewHolder holder) {
+        super.onViewAttachedToWindow(holder);
+        int position = holder.getBindingAdapterPosition();
+        if (position != NO_POSITION) {
+            holder.bindIcon(getItem(position));
+        }
+    }
+
+    void close() {
+        icons.close();
+    }
+
+    void refreshIcons() {
+        icons.clearCache();
+        RecyclerView list = fragment.rvListTorApps;
+        if (list == null) {
+            return;
+        }
+        for (int index = 0; index < list.getChildCount(); index++) {
+            TorAppsViewHolder holder = (TorAppsViewHolder) list.getChildViewHolder(list.getChildAt(index));
+            int position = holder.getBindingAdapterPosition();
+            if (position != NO_POSITION) {
+                holder.bindIcon(getItem(position));
+            }
+        }
     }
 
     @Override
@@ -176,7 +219,7 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
             } else {
                 tvTorAppName.setTextColor(ContextCompat.getColor(context, R.color.textModuleStatusColorStopped));
             }
-            imgTorApp.setImageDrawable(app.getIcon());
+            bindIcon(app);
             if (app.getExcludeFromAll()) {
                 tvExcludedEntirely.setVisibility(VISIBLE);
             } else {
@@ -247,6 +290,14 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
                 if (isRootMode()) {
                     chipTorAppExcludeFromAll.setVisibility(GONE);
                 }
+            }
+        }
+
+        private void bindIcon(TorAppData app) {
+            if (itemView.isAttachedToWindow()) {
+                icons.load(imgTorApp, app.getPack(), app.getUid());
+            } else {
+                icons.clear(imgTorApp);
             }
         }
 

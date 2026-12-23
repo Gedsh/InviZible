@@ -87,7 +87,7 @@ public final class CrossUserPermissionDeviceTest {
         boolean update = rulesUpdateRequested(modules);
         ViewModelStore store = new ViewModelStore();
         FirewallViewModel model = new FirewallViewModel(app.getDaggerComponent().getPreferenceRepository(),
-                Dispatchers.getDefault(), app.getDaggerComponent().getPathVars());
+                Dispatchers.getDefault(), app.getDaggerComponent().getPathVars(), app.getDaggerComponent().getAppInventory());
         CountDownLatch changed = new CountDownLatch(1), ready = new CountDownLatch(1);
         AtomicInteger notifications = new AtomicInteger();
         LocalBroadcastManager broadcasts = LocalBroadcastManager.getInstance(context);
