@@ -43,11 +43,11 @@
     <string name="message_no_root_used">Du kannst InviZible Pro entweder im lokalen VPN-Modus benutzen, als eigenen Proxy für lokale Applikationen oder lokale VPN-Features im Proxy-Modus nutzen.</string>
     <string name="message_no_root_used_kitkat">Du kannst InviZible Pro entweder als eigenen Proxy für lokale Applikationen oder lokale VPN-Features im Proxy-Modus nutzen.</string>
     <string name="write_file_error">"Fehler beim Speichern der Datei!"</string>
-    <string name="drawer_menu_commonSettings">"Allgemeine Einstellungen"</string>
+    <string name="drawer_menu_commonSettings">Allgemeine Einstellungen</string>
     <string name="drawer_menu_DNSSettings">DNSCrypt-Einstellungen</string>
     <string name="drawer_menu_TorSettings">Tor-Einstellungen</string>
     <string name="drawer_menu_I2PDSettings">I2P-Einstellungen</string>
-    <string name="drawer_menu_fastSettings">"Schnelleinstellungen"</string>
+    <string name="drawer_menu_fastSettings">Schnelleinstellungen</string>
     <string name="drawer_menu_backup">"Sichern &amp; Wiederherstellen"</string>
     <string name="drawer_menu_about">"Über"</string>
     <string name="drawer_menu_help">"Logs"</string>
@@ -96,7 +96,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">Deine neuen Brücken von bridges.torproject.org:</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Speichern"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">Schließen</string>
-    <string name="pref_fast_unlock_host_wrong">"Falscher Hostname!"</string>
+    <string name="pref_fast_unlock_host_wrong">Ungültige Adresse</string>
     <string name="pref_fast_theme">Thema auswählen</string>
     <string name="pref_fast_language">Sprache auswählen</string>
     <string name="pref_fast_block_http">"HTTP blockieren"</string>
@@ -557,6 +557,9 @@
     <string name="helper_tor_check_proxy">Du hast den Socks5-Proxy aktiviert, aber der Proxy scheint nicht zu laufen. Bitte überprüfe deine Einstellungen!</string>
     <string name="pref_fast_block_lan_with_free_wifi">Blockiere LAN in öffentlichen Netzwerken</string>
     <string name="pref_fast_block_lan_with_free_wifi_summ">Verweigere die Verbindung zum LAN, wenn ein Captive Portal erkannt wurde</string>
-    <string name="pref_common_fast_network_switching">Schnelles Netzwerk Wechseln</string>
-    <string name="pref_common_fast_network_switching_summ">Lassen WLAN und mobile Daten für einen schnelleren Wechsel zwischen Netzwerken eingeschaltet</string>
+    <string name="pref_common_fast_network_switching">Schneller Netzwerkwechsel</string>
+    <string name="pref_common_fast_network_switching_summ">Lasse WLAN und mobile Daten eingeschaltet, um schneller zwischen Netzwerken wechseln zu können</string>
+    <string name="tvConnectionLogIdle">Echtzeit-Log. Es werden keinerlei Daten gespeichert.</string>
+    <string name="firewall_excluded">Gänzlich ausgeschlossen</string>
+    <string name="pref_fast_no_addresses_found">Keine Adressen gefunden</string>
 </resources>
