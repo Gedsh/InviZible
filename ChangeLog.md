@@ -1569,3 +1569,12 @@
 * Improved UX for the Excluded Sites and Excluded Apps features.
 * Updated Spanish, Italian and Persian translation.
 * Multiple fixes and optimizations.
+
+**InviZible Pro beta 2.8.0**
+* Updated DNSCrypt to version 2.1.22.
+* Added a separate tab for the Live log in portrait orientation.
+* Added destination and decision icons to the Live Log for VPN mode.
+* Implemented support for satelite networks.
+* Fixed using hotspot with Tor and Purple I2P.
+* Updated English, Spanish and Italian translation.
+* Multiple fixes and optimizations.
