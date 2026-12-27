@@ -17,13 +17,17 @@ import android.view.Window;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentPresenter;
 import pan.alexander.tordnscrypt.dnscrypt_fragment.DNSCryptFragmentView;
 import pan.alexander.tordnscrypt.domain.connection_records.ConnectionLogRecordsInteractor;
+import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentPresenter;
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentView;
 import pan.alexander.tordnscrypt.modules.ModulesAux;
@@ -42,6 +46,7 @@ public final class PresenterLogRecoveryTest {
 
     private static final class TestActivity extends MainActivity {
         int menuRefreshes;
+        final List<String> moduleActions = new ArrayList<>();
         boolean identityVisible;
         private final Window window;
         TestActivity(Context context) {
@@ -50,8 +55,14 @@ public final class PresenterLogRecoveryTest {
         }
         @Override public Window getWindow() { return window; }
         @Override public Object getSystemService(String name) { return getBaseContext().getSystemService(name); }
-        @Override public ComponentName startService(Intent intent) { return null; }
-        @Override public ComponentName startForegroundService(Intent intent) { return null; }
+        @Override public ComponentName startService(Intent intent) {
+            moduleActions.add(intent.getAction());
+            return null;
+        }
+        @Override public ComponentName startForegroundService(Intent intent) {
+            moduleActions.add(intent.getAction());
+            return null;
+        }
         @Override public void invalidateMenu() {
             menuRefreshes++;
             MenuItem item = (MenuItem) Proxy.newProxyInstance(MenuItem.class.getClassLoader(),
@@ -92,6 +103,9 @@ public final class PresenterLogRecoveryTest {
         final SharedPreferences preferences;
         int stoppedUpdates;
         int renderedLogs;
+        int statusText;
+        boolean indeterminate;
+        boolean startButtonEnabled;
         final TestActivity menuActivity;
 
         Fixture(int kind) {
@@ -110,23 +124,40 @@ public final class PresenterLogRecoveryTest {
             if (kind == 0) {
                 DNSCryptFragmentPresenter p = new DNSCryptFragmentPresenter(view(DNSCryptFragmentView.class, activity[0])) {
                     @Override public boolean isDNSCryptInstalled() { return true; }
-                    @Override public void setDnsCryptStopped() { stoppedUpdates++; }
+                    @Override public void setDnsCryptStopped() {
+                        stoppedUpdates++;
+                        super.setDnsCryptStopped();
+                    }
                 };
                 p.dnsCryptInteractor = () -> interactor(DNSCryptInteractorInterface.class);
                 p.connectionRecordsInteractor = () -> interactor(ConnectionLogRecordsInteractor.class);
                 p.defaultPreferences = () -> preferences;
+                p.preferenceRepository = () -> (PreferenceRepository) Proxy.newProxyInstance(
+                        PreferenceRepository.class.getClassLoader(), new Class[]{PreferenceRepository.class},
+                        (proxy, method, args) -> {
+                            if (method.getName().equals("getBoolPreference")) {
+                                return true;
+                            }
+                            throw new AssertionError(method.getName());
+                        });
                 presenter = p; presenterClass = DNSCryptFragmentPresenter.class;
             } else if (kind == 1) {
                 TorFragmentPresenter p = new TorFragmentPresenter(view(TorFragmentView.class, activity[0])) {
                     @Override public boolean isTorInstalled() { return true; }
-                    @Override public void setTorStopped() { stoppedUpdates++; }
+                    @Override public void setTorStopped() {
+                        stoppedUpdates++;
+                        super.setTorStopped();
+                    }
                 };
                 p.torInteractor = () -> interactor(TorInteractorInterface.class);
                 presenter = p; presenterClass = TorFragmentPresenter.class;
             } else {
                 ITPDFragmentPresenter p = new ITPDFragmentPresenter(view(ITPDFragmentView.class, activity[0])) {
                     @Override public boolean isITPDInstalled() { return true; }
-                    @Override public void setITPDStopped() { stoppedUpdates++; }
+                    @Override public void setITPDStopped() {
+                        stoppedUpdates++;
+                        super.setITPDStopped();
+                    }
                 };
                 p.itpdInteractor = () -> interactor(ITPDInteractorInterface.class);
                 presenter = p; presenterClass = ITPDFragmentPresenter.class;
@@ -141,6 +172,19 @@ public final class PresenterLogRecoveryTest {
             return type.cast(Proxy.newProxyInstance(type.getClassLoader(), new Class[]{type},
                     (proxy, method, args) -> {
                         if (method.getName().equals("getFragmentActivity")) return activity;
+                        if (method.getName().equals("setDNSCryptStatus")
+                                || method.getName().equals("setTorStatus")
+                                || method.getName().equals("setITPDStatus")) {
+                            if (args[0] instanceof Integer) {
+                                statusText = (Integer) args[0];
+                            }
+                        }
+                        if (method.getName().endsWith("ProgressBarIndeterminate")) {
+                            indeterminate = (Boolean) args[0];
+                        }
+                        if (method.getName().endsWith("StartButtonEnabled")) {
+                            startButtonEnabled = (Boolean) args[0];
+                        }
                         if ((method.getName().equals("setDNSCryptLogViewText")
                                 || method.getName().equals("setTorLogViewText")
                                 || method.getName().equals("setITPDInfoLogText"))
@@ -188,6 +232,22 @@ public final class PresenterLogRecoveryTest {
 
         void assertSubscribed() { assertEquals(kind == 2 ? 2 : 1, subscriptions.size()); }
 
+        int startingText() {
+            return kind == 0 ? R.string.tvDNSStarting : kind == 1 ? R.string.tvTorStarting : R.string.tvITPDStarting;
+        }
+
+        int stoppingText() {
+            return kind == 0 ? R.string.tvDNSStopping : kind == 1 ? R.string.tvTorStopping : R.string.tvITPDStopping;
+        }
+
+        int stoppedText() {
+            return kind == 0 ? R.string.tvDNSStop : kind == 1 ? R.string.tvTorStop : R.string.tvITPDStop;
+        }
+
+        String stopAction() {
+            return "pan.alexander.tordnscrypt.action.STOP_" + (kind == 0 ? "DNSCRYPT" : kind == 1 ? "TOR" : "ITPD");
+        }
+
         @Override public void close() {
             invoke("onStop");
             assertTrue(subscriptions.isEmpty());
@@ -197,6 +257,156 @@ public final class PresenterLogRecoveryTest {
             ModulesAux.saveDNSCryptStateRunning(savedDns); ModulesAux.saveTorStateRunning(savedTor);
             ModulesAux.saveITPDStateRunning(savedItpd);
             assertTrue(preferences.edit().clear().commit());
+        }
+    }
+
+    @Test public void stopBeforeFirstLogUpdateClearsInitialActiveDisplay() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState initial : new ModuleState[]{STARTING, RUNNING, RESTARTING, STOPPING}) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.state(initial);
+                    f.invoke("onStart");
+                    assertEquals(initial == STOPPING ? f.stoppingText() : f.startingText(), f.statusText);
+                    assertTrue(f.indeterminate);
+                    f.state(STOPPED);
+                    f.emptyUpdate();
+                    assertEquals(1, f.stoppedUpdates);
+                    assertEquals(f.stoppedText(), f.statusText);
+                    assertFalse(f.indeterminate);
+                    f.emptyUpdate();
+                    assertEquals("Stable stop must be handled once", 1, f.stoppedUpdates);
+                }
+            }
+        }
+    }
+
+    @Test public void delayedStartAcknowledgementDoesNotRestoreStoppedDisplay() throws Exception {
+        for (int kind = 0; kind < 3; kind++) {
+            try (Fixture f = new Fixture(kind)) {
+                f.invoke("onStart");
+                if (kind == 2) {
+                    java.lang.reflect.Field root = ITPDFragmentPresenter.class.getDeclaredField("runI2PDWithRoot");
+                    root.setAccessible(true);
+                    root.setBoolean(f.presenter, true);
+                }
+                f.status.setDnsCryptReady(true);
+                f.status.setTorReady(true);
+                boolean updating = f.status.isContextUIDUpdateRequested();
+                try {
+                    f.status.setContextUIDUpdateRequested(false);
+                    f.invoke("startButtonOnClick");
+                } finally {
+                    f.status.setContextUIDUpdateRequested(updating);
+                }
+                assertEquals(Collections.singletonList(f.stopAction().replace(".STOP_", ".START_")),
+                        f.menuActivity.moduleActions);
+                assertEquals(f.startingText(), f.statusText);
+                assertTrue(f.indeterminate);
+                f.emptyUpdate();
+                assertEquals(f.startingText(), f.statusText);
+                assertTrue(f.indeterminate);
+                assertEquals(1, f.stoppedUpdates);
+                f.state(STARTING);
+                f.emptyUpdate();
+                f.invoke("stopButtonOnClick");
+                f.state(STOPPED);
+                f.emptyUpdate();
+                assertEquals(f.stoppedText(), f.statusText);
+                assertFalse(f.indeterminate);
+            }
+        }
+    }
+
+    @Test public void explicitStopNeverSendsAStartCommand() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState initial : ModuleState.values()) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.state(initial);
+                    f.invoke("onStart");
+                    boolean updating = f.status.isContextUIDUpdateRequested();
+                    try {
+                        f.status.setContextUIDUpdateRequested(true);
+                        f.invoke("stopButtonOnClick");
+                    } finally {
+                        f.status.setContextUIDUpdateRequested(updating);
+                    }
+                    if (initial == STOPPED || initial == STOPPING) {
+                        assertTrue(f.menuActivity.moduleActions.isEmpty());
+                    } else {
+                        assertEquals(Collections.singletonList(f.stopAction()), f.menuActivity.moduleActions);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void toggleStopsActiveAndTransitionalModules() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState initial : new ModuleState[]{STARTING, RUNNING, RESTARTING, STOPPING}) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.state(initial);
+                    f.invoke("onStart");
+                    f.invoke("startButtonOnClick");
+                    if (initial == STOPPING) {
+                        assertTrue(f.menuActivity.moduleActions.isEmpty());
+                    } else {
+                        assertEquals(Collections.singletonList(f.stopAction()), f.menuActivity.moduleActions);
+                    }
+                    assertEquals(f.stoppingText(), f.statusText);
+                    assertTrue(f.indeterminate);
+                    f.state(STOPPED);
+                    f.emptyUpdate();
+                    assertEquals(f.stoppedText(), f.statusText);
+                    assertFalse(f.indeterminate);
+                }
+            }
+        }
+    }
+
+    @Test public void delayedStopAcknowledgementPreservesStoppingDisplay() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState initial : new ModuleState[]{RUNNING, STARTING, RESTARTING, STOPPING}) {
+                for (boolean beforeFirstUpdate : new boolean[]{false, true}) {
+                    try (Fixture f = new Fixture(kind)) {
+                        f.state(initial);
+                        f.status.setDnsCryptReady(true);
+                        f.status.setTorReady(true);
+                        f.status.setItpdReady(true);
+                        f.invoke("onStart");
+                        if (!beforeFirstUpdate) {
+                            f.emptyUpdate();
+                        }
+                        f.invoke("stopButtonOnClick");
+                        f.emptyUpdate();
+                        f.emptyUpdate();
+                        assertEquals(f.stoppingText(), f.statusText);
+                        assertTrue(f.indeterminate);
+                        assertFalse(f.startButtonEnabled);
+                        f.state(STOPPING);
+                        f.emptyUpdate();
+                        assertEquals(f.stoppingText(), f.statusText);
+                        f.state(STOPPED);
+                        f.emptyUpdate();
+                        assertEquals(f.stoppedText(), f.statusText);
+                        assertFalse(f.indeterminate);
+                        assertTrue(f.startButtonEnabled);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void explicitStopAfterExitReconcilesTheDisplayWithoutRestarting() {
+        for (int kind = 0; kind < 3; kind++) {
+            try (Fixture f = new Fixture(kind)) {
+                f.state(RUNNING);
+                f.invoke("onStart");
+                f.state(STOPPED);
+                f.invoke("stopButtonOnClick");
+                assertTrue(f.menuActivity.moduleActions.isEmpty());
+                assertEquals(f.stoppedText(), f.statusText);
+                assertFalse(f.indeterminate);
+            }
         }
     }
 

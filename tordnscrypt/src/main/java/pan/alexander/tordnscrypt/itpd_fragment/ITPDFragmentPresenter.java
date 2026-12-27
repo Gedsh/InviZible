@@ -91,6 +91,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
     private String appDataDir;
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
     private ModuleState fixedModuleState = STOPPED;
+    private boolean stateRefreshPending;
     private volatile boolean itpdLogAutoScroll = true;
     private ScaleGestureDetector scaleGestureDetector;
 
@@ -124,6 +125,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
             setITPDInstalled(true);
 
             ModuleState currentModuleState = modulesStatus.getItpdState();
+            stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
             if (currentModuleState == RUNNING || ModulesAux.isITPDSavedStateRunning()) {
 
@@ -170,6 +172,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
             stopDisplayLog();
 
             fixedModuleState = STOPPED;
+            stateRefreshPending = false;
             itpdLogAutoScroll = true;
             scaleGestureDetector = null;
             previousLastLinesLength = 0;
@@ -276,7 +279,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
 
         ModuleState currentModuleState = modulesStatus.getItpdState();
 
-        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -324,6 +327,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
         }
 
         fixedModuleState = currentModuleState;
+        stateRefreshPending = false;
     }
 
 
@@ -381,34 +385,51 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
             return;
         }
 
-        setITPDStartButtonEnabled(false);
-
-        if (modulesStatus.getItpdState() != RUNNING) {
-
-            if (modulesStatus.isContextUIDUpdateRequested()
-                    || modulesStatus.getItpdState() == UNDEFINED) {
-                Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
-                setITPDStartButtonEnabled(true);
-                return;
-            }
-
-            copyCertificatesNoRootMethod();
-
-            setITPDStarting();
-
-            runITPD();
-
-            displayLog();
-        } else if (modulesStatus.getItpdState() == RUNNING) {
-
-            setITPDStopping();
-
-            stopITPD();
-
-            FileShortener.shortenTooTooLongFile(appDataDir + "/logs/i2pd.log");
+        ModuleState state = modulesStatus.getItpdState();
+        if (state != STOPPED && state != FAULT && state != UNDEFINED) {
+            stopButtonOnClick();
+            return;
         }
 
+        setITPDStartButtonEnabled(false);
+        if (modulesStatus.isContextUIDUpdateRequested() || state == UNDEFINED) {
+            Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
+            setITPDStartButtonEnabled(true);
+            return;
+        }
+
+        copyCertificatesNoRootMethod();
+        setITPDStarting();
+        runITPD();
+        displayLog();
         setITPDProgressBarIndeterminate(true);
+    }
+
+    public void stopButtonOnClick() {
+        if (!isActive()) {
+            return;
+        }
+        Activity activity = view.getFragmentActivity();
+        if (activity instanceof MainActivity && ((MainActivity) activity).childLockActive) {
+            Toast.makeText(activity, activity.getText(R.string.action_mode_dialog_locked), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        ModuleState state = modulesStatus.getItpdState();
+        if (state == STOPPED) {
+            refreshITPDState();
+            return;
+        }
+
+        fixedModuleState = state;
+        stateRefreshPending = false;
+        setITPDStartButtonEnabled(false);
+        setITPDStopping();
+        setITPDProgressBarIndeterminate(true);
+        if (state != STOPPING) {
+            stopITPD();
+            FileShortener.shortenTooTooLongFile(appDataDir + "/logs/i2pd.log");
+        }
     }
 
     private void runITPD() {

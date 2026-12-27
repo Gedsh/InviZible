@@ -91,6 +91,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
     private DNSCryptFragmentView view;
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
     private ModuleState fixedModuleState = STOPPED;
+    private boolean stateRefreshPending;
     private volatile boolean dnsCryptLogAutoScroll = true;
 
     private volatile LogDataModel savedLogData;
@@ -119,6 +120,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             setDNSCryptInstalled(true);
 
             ModuleState currentModuleState = modulesStatus.getDnsCryptState();
+            stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
             if (currentModuleState == RUNNING || ModulesAux.isDnsCryptSavedStateRunning()) {
 
@@ -178,6 +180,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
             dnsCryptLogAutoScroll = true;
             fixedModuleState = STOPPED;
+            stateRefreshPending = false;
             savedLogData = null;
             displayedLines = "";
             fixedDNSCryptReady = false;
@@ -432,7 +435,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
 
         ModuleState currentModuleState = modulesStatus.getDnsCryptState();
 
-        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -485,6 +488,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         }
 
         fixedModuleState = currentModuleState;
+        stateRefreshPending = false;
     }
 
     private void setDNSCryptStoppedBySystem() {
@@ -557,31 +561,50 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         }
 
 
-        setDNSCryptStartButtonEnabled(false);
-
-
-        if (modulesStatus.getDnsCryptState() != RUNNING) {
-
-            if (modulesStatus.isContextUIDUpdateRequested()
-                    || modulesStatus.getDnsCryptState() == UNDEFINED) {
-                Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
-                setDNSCryptStartButtonEnabled(true);
-                return;
-            }
-
-            setDnsCryptStarting();
-
-            runDNSCrypt();
-
-            displayLog();
-
-            showIgnoreRestrictionsDialog();
-        } else if (modulesStatus.getDnsCryptState() == RUNNING) {
-            setDnsCryptStopping();
-            stopDNSCrypt();
+        ModuleState state = modulesStatus.getDnsCryptState();
+        if (state != STOPPED && state != FAULT && state != UNDEFINED) {
+            stopButtonOnClick();
+            return;
         }
 
+        setDNSCryptStartButtonEnabled(false);
+        if (modulesStatus.isContextUIDUpdateRequested() || state == UNDEFINED) {
+            Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
+            setDNSCryptStartButtonEnabled(true);
+            return;
+        }
+
+        setDnsCryptStarting();
+        runDNSCrypt();
+        displayLog();
+        showIgnoreRestrictionsDialog();
         setDNSCryptProgressBarIndeterminate(true);
+    }
+
+    public void stopButtonOnClick() {
+        if (!isActive()) {
+            return;
+        }
+        Activity activity = view.getFragmentActivity();
+        if (activity instanceof MainActivity && ((MainActivity) activity).childLockActive) {
+            Toast.makeText(activity, activity.getText(R.string.action_mode_dialog_locked), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        ModuleState state = modulesStatus.getDnsCryptState();
+        if (state == STOPPED) {
+            refreshDNSCryptState();
+            return;
+        }
+
+        fixedModuleState = state;
+        stateRefreshPending = false;
+        setDNSCryptStartButtonEnabled(false);
+        setDnsCryptStopping();
+        setDNSCryptProgressBarIndeterminate(true);
+        if (state != STOPPING) {
+            stopDNSCrypt();
+        }
     }
 
     private void showIgnoreRestrictionsDialog() {

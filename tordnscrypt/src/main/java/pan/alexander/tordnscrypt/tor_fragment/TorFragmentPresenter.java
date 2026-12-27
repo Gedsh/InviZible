@@ -103,6 +103,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
 
     private final ModulesStatus modulesStatus = ModulesStatus.getInstance();
     private ModuleState fixedModuleState = STOPPED;
+    private boolean stateRefreshPending;
     private Context context;
 
     private volatile boolean torLogAutoScroll = true;
@@ -135,6 +136,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             setTorInstalled(true);
 
             ModuleState currentModuleState = modulesStatus.getTorState();
+            stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
             if (currentModuleState == RUNNING || ModulesAux.isTorSavedStateRunning()) {
 
@@ -182,6 +184,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             stopDisplayLog();
 
             fixedModuleState = STOPPED;
+            stateRefreshPending = false;
             torLogAutoScroll = true;
             scaleGestureDetector = null;
             savedLogData = null;
@@ -271,7 +274,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
 
         ModuleState currentModuleState = modulesStatus.getTorState();
 
-        if (currentModuleState == UNDEFINED || currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
             return;
         }
 
@@ -323,6 +326,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
         }
 
         fixedModuleState = currentModuleState;
+        stateRefreshPending = false;
         refreshNewTorIdentityIcon();
     }
 
@@ -598,6 +602,12 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
         }
 
 
+        ModuleState state = modulesStatus.getTorState();
+        if (state != STOPPED && state != FAULT && state != UNDEFINED) {
+            stopButtonOnClick();
+            return;
+        }
+
         setTorStartButtonEnabled(false);
 
         if (!isActive()) {
@@ -640,30 +650,43 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             return null;
         });
 
-        if (modulesStatus.getTorState() != RUNNING) {
-
-            if (modulesStatus.isContextUIDUpdateRequested()
-                    || modulesStatus.getTorState() == UNDEFINED) {
-                Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
-                setTorStartButtonEnabled(true);
-                return;
-            }
-
-            setTorStarting();
-
-            runTor();
-
-            displayLog();
-        } else if (modulesStatus.getTorState() == RUNNING) {
-
-            updateIPsManager.get().stopRefreshTorUnlockIPs();
-
-            setTorStopping();
-            stopTor();
+        if (modulesStatus.isContextUIDUpdateRequested() || state == UNDEFINED) {
+            Toast.makeText(context, R.string.please_wait, Toast.LENGTH_SHORT).show();
+            setTorStartButtonEnabled(true);
+            return;
         }
 
+        setTorStarting();
+        runTor();
+        displayLog();
         setTorProgressBarIndeterminate(true);
+    }
 
+    public void stopButtonOnClick() {
+        if (!isActive()) {
+            return;
+        }
+        Activity activity = view.getFragmentActivity();
+        if (activity instanceof MainActivity && ((MainActivity) activity).childLockActive) {
+            Toast.makeText(activity, activity.getText(R.string.action_mode_dialog_locked), Toast.LENGTH_LONG).show();
+            return;
+        }
+
+        ModuleState state = modulesStatus.getTorState();
+        if (state == STOPPED) {
+            refreshTorState();
+            return;
+        }
+
+        fixedModuleState = state;
+        stateRefreshPending = false;
+        setTorStartButtonEnabled(false);
+        setTorStopping();
+        setTorProgressBarIndeterminate(true);
+        if (state != STOPPING) {
+            updateIPsManager.get().stopRefreshTorUnlockIPs();
+            stopTor();
+        }
     }
 
     private void runTor() {

@@ -362,9 +362,18 @@ reading log files, allocating parsers or requesting I2P's HTTP status page.
 The existing parser loop resumes reads when a module starts; no startup broadcasts
 or additional timer is needed. `LogListenerCleanupTest` covers idle reads,
 recovery and inactive-listener cleanup; `PresenterLogRecoveryTest` covers presenter
-subscriptions through stop/recovery and interface closure. Tor state transitions
-also refresh the identity menu without depending on a bootstrap-success log or
-screen rotation. Repeated identical logs still process state changes, while stable
+subscriptions through stop/recovery, interface closure and explicit stop requests
+for DNSCrypt, Tor and I2P. Main STOP and unchecked module controls send stop
+requests instead of toggling transitional modules back to start. Initial active
+displays retain a pending refresh, ensuring an early STOPPED update clears the
+status and indeterminate progress. Stop requests remember the observed state,
+so unchanged callbacks before stop acknowledgement preserve the stopping display
+and disabled control. Tests also cover duplicate stop suppression, saved recovery
+state and the initial starting display before command acknowledgement.
+Service commands are intercepted without starting modules;
+cancellation of service startup/restart continuations is outside this UI fix.
+Tor state transitions also refresh the identity menu without depending on a
+bootstrap-success log or screen rotation. Repeated identical logs still process state changes, while stable
 states avoid repeated menu refreshes. Menu visibility uses the activity's single
 state rule: starting, running, stopping and restarting are visible; stopped,
 faulted and uninitialized states are hidden.

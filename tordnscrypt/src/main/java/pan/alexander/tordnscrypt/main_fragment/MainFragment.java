@@ -389,15 +389,15 @@ public class MainFragment extends Fragment implements DNSCryptFragmentView, TorF
                 }
 
                 if (modulesStatus.getDnsCryptState() != STOPPED) {
-                    dnsCryptFragmentPresenter.startButtonOnClick();
+                    dnsCryptFragmentPresenter.stopButtonOnClick();
                 }
 
                 if (modulesStatus.getTorState() != STOPPED) {
-                    torFragmentPresenter.startButtonOnClick();
+                    torFragmentPresenter.stopButtonOnClick();
                 }
 
                 if (modulesStatus.getItpdState() != STOPPED) {
-                    itpdFragmentPresenter.startButtonOnClick();
+                    itpdFragmentPresenter.stopButtonOnClick();
                 }
 
             }
@@ -446,19 +446,19 @@ public class MainFragment extends Fragment implements DNSCryptFragmentView, TorF
             int id = buttonView.getId();
             if (id == R.id.chbProtectDnsMainFragment) {
                 if (modulesStatus.getDnsCryptState() != STOPPED && !isChecked) {
-                    dnsCryptFragmentPresenter.startButtonOnClick();
+                    dnsCryptFragmentPresenter.stopButtonOnClick();
                 } else if (modulesStatus.getDnsCryptState() == STOPPED && isChecked) {
                     dnsCryptFragmentPresenter.startButtonOnClick();
                 }
             } else if (id == R.id.chbHideIpMainFragment) {
                 if (modulesStatus.getTorState() != STOPPED && !isChecked) {
-                    torFragmentPresenter.startButtonOnClick();
+                    torFragmentPresenter.stopButtonOnClick();
                 } else if (modulesStatus.getTorState() == STOPPED && isChecked) {
                     torFragmentPresenter.startButtonOnClick();
                 }
             } else if (id == R.id.chbAccessITPMainFragment) {
                 if (modulesStatus.getItpdState() != STOPPED && !isChecked) {
-                    itpdFragmentPresenter.startButtonOnClick();
+                    itpdFragmentPresenter.stopButtonOnClick();
                 } else if (modulesStatus.getItpdState() == STOPPED && isChecked) {
                     itpdFragmentPresenter.startButtonOnClick();
                 }
