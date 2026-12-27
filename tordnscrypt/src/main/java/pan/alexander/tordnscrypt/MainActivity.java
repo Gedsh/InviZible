@@ -433,13 +433,11 @@ public class MainActivity extends LangAppCompatActivity
 
         boolean rootIsAvailable = preferenceRepository.get().getBoolPreference(ROOT_IS_AVAILABLE);
 
-        switchIconsDependingOnMode(menu, rootIsAvailable);
+        OperationMode mode = switchIconsDependingOnMode(menu, rootIsAvailable);
 
         switchChildLockIcon(menu);
 
-        if (rootIsAvailable) {
-            switchApIcon(menu);
-        }
+        switchApIcon(menu, rootIsAvailable, mode);
 
         showNewTorIdentityIcon(menu);
 
@@ -448,7 +446,7 @@ public class MainActivity extends LangAppCompatActivity
         return super.onPrepareOptionsMenu(menu);
     }
 
-    private void switchIconsDependingOnMode(Menu menu, boolean rootIsAvailable) {
+    private OperationMode switchIconsDependingOnMode(Menu menu, boolean rootIsAvailable) {
 
         SharedPreferences sharedPreferences = defaultPreferences.get();
         boolean fixTTL = sharedPreferences.getBoolean(FIX_TTL, false);
@@ -474,7 +472,6 @@ public class MainActivity extends LangAppCompatActivity
         MenuItem menuVPNMode = menu.findItem(R.id.menu_vpn_mode);
         MenuItem menuProxiesMode = menu.findItem(R.id.menu_proxies_mode);
 
-        MenuItem hotSpot = menu.findItem(R.id.item_hotspot);
         MenuItem rootIcon = menu.findItem(R.id.item_root);
 
         if (rootIsAvailable) {
@@ -506,14 +503,6 @@ public class MainActivity extends LangAppCompatActivity
                 rootIcon.setIcon(R.drawable.ic_vpn_key);
             }
 
-            if (mode == ROOT_MODE) {
-                hotSpot.setVisible(true);
-                hotSpot.setEnabled(true);
-            } else {
-                hotSpot.setVisible(false);
-                hotSpot.setEnabled(false);
-            }
-
             menuRootMode.setVisible(true);
             menuRootMode.setEnabled(true);
 
@@ -538,9 +527,6 @@ public class MainActivity extends LangAppCompatActivity
                 rootIcon.setIcon(R.drawable.ic_vpn_key);
             }
 
-            hotSpot.setVisible(false);
-            hotSpot.setEnabled(false);
-
             menuRootMode.setVisible(false);
             menuRootMode.setEnabled(false);
         }
@@ -551,17 +537,27 @@ public class MainActivity extends LangAppCompatActivity
         } else if (firewallNavigationItem != null) {
             firewallNavigationItem.setVisible(true);
         }
+        return mode;
     }
 
-    private void switchApIcon(Menu menu) {
+    private void switchApIcon(Menu menu, boolean rootIsAvailable, OperationMode mode) {
 
-        HotspotState apState = internetSharing.getHotspotState();
+        HotspotState apState = rootIsAvailable
+                ? internetSharing.getHotspotState() : HotspotState.UNKNOWN;
+        MenuItem hotSpot = menu.findItem(R.id.item_hotspot);
+        boolean visible = rootIsAvailable && mode == ROOT_MODE && apState != HotspotState.UNKNOWN;
+        hotSpot.setVisible(visible);
+        hotSpot.setEnabled(visible);
+
+        if (!rootIsAvailable) {
+            return;
+        }
 
         PreferenceRepository preferences = preferenceRepository.get();
 
         if (apState == HotspotState.ON) {
 
-            menu.findItem(R.id.item_hotspot).setIcon(R.drawable.ic_wifi_tethering_green_24dp);
+            hotSpot.setIcon(R.drawable.ic_wifi_tethering_green_24dp);
 
             if (!preferences.getBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON)) {
 
@@ -573,16 +569,13 @@ public class MainActivity extends LangAppCompatActivity
             }
 
         } else if (apState == HotspotState.OFF) {
-            menu.findItem(R.id.item_hotspot).setIcon(R.drawable.ic_portable_wifi_off_white_24dp);
+            hotSpot.setIcon(R.drawable.ic_portable_wifi_off_white_24dp);
             if (preferences.getBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON)) {
                 preferences.setBoolPreference(PreferenceKeys.WIFI_ACCESS_POINT_IS_ON, false);
 
                 modulesStatus.setIptablesRulesUpdateRequested(true);
                 ModulesAux.requestModulesStatusUpdate(this);
             }
-        } else {
-            menu.findItem(R.id.item_hotspot).setVisible(false);
-            menu.findItem(R.id.item_hotspot).setEnabled(false);
         }
     }
 

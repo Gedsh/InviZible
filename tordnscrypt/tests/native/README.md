@@ -227,6 +227,10 @@ changes without new link properties, unchanged-capability notification suppressi
 network loss and cleanup. Cold hotspot discovery continues to use tethering
 evidence, without discarding it merely because Android exposes the hotspot as Wi-Fi.
 Real proxy access from a second Wi-Fi/hotspot client is a separate integration check.
+`HotspotMenuTest` checks that menu preparation applies hotspot visibility only once,
+including unknown, active and disabled states, root availability and VPN/proxy modes.
+It also checks the active/disabled icon choice without launching modules or services.
+Visual confirmation of the reported toolbar overlap requires the affected device.
 `ModulesReceiverSharingTest` checks that changes to confirmed downstream interfaces,
 IPv4 addresses or prefixes refresh root routing and DNS reply rules even while
 tethering stays on. Unchanged interface sets do not request another update, and
