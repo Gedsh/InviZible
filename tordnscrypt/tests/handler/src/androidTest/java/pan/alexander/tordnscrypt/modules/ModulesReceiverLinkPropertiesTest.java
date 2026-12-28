@@ -166,7 +166,7 @@ public final class ModulesReceiverLinkPropertiesTest {
                         return Unit.INSTANCE;
                     }));
             receiver = new ModulesReceiver(null, () -> preferences, () -> checker,
-                    null, executor, () -> handler, null, null, () -> paths);
+                    null, executor, () -> handler, null, null, () -> paths, null, null);
             Field contextField = ModulesReceiver.class.getDeclaredField("context");
             contextField.setAccessible(true);
             contextField.set(receiver, context);

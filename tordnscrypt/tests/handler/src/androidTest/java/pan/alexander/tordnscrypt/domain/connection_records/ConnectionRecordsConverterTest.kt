@@ -114,7 +114,7 @@ class ConnectionRecordsConverterTest {
                 check(method.name == "setNetworkConnectionResult")
                 null
             } as ConnectionCheckerInteractor
-            receiver = ModulesReceiver(null, null, Lazy { checker }, null, null, null, null, null, null)
+            receiver = ModulesReceiver(null, null, Lazy { checker }, null, null, null, null, null, null, null, null)
             ModulesReceiver::class.java.getDeclaredField("context").apply {
                 isAccessible = true
                 set(receiver, context)

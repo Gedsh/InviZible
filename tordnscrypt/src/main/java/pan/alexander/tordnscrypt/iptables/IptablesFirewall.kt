@@ -19,16 +19,16 @@
 
 package pan.alexander.tordnscrypt.iptables
 
+import pan.alexander.tordnscrypt.domain.apps.InstalledApp
 import android.content.Context
 import android.content.SharedPreferences
-import pan.alexander.tordnscrypt.App
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor
 import pan.alexander.tordnscrypt.iptables.IptablesConstants.*
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.PathVars
-import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData.Companion.SPECIAL_PORT_AGPS1
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData.Companion.SPECIAL_PORT_AGPS2
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData.Companion.SPECIAL_PORT_NTP
@@ -62,7 +62,8 @@ class IptablesFirewall @Inject constructor(
     private val defaultPreferences: SharedPreferences,
     private val pathVars: PathVars,
     private val connectivityCheckManager: dagger.Lazy<ConnectivityCheckManager>,
-    private val internetSharing: dagger.Lazy<InternetSharingInteractor>
+    private val internetSharing: dagger.Lazy<InternetSharingInteractor>,
+    private val appsRepository: dagger.Lazy<InstalledAppsRepository>
 ) {
 
     private val numberRegex by lazy { Regex("-?$NUMBER_REGEX") }
@@ -432,8 +433,8 @@ class IptablesFirewall @Inject constructor(
 
     private fun getIptables() = pathVars.iptablesPath.removeSuffix(" ")
 
-    private fun getInstalledApps(): List<ApplicationData> =
-        App.instance.daggerComponent.getAppInventory().get().getApplicationsForRules(context).apps
+    private fun getInstalledApps(): List<InstalledApp> =
+        appsRepository.get().getApplicationsForRules().apps
 
     fun getCriticalUidsAllowed() =
         preferences.getStringSetPreference(APPS_ALLOW_WIFI_PREF)

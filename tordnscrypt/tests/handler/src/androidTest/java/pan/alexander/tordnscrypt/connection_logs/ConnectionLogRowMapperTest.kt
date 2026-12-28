@@ -29,7 +29,7 @@ class ConnectionLogRowMapperTest {
     }
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
     private val preferences = context.getSharedPreferences("log-row-test", Context.MODE_PRIVATE)
-    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined).apply {
+    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined, dagger.Lazy { error("Unexpected app discovery") }).apply {
         updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = 10123)))
     }
     private val mapper = ConnectionLogRowMapper(context, { names }, preferences)

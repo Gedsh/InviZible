@@ -53,6 +53,7 @@ import pan.alexander.tordnscrypt.R;
 import pan.alexander.tordnscrypt.dialogs.NotificationHelper;
 import pan.alexander.tordnscrypt.dialogs.RequestIgnoreBatteryOptimizationDialog;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
 import pan.alexander.tordnscrypt.modules.ModulesAux;
 import pan.alexander.tordnscrypt.modules.ModulesRestarter;
 import pan.alexander.tordnscrypt.modules.ModulesService;
@@ -118,6 +119,8 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
 
     @Inject
     public Lazy<PreferenceRepository> preferenceRepository;
+    @Inject
+    public Lazy<InstalledAppsRepository> appsRepository;
     @Inject
     public Lazy<PathVars> pathVars;
     @Inject
@@ -425,7 +428,12 @@ public class PreferencesCommonFragment extends PreferenceFragmentCompat
                 break;
             case MULTI_USER_SUPPORT:
                 if (Boolean.parseBoolean(newValue.toString())) {
-                    Utils.allowInteractAcrossUsersPermissionIfRequired(context, pathVars.get());
+                    Utils.allowInteractAcrossUsersPermissionIfRequired(
+                            context,
+                            pathVars.get(),
+                            preferenceRepository.get(),
+                            appsRepository
+                    );
                 }
                 modulesStatus.setIptablesRulesUpdateRequested(context, true);
                 break;

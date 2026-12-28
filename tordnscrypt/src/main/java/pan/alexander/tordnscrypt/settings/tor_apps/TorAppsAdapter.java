@@ -50,6 +50,7 @@ import com.google.android.material.card.MaterialCardView;
 import com.google.android.material.chip.Chip;
 
 import pan.alexander.tordnscrypt.R;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.apps.AppIconLoader;
@@ -61,7 +62,8 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
 
     TorAppsAdapter(UnlockTorAppsFragment fragment) {
         this.fragment = fragment;
-        icons = new AppIconLoader(fragment.requireContext());
+        InstalledAppsRepository appsRepository = fragment.appsRepository;
+        icons = new AppIconLoader(fragment.requireContext(), () -> appsRepository);
     }
 
     @NonNull

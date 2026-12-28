@@ -12,7 +12,6 @@ import kotlinx.coroutines.Dispatchers
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
-import pan.alexander.tordnscrypt.vpn.Rule
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -22,6 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger
 class AppIconLoaderTest {
     private val instrumentation = InstrumentationRegistry.getInstrumentation()
     private val context = instrumentation.targetContext
+    private val inventory = InstalledAppsTestDependencies.inventory(context)
 
     private fun onMain(action: () -> Unit) = instrumentation.runOnMainSync(action)
 
@@ -45,7 +45,7 @@ class AppIconLoaderTest {
     @Test fun iconsLoadOffMainAndAreReusedUntilInventoryChanges() {
         val loads = AtomicInteger()
         val loadedOnMain = AtomicBoolean()
-        val loader = AppIconLoader(context, Dispatchers.IO) { _, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
             loads.incrementAndGet()
             loadedOnMain.set(Looper.myLooper() == Looper.getMainLooper())
             ColorDrawable(Color.RED)
@@ -68,7 +68,7 @@ class AppIconLoaderTest {
             onMain { loader.load(second, "example.app", 110001) }
             awaitImage(second, Color.RED)
             assertEquals(2, loads.get())
-            Rule.invalidateInstalledApps()
+            inventory.get().invalidate()
             onMain { loader.load(first, "example.app", 10001) }
             awaitImage(first, Color.RED)
             assertEquals(3, loads.get())
@@ -83,7 +83,7 @@ class AppIconLoaderTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val returned = CountDownLatch(1)
-        val loader = AppIconLoader(context, Dispatchers.IO) { pack, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { pack, _ ->
             if (pack == "example.old") {
                 entered.countDown()
                 try {
@@ -119,7 +119,7 @@ class AppIconLoaderTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val loads = AtomicInteger()
-        val loader = AppIconLoader(context, Dispatchers.IO) { _, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
             if (loads.incrementAndGet() == 1) {
                 entered.countDown()
                 check(release.await(10, TimeUnit.SECONDS))
@@ -135,7 +135,7 @@ class AppIconLoaderTest {
                 loader.load(view, "example.updated", 10001)
             }
             assertTrue(entered.await(5, TimeUnit.SECONDS))
-            Rule.invalidateInstalledApps()
+            inventory.get().invalidate()
             release.countDown()
             awaitImage(view, Color.GREEN)
             assertEquals(2, loads.get())
@@ -150,7 +150,7 @@ class AppIconLoaderTest {
         val release = CountDownLatch(1)
         val returned = CountDownLatch(1)
         val loads = AtomicInteger()
-        val loader = AppIconLoader(context, Dispatchers.IO) { _, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
             loads.incrementAndGet()
             entered.countDown()
             try {
@@ -185,7 +185,7 @@ class AppIconLoaderTest {
 
     @Test fun failedIconUsesACachedFallback() {
         val loads = AtomicInteger()
-        val loader = AppIconLoader(context, Dispatchers.IO) { _, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
             loads.incrementAndGet()
             throw IllegalStateException("Icon unavailable")
         }
@@ -205,7 +205,7 @@ class AppIconLoaderTest {
     }
 
     @Test fun realInstalledAndSyntheticIconsLoadAtRowSize() {
-        val loader = AppIconLoader(context)
+        val loader = AppIconLoader(context, inventory)
         lateinit var view: ImageView
         try {
             onMain {
@@ -228,7 +228,7 @@ class AppIconLoaderTest {
 
     @Test fun renderedIconsAreEvictedWhenTheMemoryBudgetIsExceeded() {
         val loads = AtomicInteger()
-        val loader = AppIconLoader(context, Dispatchers.IO) { _, _ ->
+        val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
             loads.incrementAndGet()
             ColorDrawable(Color.RED)
         }

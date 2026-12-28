@@ -42,6 +42,7 @@ import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.settings.firewall.FirewallAppModel
 import pan.alexander.tordnscrypt.settings.firewall.toIntSet
 import pan.alexander.tordnscrypt.utils.apps.AppIconLoader
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_NEWLY_INSTALLED
@@ -52,6 +53,7 @@ class FirewallAdapter(
     context: Context,
     defaultPreferences: SharedPreferences,
     private val preferences: PreferenceRepository,
+    appsRepository: dagger.Lazy<InstalledAppsRepository>,
     private val onLanClicked: (uid: Int) -> Unit,
     private val onWiFiClicked: (uid: Int) -> Unit,
     private val onGsmClicked: (uid: Int) -> Unit,
@@ -60,7 +62,11 @@ class FirewallAdapter(
     private val onSortFinished: () -> Unit
 ) : RecyclerView.Adapter<FirewallAdapter.FirewallViewHolder>() {
 
-    private val icons = AppIconLoader(context, iconSize = context.resources.getDimensionPixelSize(R.dimen.firewall_app_icon_size))
+    private val icons = AppIconLoader(
+        context,
+        appsRepository,
+        iconSize = context.resources.getDimensionPixelSize(R.dimen.firewall_app_icon_size)
+    )
 
     private val diff = AsyncListDiffer(this, FirewallAdapterRecyclerItemDiffCallback())
 

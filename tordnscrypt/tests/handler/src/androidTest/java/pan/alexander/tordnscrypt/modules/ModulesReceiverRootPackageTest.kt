@@ -1,5 +1,7 @@
 package pan.alexander.tordnscrypt.modules
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies
+
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -17,9 +19,7 @@ import org.junit.runner.RunWith
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor
-import pan.alexander.tordnscrypt.vpn.Rule
 import java.util.ArrayDeque
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.CoroutineContext
 
 /** Records root-rule scheduling and name refresh without running commands or app discovery. */
@@ -46,16 +46,15 @@ class ModulesReceiverRootPackageTest {
         val rulesDispatcher = PausedDispatcher()
         val namesDispatcher = PausedDispatcher()
         private val scope = CoroutineScope(SupervisorJob() + rulesDispatcher)
-        private val names = InstalledAppNamesStorage(namesDispatcher)
+        private val names = InstalledAppNamesStorage(namesDispatcher, dagger.Lazy { error("Unexpected app discovery") })
+        private val inventory = InstalledAppsTestDependencies.inventory(context)
         private val receiver = ModulesReceiver(
             null, dagger.Lazy { preferences }, null, null,
             CoroutineExecutor(scope, CoroutineExceptionHandler { _, error -> throw AssertionError(error) }),
-            null, null, dagger.Lazy { names }, null
+            null, null, dagger.Lazy { names }, null, null, inventory
         )
         private val dispatch = ModulesReceiver::class.java.getDeclaredMethod("packageChanged", Intent::class.java)
             .apply { isAccessible = true }
-        private val inventoryVersion = Rule::class.java.getDeclaredField("inventoryVersion")
-            .apply { isAccessible = true }.get(null) as AtomicLong
 
         init {
             assertTrue(preferences.edit().clear().commit())
@@ -67,11 +66,11 @@ class ModulesReceiverRootPackageTest {
         }
 
         fun deliver(action: String, replacing: Boolean?) {
-            val version = inventoryVersion.get()
+            val version = inventory.get().version
             val intent = Intent(action, Uri.parse("package:example.changed"))
             if (replacing != null) intent.putExtra(Intent.EXTRA_REPLACING, replacing)
             dispatch.invoke(receiver, intent)
-            assertTrue("Every package event must invalidate inventory", inventoryVersion.get() > version)
+            assertTrue("Every package event must invalidate inventory", inventory.get().version > version)
         }
 
         override fun close() {

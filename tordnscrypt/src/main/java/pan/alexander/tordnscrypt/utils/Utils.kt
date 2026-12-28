@@ -41,6 +41,7 @@ import android.view.inputmethod.InputMethodManager
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import pan.alexander.tordnscrypt.modules.ModulesService
 import pan.alexander.tordnscrypt.settings.PathVars
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData.Companion.SPECIAL_UID_CONNECTIVITY_CHECK
@@ -375,8 +376,15 @@ object Utils {
     @JvmStatic
     fun allowInteractAcrossUsersPermissionIfRequired(
         context: Context,
-        pathVars: PathVars
-    ): Boolean = CrossUserPermission.request(context, pathVars)
+        pathVars: PathVars,
+        preferences: PreferenceRepository,
+        appsRepository: dagger.Lazy<InstalledAppsRepository>
+    ): Boolean = CrossUserPermission.request(
+        context,
+        pathVars,
+        preferences,
+        appsRepository
+    )
 
     @JvmStatic
     public fun isInteractAcrossUsersPermissionGranted(context: Context) =

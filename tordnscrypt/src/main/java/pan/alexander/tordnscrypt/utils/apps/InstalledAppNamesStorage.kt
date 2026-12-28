@@ -20,7 +20,7 @@
 package pan.alexander.tordnscrypt.utils.apps
 
 import kotlinx.coroutines.*
-import pan.alexander.tordnscrypt.App
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import pan.alexander.tordnscrypt.di.CoroutinesModule
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
@@ -36,7 +36,8 @@ private const val APPS_HANDLING_MAX_TIME_SEC = 60
 @Singleton
 class InstalledAppNamesStorage @Inject constructor(
     @Named(CoroutinesModule.DISPATCHER_IO)
-    dispatcherIo: CoroutineDispatcher
+    dispatcherIo: CoroutineDispatcher,
+    private val appsRepository: dagger.Lazy<InstalledAppsRepository>
 ) {
 
     private val coroutineScope = CoroutineScope(
@@ -74,10 +75,9 @@ class InstalledAppNamesStorage @Inject constructor(
             coroutineScope.launch {
                 withTimeout((APPS_HANDLING_MAX_TIME_SEC * 1000L).milliseconds) {
                     try {
-                        val apps = App.instance.daggerComponent.getAppInventory().get()
-                            .getApplications(App.instance, null)
+                        val apps = appsRepository.get().getApplications(null)
                         if (apps.complete) {
-                            updateAppUidToNames(apps.apps)
+                            apps.apps.forEach { appUidToNames[it.uid] = it.toString() }
                         }
                     } catch (e: Exception) {
                         loge("InstalledAppNamesStorage updateAppUidToNames", e)

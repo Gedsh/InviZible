@@ -19,6 +19,8 @@
 
 package pan.alexander.tordnscrypt.di
 
+import pan.alexander.tordnscrypt.utils.apps.AndroidInstalledAppsDataSource
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsDataSource
 import dagger.Binds
 import dagger.Module
 import pan.alexander.tordnscrypt.data.bridges.*
@@ -96,4 +98,9 @@ abstract class DataSourcesModule {
     abstract fun provideHotspotControlDataSource(
         source: ApManager
     ): HotspotControlDataSource
+
+    @Binds
+    abstract fun provideInstalledAppsDataSource(
+        source: AndroidInstalledAppsDataSource
+    ): InstalledAppsDataSource
 }

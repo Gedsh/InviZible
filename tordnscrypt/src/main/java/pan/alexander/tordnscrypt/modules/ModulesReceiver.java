@@ -19,6 +19,7 @@
 
 package pan.alexander.tordnscrypt.modules;
 
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
 import static android.net.NetworkCapabilities.TRANSPORT_CELLULAR;
 import static android.net.NetworkCapabilities.TRANSPORT_ETHERNET;
 import static android.net.NetworkCapabilities.TRANSPORT_WIFI;
@@ -95,6 +96,7 @@ import java.util.regex.Pattern;
 
 import javax.inject.Inject;
 import javax.inject.Named;
+import javax.inject.Provider;
 
 import dagger.Lazy;
 import kotlinx.coroutines.Job;
@@ -103,7 +105,6 @@ import pan.alexander.tordnscrypt.domain.connection_checker.ConnectionCheckerInte
 import pan.alexander.tordnscrypt.domain.connection_checker.OnInternetConnectionCheckedListener;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.settings.PathVars;
-import pan.alexander.tordnscrypt.vpn.Rule;
 import pan.alexander.tordnscrypt.settings.firewall.FirewallNotification;
 import pan.alexander.tordnscrypt.domain.internet_sharing.InternetSharingInteractor;
 import pan.alexander.tordnscrypt.domain.internet_sharing.TetheringState;
@@ -147,6 +148,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     private final Lazy<TorRestarterReconnector> torRestarterReconnector;
     private final Lazy<InstalledAppNamesStorage> installedAppNamesStorage;
     private final Lazy<PathVars> pathVars;
+    private final Provider<FirewallNotification> firewallNotification;
+    private final Lazy<InstalledAppsRepository> appsRepository;
 
     private Context context;
     private volatile Object commonNetworkCallback;
@@ -182,7 +185,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             Lazy<Handler> handler,
             Lazy<TorRestarterReconnector> torRestarterReconnector,
             Lazy<InstalledAppNamesStorage> installedAppNamesStorage,
-            Lazy<PathVars> pathVars
+            Lazy<PathVars> pathVars,
+            Provider<FirewallNotification> firewallNotification,
+            Lazy<InstalledAppsRepository> appsRepository
     ) {
         this.preferenceRepository = preferenceRepository;
         this.defaultPreferences = defaultSharedPreferences;
@@ -193,6 +198,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         this.torRestarterReconnector = torRestarterReconnector;
         this.installedAppNamesStorage = installedAppNamesStorage;
         this.pathVars = pathVars;
+        this.firewallNotification = firewallNotification;
+        this.appsRepository = appsRepository;
     }
 
     void setUsageStatistic(@Nullable UsageStatistic usageStatistic) {
@@ -268,12 +275,19 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
         } else if (action.equalsIgnoreCase(Intent.ACTION_PACKAGE_ADDED)
                 || action.equalsIgnoreCase(Intent.ACTION_PACKAGE_REMOVED)) {
             packageChanged(intent);
+        } else if (action.equals(Intent.ACTION_PACKAGE_CHANGED)
+                || action.equals(Intent.ACTION_PACKAGE_REPLACED)
+                || action.equals(Intent.ACTION_MANAGED_PROFILE_ADDED)
+                || action.equals(Intent.ACTION_MANAGED_PROFILE_REMOVED)
+                || action.equals(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE)
+                || action.equals(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE)) {
+            invalidateListOfInstalledApps();
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N
                 && (action.equals(Intent.ACTION_MANAGED_PROFILE_AVAILABLE)
                 || action.equals(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE)
                 || action.equals(Intent.ACTION_MANAGED_PROFILE_UNLOCKED)
                 || action.equals(Intent.ACTION_USER_UNLOCKED))) {
-            Rule.invalidateInstalledApps();
+            invalidateListOfInstalledApps();
         } else if (action.equalsIgnoreCase(SCREEN_ON_ACTION)
                 || action.equalsIgnoreCase(SCREEN_OFF_ACTION)) {
             interactiveStateChanged(intent);
@@ -301,8 +315,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
             registerIdleStateChanged();
             registerConnectivityChanges();
             registerPackageChanged();
+            registerUserProfilesChanged();
             registerInteractiveStateReceiver();
             registerVpnRevokeReceiver();
+            commonReceiversRegistered = true;
         }
 
         if (isRootMode() && !rootReceiversRegistered) {
@@ -525,21 +541,29 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
     private void registerPackageChanged() {
         // Events may have been missed while this receiver was not registered.
-        Rule.invalidateInstalledApps();
+        invalidateListOfInstalledApps();
         IntentFilter ifPackage = new IntentFilter();
         ifPackage.addAction(Intent.ACTION_PACKAGE_ADDED);
         ifPackage.addAction(Intent.ACTION_PACKAGE_REMOVED);
+        ifPackage.addAction(Intent.ACTION_PACKAGE_REPLACED);
+        ifPackage.addAction(Intent.ACTION_PACKAGE_CHANGED);
         ifPackage.addDataScheme("package");
         context.registerReceiver(this, ifPackage);
+    }
+
+    private void registerUserProfilesChanged() {
+        IntentFilter ifProfile = new IntentFilter();
+        ifProfile.addAction(Intent.ACTION_MANAGED_PROFILE_ADDED);
+        ifProfile.addAction(Intent.ACTION_MANAGED_PROFILE_REMOVED);
+        ifProfile.addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_AVAILABLE);
+        ifProfile.addAction(Intent.ACTION_EXTERNAL_APPLICATIONS_UNAVAILABLE);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            IntentFilter ifProfile = new IntentFilter();
             ifProfile.addAction(Intent.ACTION_MANAGED_PROFILE_AVAILABLE);
             ifProfile.addAction(Intent.ACTION_MANAGED_PROFILE_UNAVAILABLE);
             ifProfile.addAction(Intent.ACTION_MANAGED_PROFILE_UNLOCKED);
             ifProfile.addAction(Intent.ACTION_USER_UNLOCKED);
-            context.registerReceiver(this, ifProfile);
         }
-        commonReceiversRegistered = true;
+        context.registerReceiver(this, ifProfile);
     }
 
     private void listenNetworkChanges() {
@@ -1210,7 +1234,9 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
     }
 
     private void registerFirewallReceiver() {
-        firewallNotificationReceiver = FirewallNotification.registerFirewallReceiver(context);
+        FirewallNotification receiver = firewallNotification.get();
+        receiver.registerFirewallReceiver(context);
+        firewallNotificationReceiver = receiver;
     }
 
     private void unregisterFirewallReceiver() {
@@ -1564,7 +1590,8 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
         logi("ModulesReceiver packageChanged " + intent);
 
-        Rule.invalidateInstalledApps();
+        invalidateListOfInstalledApps();
+
         if (isVpnMode()) {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
                 return;
@@ -1759,6 +1786,10 @@ public class ModulesReceiver extends BroadcastReceiver implements OnInternetConn
 
     private boolean isFirewallEnabled() {
         return preferenceRepository.get().getBoolPreference(FIREWALL_ENABLED);
+    }
+
+    private void invalidateListOfInstalledApps() {
+        appsRepository.get().invalidate();
     }
 
 }

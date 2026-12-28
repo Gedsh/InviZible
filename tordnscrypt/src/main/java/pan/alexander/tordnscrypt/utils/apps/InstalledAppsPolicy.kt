@@ -25,6 +25,7 @@ import android.os.Process
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.proxy.CLEARNET_APPS_FOR_PROXY
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
@@ -32,7 +33,6 @@ import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.enums.VPNReason
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
-import pan.alexander.tordnscrypt.vpn.Rule
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHelper
 import javax.inject.Inject
 import javax.inject.Named
@@ -44,7 +44,8 @@ class InstalledAppsPolicy @Inject constructor(
     private val context: Context,
     private val preferences: PreferenceRepository,
     @param:Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
-    private val defaultPreferences: SharedPreferences
+    private val defaultPreferences: SharedPreferences,
+    private val appsRepository: dagger.Lazy<InstalledAppsRepository>
 ) {
     private var initialized = false
     private val packages = mutableMapOf<Int, MutableMap<String, Int>>()
@@ -65,7 +66,7 @@ class InstalledAppsPolicy @Inject constructor(
     )
 
     fun reconcile(apps: List<ApplicationData>, scopeChanged: Boolean): Boolean {
-        synchronized(inventoryLock) {
+        synchronized(appsListLock) {
             val current = mutableMapOf<Int, MutableMap<String, Int>>()
             val applications = mutableMapOf<Int, ApplicationData>()
             for (app in apps) {
@@ -119,12 +120,12 @@ class InstalledAppsPolicy @Inject constructor(
     }
 
     fun packageAdded(app: ApplicationData): Boolean {
-        synchronized(inventoryLock) {
+        synchronized(appsListLock) {
             val profile = packages.getOrPut(app.uid / UIDS_PER_USER) { mutableMapOf() }
             if (app.packages.all { profile[it] == app.uid }) {
                 return false
             }
-            Rule.invalidateInstalledApps()
+            appsRepository.get().invalidate()
             var existingUid = profile.containsValue(app.uid)
             if (existingUid && initialized) {
                 val current = try {
@@ -150,8 +151,8 @@ class InstalledAppsPolicy @Inject constructor(
     }
 
     fun packageRemoved(pack: String, uid: Int) {
-        synchronized(inventoryLock) {
-            Rule.invalidateInstalledApps()
+        synchronized(appsListLock) {
+            appsRepository.get().invalidate()
             val profile = packages[uid / UIDS_PER_USER]
             if (profile?.get(pack) == uid) {
                 profile.remove(pack)
@@ -194,7 +195,7 @@ class InstalledAppsPolicy @Inject constructor(
     }
 
     fun setAllowed(uid: Int, allowed: Boolean) {
-        synchronized(inventoryLock) {
+        synchronized(appsListLock) {
             if (uid <= 0) {
                 return
             }
@@ -228,7 +229,7 @@ class InstalledAppsPolicy @Inject constructor(
     }
 
     fun saveSelections(save: Runnable) {
-        synchronized(inventoryLock) {
+        synchronized(appsListLock) {
             save.run()
         }
     }
@@ -247,6 +248,6 @@ class InstalledAppsPolicy @Inject constructor(
 
         // Scan commits, invalidation and policy edits share this monitor.
         @JvmField
-        val inventoryLock = Any()
+        val appsListLock = Any()
     }
 }

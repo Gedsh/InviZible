@@ -142,16 +142,16 @@ public final class InstalledAppsTest {
         return (List<ApplicationInfo>) method.invoke(manager, packages, across);
     }
 
-    @SuppressWarnings("unchecked")
     private static Map<Integer, ApplicationData> discover(InstalledApplicationsManager manager,
                                                          Packages packages, ApplicationInfo app,
                                                          Integer... users) throws Exception {
         Method method = InstalledApplicationsManager.class.getDeclaredMethod("checkPartOfMultiUser",
-                ApplicationInfo.class, String.class, android.graphics.drawable.Drawable.class,
+                ApplicationInfo.class, String.class,
                 List.class, PackageManager.class, Map.class);
         method.setAccessible(true);
-        return (Map<Integer, ApplicationData>) method.invoke(manager, app, "App", null,
-                Arrays.asList(users), packages, Collections.emptyMap());
+        Map<Integer, ApplicationData> found = new HashMap<>();
+        method.invoke(manager, app, "App", Arrays.asList(users), packages, found);
+        return found;
     }
 
     @Test public void explicitCrossUserCandidates() throws Exception {
@@ -161,7 +161,7 @@ public final class InstalledAppsTest {
         assertEquals(0, packages.flagsSeen.get(0) & MATCH_ANY_USER);
         assertEquals(Arrays.asList(packages.local, packages.workOnly), load(manager, packages, true));
         assertNotEquals(0, packages.flagsSeen.get(1) & MATCH_ANY_USER);
-        assertTrue(manager.isInventoryComplete());
+        assertTrue(manager.isAppsListComplete());
     }
 
     @Test public void deniedQueryFallbackAndRecovery() throws Exception {
@@ -169,13 +169,13 @@ public final class InstalledAppsTest {
         Packages packages = packages();
         packages.rejectCrossUser = true;
         assertEquals(Collections.singletonList(packages.local), load(manager, packages, true));
-        assertFalse(manager.isInventoryComplete());
+        assertFalse(manager.isAppsListComplete());
         assertEquals(2, packages.flagsSeen.size());
         assertNotEquals(0, packages.flagsSeen.get(0) & MATCH_ANY_USER);
         assertEquals(0, packages.flagsSeen.get(1) & MATCH_ANY_USER);
         packages.rejectCrossUser = false;
         assertEquals(2, load(manager, packages, true).size());
-        assertTrue(manager.isInventoryComplete());
+        assertTrue(manager.isAppsListComplete());
     }
 
     @Test public void systemUidAndCurrentProfile() throws Exception {
@@ -210,7 +210,7 @@ public final class InstalledAppsTest {
         load(manager, packages, false);
         assertTrue(discover(manager, packages, app(10002, "example.local"), Integer.MAX_VALUE).isEmpty());
         assertTrue(packages.uidsSeen.isEmpty());
-        assertFalse(manager.isInventoryComplete());
+        assertFalse(manager.isAppsListComplete());
         packages.owners.put(1010002, new String[0]);
         assertTrue(discover(manager, packages, app(10002, "example.local"), 10, 11).isEmpty());
     }
@@ -222,10 +222,10 @@ public final class InstalledAppsTest {
         packages.rejectOwner = true;
         load(manager, packages, false);
         assertTrue(discover(manager, packages, app(10002, "example.local"), 10).isEmpty());
-        assertTrue(manager.isInventoryComplete());
+        assertTrue(manager.isAppsListComplete());
         field(manager, "crossUserQueriesAllowed", true);
         assertTrue(discover(manager, packages, app(10002, "example.local"), 10).isEmpty());
-        assertFalse(manager.isInventoryComplete());
+        assertFalse(manager.isAppsListComplete());
     }
 
     @Test public void metadataDenialKeepsSuccessfulOwnershipFallbackComplete() throws Exception {
@@ -243,15 +243,15 @@ public final class InstalledAppsTest {
         assertFalse(row.getDisabled());
         assertEquals(10, row.getUser());
         assertTrue("Optional metadata denial must not invalidate confirmed ownership",
-                manager.isInventoryComplete());
+                manager.isAppsListComplete());
 
         packages.owners.clear();
         assertTrue(discover(manager, packages, source, 10).isEmpty());
-        assertTrue("A successful owner query may confirm absence", manager.isInventoryComplete());
+        assertTrue("A successful owner query may confirm absence", manager.isAppsListComplete());
 
         packages.rejectOwner = true;
         assertTrue(discover(manager, packages, source, 10).isEmpty());
-        assertFalse("Ownership query denial must still invalidate the scan", manager.isInventoryComplete());
+        assertFalse("Ownership query denial must still invalidate the scan", manager.isAppsListComplete());
     }
 
     @Test public void ownershipFallbackDoesNotRepairEarlierIncompleteScan() throws Exception {
@@ -262,10 +262,10 @@ public final class InstalledAppsTest {
         Packages packages = packages();
         packages.rejectCrossUser = true;
         load(manager, packages, true);
-        assertFalse(manager.isInventoryComplete());
+        assertFalse(manager.isAppsListComplete());
         packages.owners.put(1010001, new String[]{"example.foreign"});
         assertNotNull(discover(manager, packages, app(10001, "example.foreign"), 10).get(1010001));
-        assertFalse("Fallback must preserve earlier enumeration failure", manager.isInventoryComplete());
+        assertFalse("Fallback must preserve earlier enumeration failure", manager.isAppsListComplete());
     }
 
     private static UserHandle user(int id) {
@@ -295,7 +295,6 @@ public final class InstalledAppsTest {
         Packages packages = packages();
         assertEquals(Collections.singletonList(packages.local), load(manager, packages, false));
         field(manager, "crossUserQueriesAllowed", false);
-        field(manager, "activeApps", Collections.singleton("1018888"));
         Map<Integer, ApplicationData> rows = new HashMap<>();
         rows.put(10001, new ApplicationData("Local", "example.local", 10001));
         List<UserHandle> queried = new ArrayList<>();
@@ -307,9 +306,10 @@ public final class InstalledAppsTest {
         assertEquals(2, rows.size());
         assertEquals("example.work.only", rows.get(1018888).getPack());
         assertEquals(10, rows.get(1018888).getUser());
-        assertTrue(rows.get(1018888).getActive());
+        assertFalse(rows.get(1018888).getActive());
+        assertNull(rows.get(1018888).getIcon());
         assertTrue("Direct enumeration must not need a guessed UID owner", packages.uidsSeen.isEmpty());
-        assertTrue(manager.isInventoryComplete());
+        assertTrue(manager.isAppsListComplete());
     }
 
     @Test public void launcherDeduplicatesActivitiesAndMergesSharedUidPackages() throws Exception {
@@ -381,7 +381,7 @@ public final class InstalledAppsTest {
             assertSame(existing, rows.get(existing.getUid()));
             assertNotNull(rows.get(1118888));
             assertEquals("Only unexpected launcher failure makes the scan incomplete",
-                    denied, manager.isInventoryComplete());
+                    denied, manager.isAppsListComplete());
         }
     }
 
@@ -395,7 +395,7 @@ public final class InstalledAppsTest {
         addProfiles(manager, packages, Collections.singletonMap(10, user(10)), rows,
                 profile -> Collections.singletonList(app(1018888, "example.work.only")));
         assertNotNull(rows.get(1018888));
-        assertFalse(manager.isInventoryComplete());
+        assertFalse(manager.isAppsListComplete());
     }
 
     @SuppressWarnings("unchecked")
@@ -420,7 +420,8 @@ public final class InstalledAppsTest {
         });
         field(manager, "ownUID", 10000);
         field(manager, "multiUserSupport", false);
-        field(manager, "installedAppNamesStorage", new InstalledAppNamesStorage(Dispatchers.getUnconfined()));
+        field(manager, "installedAppNamesStorage", new InstalledAppNamesStorage(Dispatchers.getUnconfined(),
+                () -> { throw new AssertionError("Unexpected app discovery"); }));
         Field finished = InstalledApplicationsManager.class.getDeclaredField("captivePortalUidSearchingFinished");
         finished.setAccessible(true);
         Field portals = InstalledApplicationsManager.class.getDeclaredField("portalUids");
@@ -433,7 +434,7 @@ public final class InstalledAppsTest {
             for (ApplicationData row : manager.getInstalledApps()) {
                 if (row.getPack().startsWith("example.")) rows.add(row);
             }
-            assertTrue(manager.isInventoryComplete());
+            assertTrue(manager.isAppsListComplete());
             return rows;
         } finally {
             finished.setBoolean(null, savedFinished);

@@ -26,14 +26,14 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.content.pm.LauncherApps
-import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.UserManager
 import android.os.UserHandle
-import androidx.core.content.ContextCompat
 import pan.alexander.tordnscrypt.App
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
+import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.settings.PathVars
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.utils.Utils.allowInteractAcrossUsersPermissionIfRequired
@@ -59,10 +59,7 @@ private val captivePortalPattern = Pattern.compile("^com\\.(\\s+\\.)?android.cap
 private val reentrantLock = ReentrantLock()
 
 class InstalledApplicationsManager private constructor(
-    private var onAppAddListener: OnAppAddListener?,
-    private val activeApps: Set<String>,
-    private val showSpecialApps: Boolean,
-    private val iconIsRequired: Boolean
+    private var onAppAddListener: OnAppAddListener?
 ) {
 
     @Inject
@@ -81,6 +78,12 @@ class InstalledApplicationsManager private constructor(
     @Inject
     lateinit var sessionStore: AppSessionStore
 
+    @Inject
+    lateinit var preferenceRepository: dagger.Lazy<PreferenceRepository>
+
+    @Inject
+    lateinit var appsRepository: dagger.Lazy<InstalledAppsRepository>
+
     init {
         App.instance.daggerComponent.inject(this)
     }
@@ -88,18 +91,22 @@ class InstalledApplicationsManager private constructor(
     private val ownUID = pathVars.appUid
     private val multiUserSupport = defaultPreferences.getBoolean(MULTI_USER_SUPPORT, true)
     private var savedTime = 0L
-    var isInventoryComplete = false
+    var isAppsListComplete = false
         private set
     private var crossUserQueriesAllowed = false
 
     @Suppress("UNNECESSARY_SAFE_CALL", "USELESS_ELVIS")
     fun getInstalledApps(): List<ApplicationData> {
 
-        isInventoryComplete = false
+        isAppsListComplete = false
         try {
 
-            val permissionRequested = multiUserSupport
-                    && allowInteractAcrossUsersPermissionIfRequired(context, pathVars)
+            val permissionRequested = multiUserSupport && allowInteractAcrossUsersPermissionIfRequired(
+                context,
+                pathVars,
+                preferenceRepository.get(),
+                appsRepository
+            )
 
             reentrantLock.lockInterruptibly()
             crossUserQueriesAllowed = multiUserSupport && isInteractAcrossUsersPermissionGranted(context)
@@ -133,7 +140,7 @@ class InstalledApplicationsManager private constructor(
             val installedApps = loadApplications(packageManager, crossUserQueriesAllowed && hasOtherProfiles)
             // RootCommands is asynchronous: a pre-grant snapshot is not a complete cross-user scan.
             if (hasOtherProfiles && permissionRequested && !crossUserQueriesAllowed) {
-                isInventoryComplete = false
+                isAppsListComplete = false
             }
 
             val userAppsMap = hashMapOf<Int, ApplicationData>()
@@ -145,18 +152,22 @@ class InstalledApplicationsManager private constructor(
                 if (!isAppIncluded(applicationInfo) && !hasOtherProfiles) return@forEach
 
                 val name = loadAppName(applicationInfo, packageManager)
-                val icon = loadAppIcon(applicationInfo, packageManager)
 
                 if (applicationInfo.uid / UIDS_PER_USER == ownUID / UIDS_PER_USER) {
-                    createApplicationData(applicationInfo, packageManager, name, icon)?.let { app ->
+                    createApplicationData(applicationInfo, packageManager, name)?.let { app ->
                         val first = !userAppsMap.containsKey(app.uid)
                         mergeApplication(userAppsMap, app)
                         if (first) updateDisplayedList(app)
                     }
                 }
                 if (hasOtherProfiles) {
-                    checkPartOfMultiUser(applicationInfo, name, icon, userIds, packageManager,
-                        multiUserAppsMap).values.forEach { mergeApplication(multiUserAppsMap, it) }
+                    checkPartOfMultiUser(
+                        applicationInfo,
+                        name,
+                        userIds,
+                        packageManager,
+                        multiUserAppsMap
+                    )
                 }
             }
 
@@ -179,11 +190,11 @@ class InstalledApplicationsManager private constructor(
 
             return applications.sorted()
         } catch (e: Exception) {
-            isInventoryComplete = false
+            isAppsListComplete = false
             loge("InstalledApplications getInstalledApps", e)
         } finally {
             onAppAddListener = null
-            if (reentrantLock.isLocked && reentrantLock.isHeldByCurrentThread) {
+            if (reentrantLock.isHeldByCurrentThread) {
                 reentrantLock.unlock()
             }
         }
@@ -201,13 +212,13 @@ class InstalledApplicationsManager private constructor(
             @Suppress("DEPRECATION")
             flags or PackageManager.GET_UNINSTALLED_PACKAGES
         }
-        isInventoryComplete = true
+        isAppsListComplete = true
         if (acrossProfiles) {
             try {
                 return queryApplications(packageManager, flags or MATCH_ANY_USER)
             } catch (e: SecurityException) {
                 // The permission may have changed, or the device may impose additional restrictions.
-                isInventoryComplete = false
+                isAppsListComplete = false
                 logw("InstalledApplications cross-profile query", e)
             }
         }
@@ -221,12 +232,11 @@ class InstalledApplicationsManager private constructor(
             packageManager.getInstalledApplications(flags)
         }
 
-    private fun isAppUseInternet(
+    private fun hasInternetPermission(
         packageManager: PackageManager,
         applicationInfo: ApplicationInfo
     ): Boolean {
-        var useInternet = false
-        try {
+        return try {
 
             val pInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 packageManager.getPackageInfo(
@@ -240,21 +250,13 @@ class InstalledApplicationsManager private constructor(
                 )
             }
 
-            if (pInfo.requestedPermissions != null) {
-                for (permInfo in pInfo.requestedPermissions) {
-                    if (permInfo == Manifest.permission.INTERNET) {
-                        useInternet = true
-                        break
-                    }
-                }
-            }
+            pInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
         } catch (_: PackageManager.NameNotFoundException) {
-            useInternet = true
+            true
         } catch (e: Exception) {
-            useInternet = true
-            logw("InstalledApplications isAppUseInternet", e)
+            logw("InstalledApplications hasInternetPermission", e)
+            true
         }
-        return useInternet
     }
 
     private fun isAppSystem(applicationInfo: ApplicationInfo) =
@@ -276,19 +278,6 @@ class InstalledApplicationsManager private constructor(
         logw("InstalledApplications get name", e)
         info.packageName
     }
-
-    private fun loadAppIcon(info: ApplicationInfo, packageManager: PackageManager): Drawable? =
-        if (iconIsRequired) {
-            //packageManager.getApplicationIcon(info)
-            try {
-                info.loadIcon(packageManager)
-            } catch (e: Exception) {
-                logw("InstalledApplications get icon", e)
-                null
-            }
-        } else {
-            null
-        }
 
     private fun queryProfileApplications(profile: UserHandle): List<ApplicationInfo> {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
@@ -315,8 +304,7 @@ class InstalledApplicationsManager private constructor(
                     val app = createApplicationData(
                         info,
                         packageManager,
-                        loadAppName(info, packageManager),
-                        loadAppIcon(info, packageManager)) ?: continue
+                        loadAppName(info, packageManager)) ?: continue
                     val first = !apps.containsKey(app.uid)
                     mergeApplication(apps, app)
                     if (first) updateDisplayedList(app)
@@ -324,7 +312,7 @@ class InstalledApplicationsManager private constructor(
             } catch (_: SecurityException) {
                 // Launcher visibility is optional; keep results from the existing ownership queries.
             } catch (e: Exception) {
-                isInventoryComplete = false
+                isAppsListComplete = false
                 logw("InstalledApplications profile enumeration", e)
             }
         }
@@ -333,11 +321,10 @@ class InstalledApplicationsManager private constructor(
     private fun createApplicationData(
         info: ApplicationInfo,
         packageManager: PackageManager,
-        name: String,
-        icon: Drawable?
+        name: String
     ): ApplicationData? {
         if (!isAppIncluded(info)) return null
-        val internet = isAppUseInternet(packageManager, info)
+        val internet = hasInternetPermission(packageManager, info)
         if (isAppContainsResourcesOnly(info) && !internet) return null
         if (!captivePortalUidSearchingFinished
             && captivePortalPattern.matcher(info.packageName.lowercase()).matches()) {
@@ -345,9 +332,9 @@ class InstalledApplicationsManager private constructor(
         }
         val archived = isAppArchived(info)
         return ApplicationData(
-            name = name, pack = info.packageName, uid = info.uid, icon = icon,
+            name = name, pack = info.packageName, uid = info.uid,
             system = isAppSystem(info), hasInternetPermission = internet,
-            active = activeApps.contains(info.uid.toString()), archived = archived,
+            archived = archived,
             user = info.uid / UIDS_PER_USER, disabled = !archived && !info.enabled
         )
     }
@@ -373,7 +360,6 @@ class InstalledApplicationsManager private constructor(
         }
         val merged = app.copy(
             pack = pack,
-            icon = app.icon ?: previous.icon,
             system = system,
             hasInternetPermission = internet,
             archived = archived, disabled = disabled
@@ -391,14 +377,10 @@ class InstalledApplicationsManager private constructor(
     private fun checkPartOfMultiUser(
         applicationInfo: ApplicationInfo,
         name: String,
-        icon: Drawable?,
         userIds: List<Int>,
         packageManager: PackageManager,
-        multiUserAppsMap: Map<Int, ApplicationData>
-    ): Map<Int, ApplicationData> {
-
-        val singleAppMultiUserAppsMap = hashMapOf<Int, ApplicationData>()
-
+        multiUserAppsMap: MutableMap<Int, ApplicationData>
+    ) {
         for (userId in userIds) {
 
             if (userId == ownUID / UIDS_PER_USER) {
@@ -406,48 +388,43 @@ class InstalledApplicationsManager private constructor(
             }
 
             try {
-                tryCheckApp(
+                val app = tryCheckApp(
                     appInfo = applicationInfo,
                     name = name,
-                    icon = icon,
                     userId = userId,
-                    packageManager = packageManager,
-                    multiUserAppsMap = multiUserAppsMap,
-                    singleAppMultiUserAppsMap = singleAppMultiUserAppsMap
-                )
+                    packageManager = packageManager
+                ) ?: continue
+                val first = !multiUserAppsMap.containsKey(app.uid)
+                mergeApplication(multiUserAppsMap, app)
+                if (first) {
+                    updateDisplayedList(app)
+                }
             } catch (_: SecurityException) {
-                if (crossUserQueriesAllowed) isInventoryComplete = false
+                if (crossUserQueriesAllowed) {
+                    isAppsListComplete = false
+                }
             } catch (e: Exception) {
-                isInventoryComplete = false
+                isAppsListComplete = false
                 loge("InstalledApplications checkPartOfMultiUser", e)
             }
         }
-
-        return singleAppMultiUserAppsMap
     }
 
     private fun tryCheckApp(
         appInfo: ApplicationInfo,
         name: String,
-        icon: Drawable?,
         userId: Int,
-        packageManager: PackageManager,
-        multiUserAppsMap: Map<Int, ApplicationData>,
-        singleAppMultiUserAppsMap: HashMap<Int, ApplicationData>
-    ) {
+        packageManager: PackageManager
+    ): ApplicationData? {
         val applicationUIDLong = userId.toLong() * UIDS_PER_USER + appInfo.uid % UIDS_PER_USER
         if (applicationUIDLong < 0 || applicationUIDLong > Int.MAX_VALUE) {
-            isInventoryComplete = false
-            return
+            isAppsListComplete = false
+            return null
         }
         val applicationUID = applicationUIDLong.toInt()
 
-        val profileInfo = loadProfileApplication(packageManager, appInfo, applicationUID) ?: return
-        val appData = createApplicationData(profileInfo, packageManager, name, icon) ?: return
-        singleAppMultiUserAppsMap[applicationUID] = appData
-        if (!multiUserAppsMap.containsKey(applicationUID)) {
-            updateDisplayedList(appData)
-        }
+        val profileInfo = loadProfileApplication(packageManager, appInfo, applicationUID) ?: return null
+        return createApplicationData(profileInfo, packageManager, name)
     }
 
     private fun loadProfileApplication(
@@ -480,11 +457,6 @@ class InstalledApplicationsManager private constructor(
     }
 
     private fun getKnownApplications(): ArrayList<ApplicationData> {
-        val defaultIcon = if (iconIsRequired) {
-            ContextCompat.getDrawable(context, android.R.drawable.sym_def_app_icon)
-        } else {
-            null
-        }
         val userId = ownUID / UIDS_PER_USER
         val adb = getUidForName("adb", 1011 + userId * UIDS_PER_USER)
         val media = getUidForName("media", 1013 + userId * UIDS_PER_USER)
@@ -503,109 +475,85 @@ class InstalledApplicationsManager private constructor(
                 "Kernel",
                 "uid -1",
                 -1,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains("-1")
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Root",
                 "root",
                 0,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains("0")
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Android Debug Bridge",
                 "adb",
                 adb,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(adb.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Media server",
                 "media",
                 media,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(media.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "VPN",
                 "vpn",
                 vpn,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(vpn.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Digital Rights Management",
                 "drm",
                 drm,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(drm.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Multicast DNS",
                 "mdnsr",
                 mdns,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(mdns.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "GPS",
                 "gps",
                 gps,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(gps.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "DNS",
                 "dns",
                 dns,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(dns.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "DNS Tether",
                 "dns.tether",
                 dnsTether,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(dnsTether.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Linux shell",
                 "shell",
                 shell,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(shell.toString())
+                hasInternetPermission = true
             ),
             ApplicationData(
                 "Nobody",
                 "nobody",
                 nobody,
-                defaultIcon,
                 system = true,
-                true,
-                activeApps.contains(nobody.toString())
+                hasInternetPermission = true
             )
 
         )
@@ -616,21 +564,10 @@ class InstalledApplicationsManager private constructor(
                     "Clat",
                     "clat",
                     clat,
-                    defaultIcon,
                     system = true,
-                    true,
-                    activeApps.contains(clat.toString())
+                    hasInternetPermission = true
                 )
             )
-        }
-
-        if (showSpecialApps) {
-            for (app in getFirewallApplications(context)) {
-                specialDataApps.add(app.copy(
-                    icon = defaultIcon,
-                    active = activeApps.contains(app.uid.toString())
-                ))
-            }
         }
 
         return specialDataApps
@@ -651,37 +588,14 @@ class InstalledApplicationsManager private constructor(
     class Builder {
 
         private var onAppAddListener: OnAppAddListener? = null
-        private var activeApps = setOf<String>()
-        private var showSpecialApps = false
-        private var iconIsRequired = false
 
         fun setOnAppAddListener(onAppAddListener: OnAppAddListener): Builder {
             this.onAppAddListener = onAppAddListener
             return this
         }
 
-        fun activeApps(activeApps: Set<String>): Builder {
-            this.activeApps = activeApps
-            return this
-        }
-
-        fun showSpecialApps(show: Boolean): Builder {
-            this.showSpecialApps = show
-            return this
-        }
-
-        fun setIconRequired(): Builder {
-            this.iconIsRequired = true
-            return this
-        }
-
         fun build(): InstalledApplicationsManager =
-            InstalledApplicationsManager(
-                onAppAddListener,
-                activeApps,
-                showSpecialApps,
-                iconIsRequired
-            )
+            InstalledApplicationsManager(onAppAddListener)
     }
 
     companion object {

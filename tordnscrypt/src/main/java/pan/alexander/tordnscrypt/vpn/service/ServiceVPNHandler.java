@@ -19,8 +19,8 @@
 
 package pan.alexander.tordnscrypt.vpn.service;
 
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
 import static android.content.Context.CONNECTIVITY_SERVICE;
-
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.ConnectivityManager;
@@ -102,7 +102,7 @@ public class ServiceVPNHandler extends Handler {
 
     private final List<Rule> listRule = new CopyOnWriteArrayList<>();
     @Inject
-    public Rule.Inventory appInventory;
+    public InstalledAppsRepository appsRepository;
     @NonNull
     private final ServiceVPN serviceVPN;
     private ServiceVPN.Builder last_builder = null;
@@ -281,7 +281,7 @@ public class ServiceVPNHandler extends Handler {
 
     void startPrepared(VpnPreferenceHolder preferences) {
         listRule.clear();
-        listRule.addAll(appInventory.getRules(serviceVPN));
+        listRule.addAll(Rule.getRules(serviceVPN, preferenceRepository.get(), appsRepository));
         List<String> listAllowed = getAllowedRules();
 
         last_builder = vpnBuilder.get().getBuilder(serviceVPN, listAllowed, listRule);
@@ -314,7 +314,7 @@ public class ServiceVPNHandler extends Handler {
         ModulesStatus modulesStatus = ModulesStatus.getInstance();
         boolean fixTTL = shouldFixTTL();
 
-        ReloadPlan plan = prepareReload(preferences);
+        ReloadPlan plan = prepareReload();
 
         // A shutdown timeout must leave no temporary tethering rule for the retry to duplicate.
         // Confirm termination before blocking tethering or changing any TUN descriptor.
@@ -372,9 +372,9 @@ public class ServiceVPNHandler extends Handler {
         ModulesIptablesRules.allowTethering(serviceVPN, pathVars.get(), oldVpnInterfaceName);
     }
 
-    ReloadPlan prepareReload(VpnPreferenceHolder preferences) {
+    ReloadPlan prepareReload() {
         listRule.clear();
-        listRule.addAll(appInventory.getRules(serviceVPN));
+        listRule.addAll(Rule.getRules(serviceVPN, preferenceRepository.get(), appsRepository));
         List<String> listAllowed = getAllowedRules();
         return new ReloadPlan(vpnBuilder.get().getBuilder(serviceVPN, listAllowed, listRule), listAllowed);
     }

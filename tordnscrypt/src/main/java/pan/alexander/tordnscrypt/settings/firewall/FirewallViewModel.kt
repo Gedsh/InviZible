@@ -19,6 +19,8 @@
 
 package pan.alexander.tordnscrypt.settings.firewall
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppMapper
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -44,10 +46,10 @@ import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.utils.Utils
 import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager
 import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
 import pan.alexander.tordnscrypt.utils.logger.Logger.loge
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*
-import pan.alexander.tordnscrypt.vpn.Rule
 import java.util.concurrent.ConcurrentSkipListSet
 import javax.inject.Inject
 import javax.inject.Named
@@ -57,10 +59,9 @@ class FirewallViewModel @Inject constructor(
     @param:Named(DISPATCHER_COMPUTATION)
     private val dispatcherComputation: CoroutineDispatcher,
     private val pathVars: dagger.Lazy<PathVars>,
-    private val inventory: dagger.Lazy<Rule.Inventory> = dagger.Lazy {
-        App.instance.daggerComponent.getAppInventory().get()
-    }
-) : ViewModel(), InstalledApplicationsManager.OnAppAddListener {
+    private val appsRepository: dagger.Lazy<InstalledAppsRepository>,
+    private val installedAppsPolicy: dagger.Lazy<InstalledAppsPolicy>
+) : ViewModel() {
 
     private val firewallStateMutableLiveData = MutableLiveData<FirewallState>()
     val firewallStateLiveData: LiveData<FirewallState> get() = firewallStateMutableLiveData
@@ -177,20 +178,31 @@ class FirewallViewModel @Inject constructor(
 
             if (loadingInitially) {
                 val cached = withContext(dispatcherComputation) {
-                    inventory.get().getCachedApplications(App.instance)
+                    appsRepository.get().getCachedApplications()?.let {
+                        InstalledAppMapper.fromInstalledApp(it.apps)
+                    }
                 }
                 if (cached != null) {
-                    applyInstalledApps(cached.apps)
+                    applyInstalledApps(cached)
                     completeInventory = true
                     firewallStateMutableLiveData.value = FirewallState.Ready
                 }
             }
-            val scan = withContext(dispatcherComputation) {
-                inventory.get().refreshApplications(App.instance,
-                    if (loadingInitially && !completeInventory) this@FirewallViewModel else null)
+            val refreshedApps = withContext(dispatcherComputation) {
+                val scan = appsRepository.get().refreshApplications(
+                    if (loadingInitially && !completeInventory) {
+                        InstalledAppsRepository.Listener { onAppAdded(InstalledAppMapper.fromInstalledApp(it)) }
+                    } else {
+                        null
+                    })
+                if (scan.complete) {
+                    InstalledAppMapper.fromInstalledApp(scan.apps)
+                } else {
+                    null
+                }
             }
-            if (scan.complete) {
-                applyInstalledApps(scan.apps)
+            if (refreshedApps != null) {
+                applyInstalledApps(refreshedApps)
                 completeInventory = true
                 iconsVersionMutableLiveData.value = (iconsVersionMutableLiveData.value ?: 0) + 1
             }
@@ -265,7 +277,7 @@ class FirewallViewModel @Inject constructor(
         criticalSystemUids.addAll(Utils.getCriticalSystemUids(pathVars.get().appUid))
     }
 
-    override fun onAppAdded(application: ApplicationData) {
+    fun onAppAdded(application: ApplicationData) {
         viewModelScope.launch {
             if (!completeInventory) {
                 appsCompleteSet.add(createFirewallAppModel(application))
@@ -306,11 +318,11 @@ class FirewallViewModel @Inject constructor(
         if (!completeInventory) {
             return
         }
-        App.instance.daggerComponent.getInstalledAppsPolicy().get().saveSelections {
-            val owners = inventory.get().getCachedApplications(App.instance)?.apps?.associateBy { it.uid }
+        installedAppsPolicy.get().saveSelections {
+            val owners = appsRepository.get().getCachedApplications()?.apps?.associateBy { it.uid }
             val editable = appsCompleteSet.filter { app ->
                 app.applicationData.uid < 0 || owners == null
-                        || owners[app.applicationData.uid]?.hasSameOwner(app.applicationData) == true
+                        || owners[app.applicationData.uid]?.packages?.any { it in app.applicationData.packages } == true
             }
             var changed = false
             fun save(key: String, baseline: Set<Int>, selected: (FirewallAppModel) -> Boolean): MutableSet<Int> {

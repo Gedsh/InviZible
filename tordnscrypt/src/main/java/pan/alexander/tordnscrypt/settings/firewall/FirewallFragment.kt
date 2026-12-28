@@ -19,6 +19,8 @@
 
 package pan.alexander.tordnscrypt.settings.firewall
 
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
+
 import android.annotation.SuppressLint
 import android.content.SharedPreferences
 import android.os.Build
@@ -87,6 +89,9 @@ class FirewallFragment : Fragment(),
     @Inject
     lateinit var handler: dagger.Lazy<Handler>
 
+    @Inject
+    lateinit var appsRepository: dagger.Lazy<InstalledAppsRepository>
+
     private var _binding: FragmentFirewallBinding? = null
     private val binding get() = _binding!!
 
@@ -139,6 +144,7 @@ class FirewallFragment : Fragment(),
             requireContext(),
             defaultPreferences.get(),
             preferenceRepository.get(),
+            appsRepository,
             ::allowLan,
             ::allowWifi,
             ::allowGsm,
@@ -674,11 +680,7 @@ class FirewallFragment : Fragment(),
 
         for (firewallAppModel: FirewallAppModel in appsCurrentSet) {
             firewallAppModel.apply {
-                allowLan = if (viewModel.criticalSystemUids.contains(applicationData.uid)) {
-                    true
-                } else {
-                    allowLanForAll
-                }
+                allowLan = viewModel.criticalSystemUids.contains(applicationData.uid) || allowLanForAll
                 activatedApps.add(this)
             }
         }
@@ -713,11 +715,7 @@ class FirewallFragment : Fragment(),
 
         for (firewallAppModel: FirewallAppModel in appsCurrentSet) {
             firewallAppModel.apply {
-                allowWifi = if (viewModel.criticalSystemUids.contains(applicationData.uid)) {
-                    true
-                } else {
-                    allowWifiForAll
-                }
+                allowWifi = viewModel.criticalSystemUids.contains(applicationData.uid) || allowWifiForAll
                 activatedApps.add(this)
             }
         }
@@ -755,11 +753,7 @@ class FirewallFragment : Fragment(),
 
         for (firewallAppModel: FirewallAppModel in appsCurrentSet) {
             firewallAppModel.apply {
-                allowGsm = if (viewModel.criticalSystemUids.contains(applicationData.uid)) {
-                    true
-                } else {
-                    allowGsmForAll
-                }
+                allowGsm = viewModel.criticalSystemUids.contains(applicationData.uid) || allowGsmForAll
                 activatedApps.add(this)
             }
         }
@@ -797,11 +791,7 @@ class FirewallFragment : Fragment(),
 
         for (firewallAppModel: FirewallAppModel in appsCurrentSet) {
             firewallAppModel.apply {
-                allowRoaming = if (viewModel.criticalSystemUids.contains(applicationData.uid)) {
-                    true
-                } else {
-                    allowRoamingForAll
-                }
+                allowRoaming = viewModel.criticalSystemUids.contains(applicationData.uid) || allowRoamingForAll
                 activatedApps.add(this)
             }
         }
@@ -841,11 +831,7 @@ class FirewallFragment : Fragment(),
 
         for (firewallAppModel: FirewallAppModel in appsCurrentSet) {
             firewallAppModel.apply {
-                allowVPN = if (viewModel.criticalSystemUids.contains(applicationData.uid)) {
-                    true
-                } else {
-                    allowVPNForAll
-                }
+                allowVPN = viewModel.criticalSystemUids.contains(applicationData.uid) || allowVPNForAll
                 activatedApps.add(this)
             }
         }

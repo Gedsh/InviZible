@@ -13,7 +13,7 @@ import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage
 internal fun newLogPresenter(interactor: Lazy<ConnectionLogRecordsInteractor>): ConnectionLogsPresenter {
     val context = InstrumentationRegistry.getInstrumentation().targetContext
     val names by lazy {
-        InstalledAppNamesStorage(Dispatchers.Unconfined).apply {
+        InstalledAppNamesStorage(Dispatchers.Unconfined, dagger.Lazy { error("Unexpected app discovery") }).apply {
             updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = android.os.Process.myUid())))
         }
     }

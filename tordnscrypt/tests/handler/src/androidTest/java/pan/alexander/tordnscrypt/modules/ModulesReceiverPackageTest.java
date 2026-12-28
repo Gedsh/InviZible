@@ -1,5 +1,7 @@
 package pan.alexander.tordnscrypt.modules;
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies;
+
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 import static pan.alexander.tordnscrypt.utils.enums.ModuleState.RUNNING;
@@ -52,7 +54,8 @@ public final class ModulesReceiverPackageTest {
             }
         };
         final ModulesReceiver receiver = new ModulesReceiver(
-                null, null, null, null, null, null, null, null, null);
+                null, null, null, null, null, null, null, null, null, null,
+                InstalledAppsTestDependencies.inventory(context));
         final Method packageChanged;
 
         Fixture() throws Exception {

@@ -1,5 +1,6 @@
 package pan.alexander.tordnscrypt.utils.apps;
 
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsRepositoryImpl;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -80,6 +81,14 @@ public final class CrossUserPermissionDeviceTest {
         App app = App.getInstance();
         PreferenceRepository preferences = app.getDaggerComponent().getPreferenceRepository().get();
         SharedPreferences defaults = PreferenceManager.getDefaultSharedPreferences(context);
+        java.util.concurrent.atomic.AtomicReference<InstalledAppsRepositoryImpl> inventoryReference =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        InstalledAppsPolicy policy = new InstalledAppsPolicy(context, preferences, defaults,
+                inventoryReference::get);
+        dagger.Lazy<InstalledAppsPolicy> appsPolicy = () -> policy;
+        InstalledAppsRepositoryImpl inventory = new InstalledAppsRepositoryImpl(
+                new AndroidInstalledAppsDataSource(context, appsPolicy));
+        inventoryReference.set(inventory);
         boolean root = preferences.getBoolPreference(ROOT_IS_AVAILABLE);
         boolean multiUserPresent = defaults.contains(MULTI_USER_SUPPORT);
         boolean multiUser = defaults.getBoolean(MULTI_USER_SUPPORT, true);
@@ -87,7 +96,8 @@ public final class CrossUserPermissionDeviceTest {
         boolean update = rulesUpdateRequested(modules);
         ViewModelStore store = new ViewModelStore();
         FirewallViewModel model = new FirewallViewModel(app.getDaggerComponent().getPreferenceRepository(),
-                Dispatchers.getDefault(), app.getDaggerComponent().getPathVars(), app.getDaggerComponent().getAppInventory());
+                Dispatchers.getDefault(), app.getDaggerComponent().getPathVars(),
+                () -> inventory, appsPolicy);
         CountDownLatch changed = new CountDownLatch(1), ready = new CountDownLatch(1);
         AtomicInteger notifications = new AtomicInteger();
         LocalBroadcastManager broadcasts = LocalBroadcastManager.getInstance(context);
@@ -107,9 +117,8 @@ public final class CrossUserPermissionDeviceTest {
             InstalledApplicationsManager beforeManager = new InstalledApplicationsManager.Builder().build();
             List<ApplicationData> before = beforeManager.getInstalledApps();
             assertFalse(before.isEmpty());
-            Rule.Inventory inventory = new Rule.Inventory();
-            assertFalse(inventory.getRules(context).isEmpty());
-            Field versionField = Rule.class.getDeclaredField("inventoryVersion");
+            assertFalse(Rule.getRules(context, app.getDaggerComponent().getPreferenceRepository().get(), inventory).isEmpty());
+            Field versionField = AndroidInstalledAppsDataSource.class.getDeclaredField("inventoryVersion");
             versionField.setAccessible(true);
             AtomicLong version = (AtomicLong) versionField.get(null);
             long beforeVersion = version.get();
@@ -133,9 +142,9 @@ public final class CrossUserPermissionDeviceTest {
                 model.getAppsCompleteSet().add(edited);
                 model.getFirewallStateLiveData().observeForever(observer);
                 preferences.setBoolPreference(ROOT_IS_AVAILABLE, true);
-                assertTrue(CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get()));
+                assertTrue(CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get(), preferences, () -> inventory));
                 assertTrue("An overlapping request must share the pending grant",
-                        CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get()));
+                        CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get(), preferences, () -> inventory));
             });
             assertTrue("Approve su for the isolated app if prompted", changed.await(45, TimeUnit.SECONDS));
             assertTrue(Utils.isInteractAcrossUsersPermissionGranted(context));
@@ -155,14 +164,14 @@ public final class CrossUserPermissionDeviceTest {
             });
             assertEquals(1, notifications.get());
             assertFalse("A verified grant must not be queued again",
-                    CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get()));
+                    CrossUserPermission.request(context, app.getDaggerComponent().getPathVars().get(), preferences, () -> inventory));
             InstalledApplicationsManager afterManager = new InstalledApplicationsManager.Builder().build();
             List<ApplicationData> after = afterManager.getInstalledApps();
-            List<Rule> rules = inventory.getRules(context);
+            List<Rule> rules = Rule.getRules(context, app.getDaggerComponent().getPreferenceRepository().get(), inventory);
             assertFalse(rules.isEmpty());
             Map<Integer, Integer> beforeCounts = counts(before), afterCounts = counts(after);
             Log.i("CrossUserGrantDevice", "before=" + beforeCounts + " after=" + afterCounts
-                    + " complete=" + afterManager.isInventoryComplete() + " rules=" + rules.size()
+                    + " complete=" + afterManager.isAppsListComplete() + " rules=" + rules.size()
                     + " notifications=" + notifications.get() + " fullPermission=false");
             boolean foreign = false, foreignRule = false, foreignRow = false;
             int ownUser = Process.myUid() / 100_000;

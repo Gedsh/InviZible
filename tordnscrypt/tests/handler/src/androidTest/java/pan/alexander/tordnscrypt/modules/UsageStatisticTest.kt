@@ -98,7 +98,7 @@ class UsageStatisticTest {
             as ConnectionCheckerInteractor
         val receiver = ModulesReceiver(null, null, { checker }, null,
             CoroutineExecutor(scope, CoroutineExceptionHandler { _, error -> throw AssertionError(error) }),
-            null, null, null, null)
+            null, null, null, null, null, null)
         init {
             status.mode = OperationMode.PROXY_MODE
             status.isDeviceInteractive = false

@@ -31,7 +31,8 @@ class InstalledAppsPolicyTest {
                 else -> error("Unexpected preference call: ${method.name}")
             }
         } as PreferenceRepository
-        val policy = InstalledAppsPolicy(context, repository, defaults)
+        val policy = InstalledAppsPolicy(context, repository, defaults,
+            InstalledAppsTestDependencies.inventory(context))
 
         init {
             assertTrue(defaults.edit().clear().commit())

@@ -1,5 +1,11 @@
 package pan.alexander.tordnscrypt.settings.firewall
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies
+
+import pan.alexander.tordnscrypt.utils.apps.AndroidInstalledAppsDataSource
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
+import androidx.preference.PreferenceManager
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsRepositoryImpl
 import android.content.Intent
 import android.os.Looper
 import androidx.lifecycle.Observer
@@ -28,6 +34,13 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 
 @RunWith(AndroidJUnit4::class)
 class FirewallPermissionRefreshTest {
+    private val policy by lazy {
+        InstalledAppsPolicy(App.instance,
+            App.instance.daggerComponent.getPreferenceRepository().get(),
+            PreferenceManager.getDefaultSharedPreferences(App.instance),
+            InstalledAppsTestDependencies.inventory())
+    }
+    private val appsPolicy = dagger.Lazy { policy }
     private fun retainViewModel(store: ViewModelStore, model: FirewallViewModel) {
         ViewModelProvider(store, object : ViewModelProvider.Factory {
             override fun <T : ViewModel> create(modelClass: Class<T>): T =
@@ -65,7 +78,8 @@ class FirewallPermissionRefreshTest {
         BlockedInventory().use { scan ->
             val store = ViewModelStore()
             val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher,
-                App.instance.daggerComponent.getPathVars(), dagger.Lazy { pan.alexander.tordnscrypt.vpn.Rule.Inventory() })
+                App.instance.daggerComponent.getPathVars(), dagger.Lazy { InstalledAppsRepositoryImpl(AndroidInstalledAppsDataSource(App.instance, appsPolicy)) },
+                appsPolicy)
             val offMain = AtomicBoolean()
             val ready = CountDownLatch(1)
             val observer = Observer<FirewallState> { if (it == FirewallState.Ready) ready.countDown() }
@@ -113,7 +127,8 @@ class FirewallPermissionRefreshTest {
             val store = ViewModelStore()
             val preferences = Preferences()
             val model = FirewallViewModel(dagger.Lazy { preferences.repository }, scan.dispatcher,
-                component.getPathVars(), dagger.Lazy { pan.alexander.tordnscrypt.vpn.Rule.Inventory() })
+                component.getPathVars(), dagger.Lazy { InstalledAppsRepositoryImpl(AndroidInstalledAppsDataSource(App.instance, appsPolicy)) },
+                appsPolicy)
             val original = FirewallAppModel(
                 ApplicationData("Edited", "example.edited", 12345, null, false, true, false, false, false, 0),
                 true, true, true, true, true, false
@@ -174,11 +189,14 @@ class FirewallPermissionRefreshTest {
         val app = App.instance
         val component = app.daggerComponent
         val store = ViewModelStore()
-        val model = FirewallViewModel(component.getPreferenceRepository(), Dispatchers.Default, component.getPathVars())
+        val inventory = InstalledAppsRepositoryImpl(AndroidInstalledAppsDataSource(app, appsPolicy))
+        val model = FirewallViewModel(component.getPreferenceRepository(), Dispatchers.Default,
+            component.getPathVars(), dagger.Lazy { inventory }, appsPolicy)
         val ready = CountDownLatch(1)
         val observer = Observer<FirewallState> { if (it == FirewallState.Ready) ready.countDown() }
-        val data = InstalledApplicationsManager.Builder().showSpecialApps(true).build()
-            .getInstalledApps().first { it.uid >= android.os.Process.FIRST_APPLICATION_UID }
+        val applications = InstalledApplicationsManager.Builder().build().getInstalledApps() +
+            InstalledApplicationsManager.getFirewallApplications(app)
+        val data = applications.first { it.uid >= android.os.Process.FIRST_APPLICATION_UID }
         val uid = data.uid
         val original = FirewallAppModel(
             if (staleState) data.copy(archived = !data.archived, disabled = !data.disabled) else data,

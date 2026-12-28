@@ -1,7 +1,12 @@
 package pan.alexander.tordnscrypt.vpn;
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppMapper;
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsRepositoryImpl;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsSnapshot;
+import pan.alexander.tordnscrypt.domain.apps.InstalledApp;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository.Listener;
+import pan.alexander.tordnscrypt.utils.apps.AndroidInstalledAppsDataSource;
 import static org.junit.Assert.*;
-import static org.junit.Assume.assumeTrue;
 import static pan.alexander.tordnscrypt.proxy.ProxyFragmentKt.CLEARNET_APPS_FOR_PROXY;
 import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.*;
 
@@ -19,7 +24,6 @@ import android.os.Build;
 import android.os.UserHandle;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
-import androidx.core.content.ContextCompat;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import org.junit.Test;
@@ -112,22 +116,23 @@ public final class RuleInventoryTest {
         volatile Runnable duringProfiles;
         volatile Runnable duringReconcile;
         List<UserHandle> profiles = Collections.singletonList(android.os.Process.myUserHandle());
-        final Rule.Inventory inventory = new Rule.Inventory(new Rule.Inventory.Source() {
-            @Override public Rule.Inventory.Scan load() {
+        final InstalledAppsRepositoryImpl inventory = new InstalledAppsRepositoryImpl(
+                new AndroidInstalledAppsDataSource(context, prefs, () -> { throw new AssertionError(); }) {
+            @Override public InstalledAppsSnapshot load(Listener listener) {
                 loads.incrementAndGet();
                 Runnable action = duringLoad;
                 if (action != null) action.run();
                 if (fail) throw new IllegalStateException("Injected inventory failure");
-                return new Rule.Inventory.Scan(installed, complete);
+                return new InstalledAppsSnapshot(InstalledAppMapper.fromApplicationData(installed), complete);
             }
-            @Override public List<UserHandle> profiles(Context context) {
+            @Override public List<UserHandle> profiles() {
                 if (duringProfiles != null) {
                     duringProfiles.run();
                 }
                 return profiles;
             }
             @Override public long elapsedRealtime() { return now; }
-            @Override public void onComplete(List<ApplicationData> apps, boolean scopeChanged, boolean updateRules) {
+            @Override public void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules) {
                 if (duringReconcile != null) {
                     duringReconcile.run();
                 }
@@ -141,7 +146,7 @@ public final class RuleInventoryTest {
                     .putBoolean(VPN_SERVICE_ENABLED, true).commit());
         }
 
-        List<Rule> rules() { return inventory.getRules(context, prefs, repository); }
+        List<Rule> rules() { return Rule.buildRules(prefs, repository, inventory.getApplicationsForRules().apps); }
         void set(String name, String... uids) { sets.put(name, new HashSet<>(Arrays.asList(uids))); }
 
         @Override public void close() {
@@ -165,16 +170,16 @@ public final class RuleInventoryTest {
 
     @Test public void foregroundRefreshRetainsRevisionUntilMetadataChangesAndRenewsExpiry() {
         try (Fixture f = new Fixture()) {
-            Rule.Inventory.Scan first = f.inventory.getApplications(f.context, f.prefs, null);
+            InstalledAppsSnapshot first = f.inventory.getApplications(null);
             f.now += 23L * 60 * 60 * 1000;
-            Rule.Inventory.Scan same = f.inventory.refreshApplications(f.context, null);
+            InstalledAppsSnapshot same = f.inventory.refreshApplications(null);
             assertTrue(same.complete);
             assertEquals(first.revision, same.revision);
             f.now += 2L * 60 * 60 * 1000;
             f.rules();
             assertEquals(2, f.loads.get());
             f.installed = Arrays.asList(app("Renamed", "example.first", 10001), f.installed.get(1));
-            Rule.Inventory.Scan renamed = f.inventory.refreshApplications(f.context, null);
+            InstalledAppsSnapshot renamed = f.inventory.refreshApplications(null);
             assertTrue(renamed.revision > first.revision);
             assertEquals(3, f.loads.get());
             assertEquals(Arrays.asList(true, true, true), f.ruleUpdates);
@@ -183,19 +188,19 @@ public final class RuleInventoryTest {
 
     @Test public void failedAndIncompleteForegroundRefreshKeepTheCompleteDisplayCache() {
         try (Fixture f = new Fixture()) {
-            Rule.Inventory.Scan first = f.inventory.getApplications(f.context, f.prefs, null);
+            InstalledAppsSnapshot first = f.inventory.getApplications(null);
             f.now += 24L * 60 * 60 * 1000;
             f.fail = true;
-            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
-            Rule.Inventory.Scan cached = f.inventory.getCachedApplications(f.context);
+            assertFalse(f.inventory.refreshApplications(null).complete);
+            InstalledAppsSnapshot cached = f.inventory.getCachedApplications();
             assertNotNull(cached);
             assertEquals(first.revision, cached.revision);
             assertEquals(2, cached.apps.size());
             f.fail = false;
             f.complete = false;
             f.installed = Collections.singletonList(f.installed.get(0));
-            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
-            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
+            assertFalse(f.inventory.refreshApplications(null).complete);
+            assertEquals(2, f.inventory.getCachedApplications().apps.size());
             assertEquals(1, f.completions.get());
             f.rules();
             assertEquals(4, f.loads.get());
@@ -217,11 +222,11 @@ public final class RuleInventoryTest {
             };
             java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
-                java.util.concurrent.Future<Rule.Inventory.Scan> refresh = workers.submit(
-                        () -> f.inventory.refreshApplications(f.context, null));
+                java.util.concurrent.Future<InstalledAppsSnapshot> refresh = workers.submit(
+                        () -> f.inventory.refreshApplications(null));
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                java.util.concurrent.Future<Rule.Inventory.Scan> cached = workers.submit(
-                        () -> f.inventory.getCachedApplications(f.context));
+                java.util.concurrent.Future<InstalledAppsSnapshot> cached = workers.submit(
+                        () -> f.inventory.getCachedApplications());
                 assertEquals(2, cached.get(1, TimeUnit.SECONDS).apps.size());
                 release.countDown();
                 assertTrue(refresh.get(5, TimeUnit.SECONDS).complete);
@@ -243,10 +248,10 @@ public final class RuleInventoryTest {
             };
             java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
-                java.util.concurrent.Future<Rule.Inventory.Scan> refresh = workers.submit(
-                        () -> f.inventory.refreshApplications(f.context, null));
+                java.util.concurrent.Future<InstalledAppsSnapshot> refresh = workers.submit(
+                        () -> f.inventory.refreshApplications(null));
                 assertTrue(reconciling.await(5, TimeUnit.SECONDS));
-                assertNotNull(f.inventory.getCachedApplications(f.context));
+                assertNotNull(f.inventory.getCachedApplications());
                 java.util.concurrent.Future<List<Rule>> rules = workers.submit(f::rules);
                 try {
                     rules.get(100, TimeUnit.MILLISECONDS);
@@ -285,11 +290,11 @@ public final class RuleInventoryTest {
             java.util.concurrent.ExecutorService second = java.util.concurrent.Executors.newSingleThreadExecutor(
                     task -> new Thread(task, "inventory-second-refresh"));
             try {
-                java.util.concurrent.Future<Rule.Inventory.Scan> one = first.submit(
-                        () -> f.inventory.refreshApplications(f.context, null));
+                java.util.concurrent.Future<InstalledAppsSnapshot> one = first.submit(
+                        () -> f.inventory.refreshApplications(null));
                 assertTrue(scanning.await(5, TimeUnit.SECONDS));
-                java.util.concurrent.Future<Rule.Inventory.Scan> two = second.submit(
-                        () -> f.inventory.refreshApplications(f.context, null));
+                java.util.concurrent.Future<InstalledAppsSnapshot> two = second.submit(
+                        () -> f.inventory.refreshApplications(null));
                 assertTrue(secondEntered.await(5, TimeUnit.SECONDS));
                 releaseScan.countDown();
                 assertTrue(one.get(5, TimeUnit.SECONDS).complete);
@@ -323,21 +328,21 @@ public final class RuleInventoryTest {
             AtomicInteger scopes = new AtomicInteger();
             f.duringProfiles = () -> {
                 if (scopes.incrementAndGet() == 3) {
-                    Rule.invalidateInstalledApps();
+                    f.inventory.invalidate();
                 }
             };
             f.installed = Collections.singletonList(f.installed.get(0));
-            Rule.Inventory.Scan scan = f.inventory.refreshApplications(f.context, null);
+            InstalledAppsSnapshot scan = f.inventory.refreshApplications(null);
             assertFalse(scan.complete);
             assertEquals(1, f.completions.get());
-            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
+            assertEquals(2, f.inventory.getCachedApplications().apps.size());
         }
     }
 
     @Test public void packagePolicyUpdateDuringFinalValidationRejectsTheOlderScan() {
         try (Fixture f = new Fixture()) {
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
-            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs);
+            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs, () -> f.inventory);
             policy.reconcile(f.installed, false);
             f.rules();
             f.duringReconcile = () -> policy.reconcile(f.installed, false);
@@ -348,7 +353,7 @@ public final class RuleInventoryTest {
                     policy.setAllowed(10003, true);
                 }
             };
-            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            assertFalse(f.inventory.refreshApplications(null).complete);
             assertEquals(1, f.completions.get());
             assertTrue(f.sets.get(pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_ALLOW_WIFI_PREF)
                     .contains("10003"));
@@ -357,7 +362,7 @@ public final class RuleInventoryTest {
 
     @Test public void packagePolicyUpdatesCannotOvertakeTheScanCommit() throws Exception {
         try (Fixture f = new Fixture()) {
-            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs);
+            InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs, () -> f.inventory);
             policy.reconcile(f.installed, false);
             f.rules();
             CountDownLatch committing = new CountDownLatch(1), release = new CountDownLatch(1);
@@ -368,8 +373,8 @@ public final class RuleInventoryTest {
             };
             java.util.concurrent.ExecutorService workers = java.util.concurrent.Executors.newFixedThreadPool(2);
             try {
-                java.util.concurrent.Future<Rule.Inventory.Scan> scan = workers.submit(
-                        () -> f.inventory.refreshApplications(f.context, null));
+                java.util.concurrent.Future<InstalledAppsSnapshot> scan = workers.submit(
+                        () -> f.inventory.refreshApplications(null));
                 assertTrue(committing.await(5, TimeUnit.SECONDS));
                 java.util.concurrent.Future<Boolean> event = workers.submit(
                         () -> policy.packageAdded(app("Added", "example.added", 10003)));
@@ -394,20 +399,20 @@ public final class RuleInventoryTest {
     @Test public void scopeChangeHidesTheCachedForegroundSnapshot() {
         try (Fixture f = new Fixture()) {
             f.rules();
-            assertNotNull(f.inventory.getCachedApplications(f.context));
+            assertNotNull(f.inventory.getCachedApplications());
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
-            assertNull(f.inventory.getCachedApplications(f.context));
+            assertNull(f.inventory.getCachedApplications());
         }
     }
 
     @Test public void invalidatedScanDoesNotPublishOrReconcileItsIncompleteMembership() {
         try (Fixture f = new Fixture()) {
             f.rules();
-            f.duringLoad = Rule::invalidateInstalledApps;
+            f.duringLoad = f.inventory::invalidate;
             f.installed = Collections.singletonList(f.installed.get(0));
-            assertFalse(f.inventory.refreshApplications(f.context, null).complete);
+            assertFalse(f.inventory.refreshApplications(null).complete);
             assertEquals(1, f.completions.get());
-            assertEquals(2, f.inventory.getCachedApplications(f.context).apps.size());
+            assertEquals(2, f.inventory.getCachedApplications().apps.size());
         }
     }
 
@@ -458,9 +463,9 @@ public final class RuleInventoryTest {
             app.addName("Shared UID sibling");
             f.installed = Collections.singletonList(app);
             assertEquals("First, Shared UID sibling", f.rules().get(0).appName);
-            Rule.Inventory.Scan screen = f.inventory.getApplications(f.context, f.prefs, null);
+            InstalledAppsSnapshot screen = f.inventory.getApplications(null);
             assertTrue(screen.complete);
-            ApplicationData row = screen.apps.get(0);
+            ApplicationData row = InstalledAppMapper.fromInstalledApp(screen.apps.get(0));
             assertEquals(10001, row.getUid());
             assertEquals("example.first", row.getPack());
             assertEquals(new HashSet<>(Arrays.asList("First", "Shared UID sibling")), row.getNames());
@@ -469,10 +474,15 @@ public final class RuleInventoryTest {
             assertNull(row.getIcon());
             row.setActive(true);
             row.addName("UI edit");
-            screen.apps.clear();
+            try {
+                screen.apps.clear();
+                fail("Shared metadata must be immutable");
+            } catch (UnsupportedOperationException expected) {
+                // Screens receive a separate mutable presentation model.
+            }
             app.addName("Changed source");
-            Rule.Inventory.Scan next = f.inventory.getApplications(f.context, f.prefs, null);
-            assertFalse(next.apps.get(0).getActive());
+            InstalledAppsSnapshot next = f.inventory.getApplications(null);
+            assertFalse(InstalledAppMapper.fromInstalledApp(next.apps.get(0)).getActive());
             assertEquals("First, Shared UID sibling", next.apps.get(0).toString());
             assertEquals("First, Shared UID sibling", f.rules().get(0).appName);
             assertEquals(1, f.loads.get());
@@ -481,7 +491,7 @@ public final class RuleInventoryTest {
 
     @Test public void vpnReusesScreenMetadataAndStillReadsCurrentRoutingPreferences() {
         try (Fixture f = new Fixture()) {
-            assertEquals(2, f.inventory.getApplications(f.context, f.prefs, null).apps.size());
+            assertEquals(2, f.inventory.getApplications(null).apps.size());
             f.set(CLEARNET_APPS, "10001");
             assertFalse(f.rules().get(0).apply);
             assertEquals(1, f.loads.get());
@@ -491,9 +501,9 @@ public final class RuleInventoryTest {
     @Test public void incompleteScreenInventoryIsNotCached() {
         try (Fixture f = new Fixture()) {
             f.complete = false;
-            assertFalse(f.inventory.getApplications(f.context, f.prefs, null).complete);
+            assertFalse(f.inventory.getApplications(null).complete);
             f.complete = true;
-            assertTrue(f.inventory.getApplications(f.context, f.prefs, null).complete);
+            assertTrue(f.inventory.getApplications(null).complete);
             f.rules();
             assertEquals(2, f.loads.get());
         }
@@ -506,7 +516,7 @@ public final class RuleInventoryTest {
                 new pan.alexander.tordnscrypt.settings.tor_apps.UnlockTorAppsFragment();
         pan.alexander.tordnscrypt.App.getInstance().getDaggerComponent().inject(tor);
         pan.alexander.tordnscrypt.App.getInstance().getDaggerComponent().inject(proxy);
-        assertSame(tor.appInventory, proxy.appInventory);
+        assertSame(tor.appsRepository, proxy.appsRepository);
     }
 
     @Test public void simultaneousScreenAndVpnReadsShareOneScan() throws Exception {
@@ -524,7 +534,7 @@ public final class RuleInventoryTest {
             };
             try {
                 java.util.concurrent.Future<Integer> screen = workers.submit(() ->
-                        f.inventory.getApplications(f.context, f.prefs, null).apps.size());
+                        f.inventory.getApplications(null).apps.size());
                 assertTrue(scanning.await(5, TimeUnit.SECONDS));
                 java.util.concurrent.Future<Integer> vpn = workers.submit(() -> f.rules().size());
                 release.countDown();
@@ -539,59 +549,43 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void applicationObserverInvalidatesWithoutAModuleServiceReceiver() {
-        try (Fixture f = new Fixture()) {
-            new Rule.Inventory(); // Register the production process-lifetime observer.
-            PackageManager packages = f.target.getPackageManager();
-            ComponentName component = new ComponentName(f.target,
-                    pan.alexander.tordnscrypt.settings.SettingsActivity.class);
-            int original = packages.getComponentEnabledSetting(component);
-            int changed = original == PackageManager.COMPONENT_ENABLED_STATE_DISABLED
-                    ? PackageManager.COMPONENT_ENABLED_STATE_ENABLED : PackageManager.COMPONENT_ENABLED_STATE_DISABLED;
-            f.rules();
-            long version = Rule.getInstalledAppsVersion();
-            String changedPackage = InstrumentationRegistry.getArguments()
-                    .getString("inventoryChangedPackage", f.target.getPackageName());
-            boolean externalInstall = !changedPackage.equals(f.target.getPackageName());
-            CountDownLatch delivered = new CountDownLatch(1);
-            BroadcastReceiver probe = new BroadcastReceiver() {
-                @Override public void onReceive(Context context, Intent intent) {
-                    if (intent.getData() != null
-                            && changedPackage.equals(intent.getData().getSchemeSpecificPart())) {
-                        delivered.countDown();
-                    }
-                }
-            };
-            IntentFilter filter = new IntentFilter(externalInstall
-                    ? Intent.ACTION_PACKAGE_ADDED : Intent.ACTION_PACKAGE_CHANGED);
-            filter.addDataScheme("package");
-            ContextCompat.registerReceiver(f.target, probe, filter, ContextCompat.RECEIVER_EXPORTED);
-            try {
-                if (!externalInstall) {
-                    packages.setComponentEnabledSetting(component, changed, PackageManager.DONT_KILL_APP);
-                }
-                long deadline = android.os.SystemClock.uptimeMillis() + (externalInstall ? 30000 : 15000);
-                while ((Rule.getInstalledAppsVersion() == version || delivered.getCount() != 0)
-                        && android.os.SystemClock.uptimeMillis() < deadline) {
-                    android.os.SystemClock.sleep(10);
-                }
-                if (externalInstall) {
-                    assertEquals("The platform must deliver the install broadcast", 0, delivered.getCount());
-                } else {
-                    assumeTrue("Device did not deliver the component-change broadcast to the independent receiver",
-                            delivered.getCount() == 0);
-                }
-                assertNotEquals("The registered package observer must invalidate the inventory",
-                        version, Rule.getInstalledAppsVersion());
-                f.rules();
-                assertEquals(2, f.loads.get());
-                assertTrue(f.commands.isEmpty());
-            } finally {
-                f.target.unregisterReceiver(probe);
-                if (!externalInstall) {
-                    packages.setComponentEnabledSetting(component, original, PackageManager.DONT_KILL_APP);
-                }
+    @Test public void dataSourceDoesNotRegisterReceiversWhileServicesAreIdle() {
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        AtomicInteger registrations = new AtomicInteger();
+        Context context = new ContextWrapper(target) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter) {
+                registrations.incrementAndGet();
+                return null;
             }
+            @Override public Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter, int flags) {
+                registrations.incrementAndGet();
+                return null;
+            }
+        };
+        InstalledAppsRepositoryImpl inventory = new InstalledAppsRepositoryImpl(
+                new AndroidInstalledAppsDataSource(context,
+                        target.getSharedPreferences("inventory-no-observer-test", Context.MODE_PRIVATE),
+                        () -> { throw new AssertionError("Unexpected policy initialization"); }));
+        long version = inventory.getVersion();
+        inventory.invalidate();
+        assertTrue(inventory.getVersion() > version);
+        assertEquals(0, registrations.get());
+    }
+
+    @Test public void invalidationIsSharedWithoutScanningOrReloadingRules() {
+        try (Fixture first = new Fixture(); Fixture second = new Fixture()) {
+            long version = first.inventory.getVersion();
+            assertEquals(version, second.inventory.getVersion());
+            first.inventory.invalidate();
+            assertTrue(first.inventory.getVersion() > version);
+            assertEquals(first.inventory.getVersion(), second.inventory.getVersion());
+            assertEquals(0, first.loads.get());
+            assertEquals(0, second.loads.get());
+            assertEquals(0, first.completions.get());
+            assertEquals(0, second.completions.get());
+            assertTrue(first.commands.isEmpty());
+            assertTrue(second.commands.isEmpty());
         }
     }
 
@@ -599,7 +593,7 @@ public final class RuleInventoryTest {
         try (Fixture f = new Fixture()) {
             assertEquals(2, f.rules().size());
             f.installed = Collections.singletonList(app("New", "example.new", 10003));
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             assertEquals(1, f.loads.get());
             List<Rule> fresh = f.rules();
             assertEquals(1, fresh.size());
@@ -641,7 +635,7 @@ public final class RuleInventoryTest {
             worker.start();
             try {
                 assertTrue(entered.await(5, TimeUnit.SECONDS));
-                Rule.invalidateInstalledApps();
+                f.inventory.invalidate();
             } finally {
                 release.countDown();
                 worker.join(6000);
@@ -659,7 +653,7 @@ public final class RuleInventoryTest {
     @Test public void failedRefreshDoesNotReturnStaleIdentitiesOrSuppressRetry() {
         try (Fixture f = new Fixture()) {
             assertEquals(10001, f.rules().get(0).uid);
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             f.fail = true;
             assertTrue(f.rules().isEmpty());
             f.fail = false;
@@ -679,11 +673,11 @@ public final class RuleInventoryTest {
                     throw new IllegalStateException("Injected preference access failure");
                 }
             };
-            assertTrue(f.inventory.getRules(unavailable).isEmpty());
+            assertTrue(Rule.getRules(unavailable, f.repository, f.inventory).isEmpty());
             assertEquals(0, f.loads.get());
             assertEquals(2, f.rules().size());
             assertEquals(1, f.loads.get());
-            assertTrue(f.inventory.getRules(unavailable).isEmpty());
+            assertTrue(Rule.getRules(unavailable, f.repository, f.inventory).isEmpty());
             f.rules();
             assertEquals(1, f.loads.get());
         }
@@ -753,7 +747,7 @@ public final class RuleInventoryTest {
             f.rules(); f.rules();
             assertEquals(1, f.loads.get());
             f.installed = Collections.singletonList(app("New local app", "example.new", 10003));
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             assertEquals(10003, f.rules().get(0).uid);
             f.rules();
             assertEquals(2, f.loads.get());
@@ -773,7 +767,7 @@ public final class RuleInventoryTest {
             assertEquals(1, f.loads.get());
             // A package event reveals cross-profile entries even without a granted permission.
             f.installed = Arrays.asList(f.installed.get(3), app("Main app", "example.main", 10002));
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             f.rules(); f.rules();
             assertEquals(2, f.loads.get());
         }
@@ -790,12 +784,12 @@ public final class RuleInventoryTest {
             // A local-only snapshot remains cached until a normal invalidation or scope change.
             assertEquals(10001, f.rules().get(0).uid);
             assertEquals(1, f.loads.get());
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             assertEquals(10010002, f.rules().get(0).uid);
             f.rules();
             assertEquals(2, f.loads.get());
             f.installed = Collections.singletonList(app("Local app", "example.local", 10001));
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             f.rules(); f.rules();
             assertEquals(3, f.loads.get());
         }
@@ -804,7 +798,7 @@ public final class RuleInventoryTest {
     @Test public void incompleteDiscoveryIsReturnedButNeverCached() {
         try (Fixture f = new Fixture()) {
             f.rules();
-            Rule.invalidateInstalledApps();
+            f.inventory.invalidate();
             f.complete = false;
             f.installed = Collections.singletonList(app("Partial", "example.partial", 10003));
             assertEquals(10003, f.rules().get(0).uid);
@@ -833,7 +827,7 @@ public final class RuleInventoryTest {
             assertEquals(10010002, f.rules().get(0).uid);
             assertEquals(3, f.loads.get());
             f.installed = Collections.singletonList(app("Local app", "example.local", 10001));
-            assertEquals(10001, f.inventory.refreshApplications(f.context, null).apps.get(0).getUid());
+            assertEquals(10001, f.inventory.refreshApplications(null).apps.get(0).uid);
             f.rules();
             assertEquals(4, f.loads.get());
         }
@@ -846,7 +840,8 @@ public final class RuleInventoryTest {
         try (Fixture f = new Fixture()) {
             modules.setMode(OperationMode.VPN_MODE);
             modules.setDnsCryptState(ModuleState.RUNNING);
-            ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null);
+            ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null, null,
+                    () -> f.inventory);
             Field context = ModulesReceiver.class.getDeclaredField("context");
             context.setAccessible(true); context.set(receiver, f.context);
             Method changed = ModulesReceiver.class.getDeclaredMethod("packageChanged", Intent.class);
@@ -870,48 +865,54 @@ public final class RuleInventoryTest {
     @Test public void realInstalledAppInventoryHonorsDiscoveredProfileScope() {
         try (Fixture f = new Fixture()) {
             AtomicInteger loads = new AtomicInteger();
-            AtomicReference<Rule.Inventory.Scan> lastScan = new AtomicReference<>();
-            Rule.Inventory real = new Rule.Inventory(() -> {
-                loads.incrementAndGet();
-                InstalledApplicationsManager manager = new InstalledApplicationsManager.Builder().build();
-                List<ApplicationData> apps = manager.getInstalledApps();
-                Map<Integer, Integer> users = new java.util.TreeMap<>();
-                for (ApplicationData app : apps) {
-                    if (app.getUid() >= android.os.Process.FIRST_APPLICATION_UID) {
-                        int user = app.getUid() / 100_000;
-                        Integer count = users.get(user);
-                        users.put(user, count == null ? 1 : count + 1);
+            InstalledAppsRepositoryImpl real = new InstalledAppsRepositoryImpl(
+                    new AndroidInstalledAppsDataSource(f.context, f.prefs, () -> { throw new AssertionError(); }) {
+                @Override public void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules) { }
+                @Override public InstalledAppsSnapshot load(Listener listener) {
+                    loads.incrementAndGet();
+                    InstalledApplicationsManager manager = new InstalledApplicationsManager.Builder().build();
+                    List<ApplicationData> apps = manager.getInstalledApps();
+                    Map<Integer, Integer> users = new java.util.TreeMap<>();
+                    for (ApplicationData app : apps) {
+                        if (app.getUid() >= android.os.Process.FIRST_APPLICATION_UID) {
+                            int user = app.getUid() / 100_000;
+                            Integer count = users.get(user);
+                            users.put(user, count == null ? 1 : count + 1);
+                        }
                     }
-                }
-                android.os.UserManager userManager =
-                        (android.os.UserManager) f.target.getSystemService(Context.USER_SERVICE);
-                android.util.Log.i("InventoryDeviceTest", "profiles=" + userManager.getUserProfiles()
-                        + " crossUserPermission=" + pan.alexander.tordnscrypt.utils.Utils
-                                .isInteractAcrossUsersPermissionGranted(f.target)
-                        + " complete=" + manager.isInventoryComplete() + " appCounts=" + users);
-                String probeUser = InstrumentationRegistry.getArguments().getString("inventoryProbeUser");
-                String probePackage = InstrumentationRegistry.getArguments().getString("inventoryProbePackage");
-                if (probeUser != null && probePackage != null) {
-                    try {
-                        PackageManager packages = f.target.getPackageManager();
-                        int appId = packages.getApplicationInfo(probePackage, 0).uid % 100_000;
-                        long uid = Long.parseLong(probeUser) * 100_000 + appId;
-                        if (uid < 0 || uid > Integer.MAX_VALUE)
-                            throw new IllegalArgumentException("Invalid probe UID");
-                        android.util.Log.i("InventoryDeviceTest", "probeUser=" + probeUser
-                                + " packagesForUid=" + Arrays.toString(packages.getPackagesForUid((int) uid)));
-                    } catch (Exception e) {
-                        android.util.Log.i("InventoryDeviceTest", "profile probe rejected: " + e);
+                    android.os.UserManager userManager =
+                            (android.os.UserManager) f.target.getSystemService(Context.USER_SERVICE);
+                    android.util.Log.i("InventoryDeviceTest", "profiles=" + userManager.getUserProfiles()
+                            + " crossUserPermission=" + pan.alexander.tordnscrypt.utils.Utils
+                                    .isInteractAcrossUsersPermissionGranted(f.target)
+                            + " complete=" + manager.isAppsListComplete() + " appCounts=" + users);
+                    String probeUser = InstrumentationRegistry.getArguments().getString("inventoryProbeUser");
+                    String probePackage = InstrumentationRegistry.getArguments().getString("inventoryProbePackage");
+                    if (probeUser != null && probePackage != null) {
+                        try {
+                            PackageManager packages = f.target.getPackageManager();
+                            int appId = packages.getApplicationInfo(probePackage, 0).uid % 100_000;
+                            long uid = Long.parseLong(probeUser) * 100_000 + appId;
+                            if (uid < 0 || uid > Integer.MAX_VALUE)
+                                throw new IllegalArgumentException("Invalid probe UID");
+                            android.util.Log.i("InventoryDeviceTest", "probeUser=" + probeUser
+                                    + " packagesForUid=" + Arrays.toString(packages.getPackagesForUid((int) uid)));
+                        } catch (Exception e) {
+                            android.util.Log.i("InventoryDeviceTest", "profile probe rejected: " + e);
+                        }
                     }
+                    InstalledAppsSnapshot scan = new InstalledAppsSnapshot(InstalledAppMapper.fromApplicationData(apps), manager.isAppsListComplete());
+                    return scan;
                 }
-                Rule.Inventory.Scan scan = new Rule.Inventory.Scan(apps, manager.isInventoryComplete());
-                lastScan.set(scan);
-                return scan;
             });
-            List<Rule> first = real.getRules(f.context, f.prefs, f.repository);
+            long version = f.inventory.getVersion();
+            InstalledAppsSnapshot firstScan = real.getApplicationsForRules();
+            List<Rule> first = Rule.buildRules(f.prefs, f.repository, firstScan.apps);
             assertFalse(first.isEmpty());
-            int expectedLoads = lastScan.get().complete ? 1 : 2;
-            List<Rule> second = real.getRules(f.context, f.prefs, f.repository);
+            List<Rule> second = Rule.buildRules(f.prefs, f.repository, real.getApplicationsForRules().apps);
+            // An incomplete or concurrently invalidated first scan must be retried.
+            int expectedLoads = firstScan.complete
+                    && version == f.inventory.getVersion() ? 1 : 2;
             assertEquals(first.size(), second.size());
             for (int i = 0; i < first.size(); i++) {
                 assertEquals(first.get(i).uid, second.get(i).uid);
@@ -924,7 +925,8 @@ public final class RuleInventoryTest {
 
     @Test public void profileAvailabilityInvalidatesWithoutReloadingVpn() throws Exception {
         try (Fixture f = new Fixture()) {
-            ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null);
+            ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null, null,
+                    () -> f.inventory);
             Field context = ModulesReceiver.class.getDeclaredField("context");
             context.setAccessible(true); context.set(receiver, f.context);
             Field mode = ModulesReceiver.class.getDeclaredField("savedOperationMode");

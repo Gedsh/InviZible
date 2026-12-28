@@ -149,7 +149,7 @@ class ConnectionCheckerInteractorTest {
         fun torRunning() { status.setTorState(ModuleState.RUNNING) }
         fun availableNetwork() {
             val receiver = ModulesReceiver(null, dagger.Lazy { preferences },
-                dagger.Lazy { checker }, null, null, null, null, null, null)
+                dagger.Lazy { checker }, null, null, null, null, null, null, null, null)
             ModulesReceiver::class.java.getDeclaredField("context").apply {
                 isAccessible = true
             }.set(receiver, context)

@@ -54,6 +54,7 @@ import pan.alexander.tordnscrypt.settings.dnscrypt_servers.PreferencesDNSCryptSe
 import pan.alexander.tordnscrypt.settings.dnscrypt_settings.RulesEraser
 import pan.alexander.tordnscrypt.settings.dnscrypt_settings.PreferencesDNSFragment
 import pan.alexander.tordnscrypt.settings.firewall.FirewallFragment
+import pan.alexander.tordnscrypt.settings.firewall.FirewallNotification
 import pan.alexander.tordnscrypt.settings.itpd_settings.PreferencesITPDFragment
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.DnsRulesFragment
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.local.UpdateLocalDnsRulesWorker
@@ -76,8 +77,6 @@ import pan.alexander.tordnscrypt.utils.web.TorRefreshIPsWork
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.remote.UpdateRemoteDnsRulesWorker
 import pan.alexander.tordnscrypt.settings.dnscrypt_rules.existing.RemixExistingDnsRulesWorker
 import pan.alexander.tordnscrypt.settings.itpd_settings.ITPDSubscriptionsFragment
-import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
-import pan.alexander.tordnscrypt.vpn.Rule
 import pan.alexander.tordnscrypt.vpn.service.ServiceVPNHandler
 import javax.inject.Singleton
 
@@ -96,8 +95,6 @@ interface AppComponent {
 
     fun getPathVars(): dagger.Lazy<PathVars>
     fun getPreferenceRepository(): dagger.Lazy<PreferenceRepository>
-    fun getInstalledAppsPolicy(): dagger.Lazy<InstalledAppsPolicy>
-    fun getAppInventory(): dagger.Lazy<Rule.Inventory>
     fun getCachedExecutor(): CachedExecutor
     fun getCoroutineExecutor(): CoroutineExecutor
 
@@ -135,6 +132,7 @@ interface AppComponent {
     fun inject(service: RootExecService)
     fun inject(service: UpdateService)
     fun inject(receiver: BootCompleteReceiver)
+    fun inject(receiver: FirewallNotification)
     fun inject(receiver: DNSCryptFragmentReceiver)
     fun inject(receiver: TorFragmentReceiver)
     fun inject(receiver: ITPDFragmentReceiver)

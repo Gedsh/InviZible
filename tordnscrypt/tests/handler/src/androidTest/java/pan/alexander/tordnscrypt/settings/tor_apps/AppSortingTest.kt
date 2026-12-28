@@ -1,5 +1,7 @@
 package pan.alexander.tordnscrypt.settings.tor_apps
 
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies
+
 import android.content.Context
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -112,6 +114,7 @@ class AppSortingTest {
         } as PreferenceRepository
         val adapter = FirewallAdapter(context,
             context.getSharedPreferences("app-sorting-test", Context.MODE_PRIVATE), preferences,
+            InstalledAppsTestDependencies.inventory(context),
             {}, {}, {}, {}, {}, {})
         return FirewallAdapter::class.java.getDeclaredField(name).apply { isAccessible = true }
             .get(adapter) as Comparator<FirewallAdapter.AdapterItem>

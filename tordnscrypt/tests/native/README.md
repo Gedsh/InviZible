@@ -1994,19 +1994,62 @@ and retain offline notification for an empty A result. This affects only the
 connectivity probe; normal dual-family DNS resolution and Tor's underlying IPv6
 connections remain supported.
 
-`pan.alexander.tordnscrypt.vpn.RuleInventoryTest` covers inventory reuse across
-VPN/root rules, app-name storage, firewall and Tor/proxy app-selection screens.
-A shared `Rule.Inventory` caches
-UID/package/names, system/Internet-permission flags, disabled/archived state and
-profile identity, without icons, a Context or selection state. Every caller gets
-fresh rules or mutable screen objects, including independent shared-UID name sets.
-Rules still use current Tor/proxy preferences.
+`InstalledAppsRepository` shares immutable UID/package/names, system/Internet
+permission, disabled/archived and profile metadata across VPN/root rules, name
+storage and app-selection screens. Domain/data layers have no Android or screen
+dependencies; `AndroidInstalledAppsDataSource` handles discovery, invalidation,
+scope and policy reconciliation. `Rule` uses current routing preferences, and
+name storage reuses cached display names, including shared-UID formatting.
+
+Consumers receive dependencies through injection; tests supply inventory
+dependencies explicitly. Screens use `InstalledAppMapper`
+on workers to create independent mutable rows without icons, then apply them on
+the main thread.
+`InstalledAppMapper` handles both mapping directions at the Android boundary;
+sharing it with discovery and policy reconciliation avoids a separate screen mapper.
+`ApplicationData` contains Android types, so domain/data classes remain independent
+of that screen model and its mapper.
+Screen progress handlers receive repository callbacks without implementing the
+discovery manager's listener interface. Incomplete scans skip metadata comparison
+and leave the cached revision unchanged.
+Manifest notification receivers inject before handling and retain no-arg
+construction; dynamic registrations obtain fresh receivers from a provider,
+sharing the singleton policy. No policy/inventory component getters are needed.
+Package/profile events, permission grants and policy changes invalidate through
+the injected repository. Icon loaders read the same repository generation; both
+operations delegate to the data source without scanning or requesting reloads.
+`ModulesReceiver` receives its lazy repository through its constructor; package
+and profile test fixtures supply it explicitly.
+The data source registers no process-lifetime observer. Regression coverage checks
+shared invalidation across repository instances and unchanged scan/reload counts.
+
+`RuleInventoryTest` covers reuse, expiry, concurrency, scope, reconciliation,
+live discovery and receiver-free data-source construction.
+`ModulesReceiverInventoryTest` checks package/profile/external-app filters,
+registration-time invalidation, unregistration/re-registration and metadata-only
+invalidation without rule reloads in VPN, root and proxy modes.
+Its fixture invokes both inventory registration helpers and sets the common
+receiver lifecycle flag so cleanup is exercised without registering network callbacks.
+`InstalledAppTest` checks immutable collections, metadata equality and mapping;
+`InstalledAppNamesStorageTest` checks lazy lookup, name reuse and incomplete-scan
+recovery. Refresh tests verify worker mapping, cached display and preserved edits.
+`ModulesReceiverFirewallNotificationTest` covers receiver creation, re-registration,
+failure cleanup, broadcast filters, the disabled guard and manifest injection.
+`InstalledAppsTest` exercises profile discovery and shared-UID merging into the
+destination inventory without temporary per-package maps. Permission discovery
+continues to assume Internet access when package metadata cannot be read.
+Discovery returns unselected rows without icons; selection and visible-row icon
+loading belong to consumers. Firewall-only synthetic entries are appended through
+`getFirewallApplications()` rather than discovery-builder options.
+
 Firewall allowlists are still selected from current preferences on every reload.
 Package events, including updates that do not reload the VPN, and receiver
-registration invalidate the inventory. A process-lifetime application-context
-observer also invalidates package/component changes, external-app availability and
-profile changes when the module service is stopped. Background reads expire complete
-metadata after 24 hours without a timer. Foreground screens display a
+registration invalidate the inventory. While the module service runs,
+`ModulesReceiver` also invalidates component changes, external-app availability and
+profile membership changes without reloading rules. When services stop, inventory
+broadcast listening stops as well. Registration invalidates events missed while
+stopped; background reads expire complete metadata after 24 hours without a timer.
+Foreground screens display a
 compatible complete snapshot immediately, then refresh on each actual screen entry;
 rotation retains the list without starting another scan. Concurrent requests share
 one scan, and cached reads do not wait for enumeration. Failed/incomplete refreshes
@@ -2081,13 +2124,10 @@ real installed/default icons. Inventory cases cover reuse in both directions
 between screens and VPN rules, metadata/name isolation, incomplete scans and
 singleton injection. App-refresh and sorting regressions retain selection/state
 coverage; actual cross-profile icon access needs an appropriate device/profile.
-Mixed concurrent screen/VPN reads perform one scan. A real component-state change
-checks application-observer invalidation without registering a module-service
-receiver; the isolated app's component state is restored afterward.
-An independent receiver distinguishes missing device broadcasts from observer
-failures. Devices that omit component-change broadcasts skip that trigger;
-`inventoryChangedPackage` can instead name a temporary package installed while
-the focused observer test waits, validating the actual install-event path.
+Mixed concurrent screen/VPN reads perform one scan. Controlled receiver tests
+verify the service-scoped filters and invalidation; they do not establish actual
+cross-profile broadcast delivery on every device. An already-open app-selection
+screen may retain metadata while services are stopped; reopening refreshes it.
 The icon loader also verifies LRU eviction under memory pressure.
 `FirewallIconsTest` and `TorAppsIconsTest` open the real firewall and app-selection screens and waits for all
 attached rows' thumbnails after scrolling and activity recreation, including

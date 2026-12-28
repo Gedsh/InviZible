@@ -19,6 +19,11 @@
 
 package pan.alexander.tordnscrypt.settings.tor_apps;
 
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsSnapshot;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
+import pan.alexander.tordnscrypt.domain.apps.InstalledApp;
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy;
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppMapper;
 import android.content.Context;
 import android.content.BroadcastReceiver;
 import android.content.Intent;
@@ -65,11 +70,9 @@ import pan.alexander.tordnscrypt.di.SharedPreferencesModule;
 import pan.alexander.tordnscrypt.dialogs.NotificationHelper;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
-import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager;
 import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission;
 import pan.alexander.tordnscrypt.utils.executors.CoroutineExecutor;
 import pan.alexander.tordnscrypt.utils.integrity.Verifier;
-import pan.alexander.tordnscrypt.vpn.Rule;
 
 import static pan.alexander.tordnscrypt.TopFragment.TOP_BROADCAST;
 import static pan.alexander.tordnscrypt.proxy.ProxyFragmentKt.CLEARNET_APPS_FOR_PROXY;
@@ -88,8 +91,7 @@ import javax.inject.Named;
 
 
 public class UnlockTorAppsFragment extends Fragment
-        implements InstalledApplicationsManager.OnAppAddListener,
-        ChipGroup.OnCheckedChangeListener, SearchView.OnQueryTextListener {
+        implements ChipGroup.OnCheckedChangeListener, SearchView.OnQueryTextListener {
 
     public static final String SETTINGS_CHANGED = "tor_apps_settings_changed";
 
@@ -141,7 +143,9 @@ public class UnlockTorAppsFragment extends Fragment
     @Inject
     public Lazy<Verifier> verifierLazy;
     @Inject
-    public Rule.Inventory appInventory;
+    public InstalledAppsRepository appsRepository;
+    @Inject
+    public Lazy<InstalledAppsPolicy> installedAppsPolicy;
 
 
     public UnlockTorAppsFragment() {
@@ -303,8 +307,7 @@ public class UnlockTorAppsFragment extends Fragment
             return;
         }
 
-        App.getInstance().getDaggerComponent().getInstalledAppsPolicy().get()
-                .saveSelections(() -> saveAppSelections(context));
+        installedAppsPolicy.get().saveSelections(() -> saveAppSelections(context));
     }
 
     private void saveAppSelections(Context context) {
@@ -319,16 +322,16 @@ public class UnlockTorAppsFragment extends Fragment
         Set<String> setTorifyUidToSave = new HashSet<>(currentTorify);
         Set<String> setDirectUdpUidToSave = new HashSet<>(currentDirectUdp);
         Set<String> setBypassVpnAppsToSave = new HashSet<>(currentBypass);
-        Rule.Inventory.Scan cached = appInventory.getCachedApplications(context);
-        Map<Integer, ApplicationData> owners = new HashMap<>();
+        InstalledAppsSnapshot cached = appsRepository.getCachedApplications();
+        Map<Integer, InstalledApp> owners = new HashMap<>();
         if (cached != null) {
-            for (ApplicationData app : cached.apps) {
-                owners.put(app.getUid(), app);
+            for (InstalledApp app : cached.apps) {
+                owners.put(app.uid, app);
             }
         }
         for (TorAppData app : appsUnlock) {
-            ApplicationData owner = owners.get(app.getUid());
-            if (cached != null && (owner == null || Collections.disjoint(owner.getPackages(), app.getPackages()))) {
+            InstalledApp owner = owners.get(app.getUid());
+            if (cached != null && (owner == null || Collections.disjoint(owner.packages, app.getPackages()))) {
                 continue;
             }
             String uid = String.valueOf(app.getUid());
@@ -579,7 +582,6 @@ public class UnlockTorAppsFragment extends Fragment
         }
     }
 
-    @Override
     public void onAppAdded(@NotNull ApplicationData application) {
         if (rvListTorApps == null || mAdapter == null
                 || rvListTorApps.isComputingLayout() || appsListComplete) {
@@ -641,21 +643,23 @@ public class UnlockTorAppsFragment extends Fragment
                         appsListComplete = false;
                     }
 
-                    Rule.Inventory.Scan cached = initialLoading
-                            ? appInventory.getCachedApplications(App.getInstance()) : null;
+                    InstalledAppsSnapshot cached = initialLoading
+                            ? appsRepository.getCachedApplications() : null;
                     if (cached != null) {
+                        List<ApplicationData> cachedApps = InstalledAppMapper.fromInstalledApp(cached.apps);
                         handler.get().post(() -> {
                             if (!destroyed) {
-                                applyInstalledApps(cached.apps, true);
+                                applyInstalledApps(cachedApps, true);
                             }
                         });
                     }
-                    Rule.Inventory.Scan scan = appInventory.refreshApplications(App.getInstance(),
-                            initialLoading && cached == null ? this : null);
+                    InstalledAppsSnapshot scan = appsRepository.refreshApplications(
+                            initialLoading && cached == null
+                                    ? app -> onAppAdded(InstalledAppMapper.fromInstalledApp(app)) : null);
                     if (!scan.complete) {
                         return null;
                     }
-                    List<ApplicationData> result = scan.apps;
+                    List<ApplicationData> result = InstalledAppMapper.fromInstalledApp(scan.apps);
                     handler.get().post(() -> {
                         if (!destroyed) {
                             applyInstalledApps(result, false);

@@ -19,6 +19,8 @@
 
 package pan.alexander.tordnscrypt.di
 
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsRepositoryImpl
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import dagger.Binds
 import dagger.Module
 import pan.alexander.tordnscrypt.data.bridges.BridgesCountriesRepositoryImpl
@@ -105,4 +107,9 @@ abstract class RepositoryModule {
     abstract fun provideInternetSharingRepository(
         repository: InternetSharingRepositoryImpl
     ): InternetSharingRepository
+
+    @Binds
+    abstract fun provideInstalledAppsRepository(
+        repository: InstalledAppsRepositoryImpl
+    ): InstalledAppsRepository
 }

@@ -35,7 +35,7 @@ class HotspotSubnetTest {
     private val rules = VpnRulesHolder(prefs, null, null, { null }, { null })
     private val classify = VpnRulesHolder::class.java.getDeclaredMethod("isFixTTLForPacket", Packet::class.java)
         .apply { isAccessible = true }
-    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined).apply {
+    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined, dagger.Lazy { error("Unexpected app discovery") }).apply {
         updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = 10123)))
     }
     private val mapper = ConnectionLogRowMapper(context, { names }, prefs)

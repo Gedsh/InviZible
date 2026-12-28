@@ -120,7 +120,7 @@ public final class ModulesReceiverSharingTest {
                     return Unit.INSTANCE;
                 }));
         final ModulesReceiver receiver = new ModulesReceiver(() -> preferences, null, null,
-                interactor, executor, null, null, null, null);
+                interactor, executor, null, null, null, null, null, null);
         final Method check;
 
         Fixture() throws Exception {

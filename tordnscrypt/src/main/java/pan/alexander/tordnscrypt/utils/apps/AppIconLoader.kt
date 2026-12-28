@@ -45,13 +45,14 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import pan.alexander.tordnscrypt.utils.logger.Logger.logw
-import pan.alexander.tordnscrypt.vpn.Rule
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /** Owned by one adapter. All requests and cache access are confined to the main thread. */
 class AppIconLoader @JvmOverloads constructor(
     context: Context,
+    private val appsRepository: dagger.Lazy<InstalledAppsRepository>,
     private val dispatcherIo: CoroutineDispatcher = Dispatchers.IO.limitedParallelism(2),
     iconSize: Int = (60 * context.resources.displayMetrics.density).roundToInt(),
     private val source: ((String, Int) -> Drawable?)? = null
@@ -60,7 +61,7 @@ class AppIconLoader @JvmOverloads constructor(
     private val size = iconSize.coerceAtLeast(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val requests = mutableMapOf<ImageView, Job>()
-    private var version = Rule.getInstalledAppsVersion()
+    private var version = appsRepository.get().version
     private var closed = false
     private val cache = object : LruCache<IconKey, Bitmap>(1024 * 1024) {
         override fun sizeOf(key: IconKey, value: Bitmap) = value.allocationByteCount
@@ -73,7 +74,7 @@ class AppIconLoader @JvmOverloads constructor(
             return
         }
         clear(view)
-        val currentVersion = Rule.getInstalledAppsVersion()
+        val currentVersion = appsRepository.get().version
         if (version != currentVersion) {
             cache.evictAll()
             version = currentVersion
@@ -110,7 +111,7 @@ class AppIconLoader @JvmOverloads constructor(
                 }
                 ensureActive()
                 if (view.tag === request) {
-                    if (key.version == Rule.getInstalledAppsVersion()) {
+                    if (key.version == appsRepository.get().version) {
                         cache.put(key, icon)
                         view.setImageBitmap(icon)
                     } else {

@@ -21,6 +21,8 @@
             <FrameLayout
                 android:layout_width="@dimen/firewall_app_icon_size"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/firewall_views_margin"
+                android:layout_marginEnd="@dimen/firewall_views_margin"
                 android:padding="@dimen/firewall_views_margin">
 
                 <androidx.appcompat.widget.AppCompatImageView

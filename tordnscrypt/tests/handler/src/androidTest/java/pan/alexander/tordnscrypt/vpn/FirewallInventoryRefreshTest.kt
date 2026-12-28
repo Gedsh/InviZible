@@ -1,6 +1,16 @@
 package pan.alexander.tordnscrypt.vpn
 
-import android.content.Context
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies
+
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppMapper
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
+import androidx.preference.PreferenceManager
+import pan.alexander.tordnscrypt.utils.apps.MetadataMappingProbe
+import pan.alexander.tordnscrypt.utils.apps.AndroidInstalledAppsDataSource
+import pan.alexander.tordnscrypt.data.apps.InstalledAppsRepositoryImpl
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsSnapshot
+import pan.alexander.tordnscrypt.domain.apps.InstalledApp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
@@ -44,12 +54,20 @@ class FirewallInventoryRefreshTest {
     }
 
     private class Fixture {
+        private val policy by lazy {
+            InstalledAppsPolicy(App.instance,
+                App.instance.daggerComponent.getPreferenceRepository().get(),
+                PreferenceManager.getDefaultSharedPreferences(App.instance),
+                InstalledAppsTestDependencies.inventory())
+        }
+        val appsPolicy = dagger.Lazy { policy }
         var apps = listOf(ApplicationData("Old", "example.app", 10001, hasInternetPermission = true))
         var fail = false
         var complete = true
         var entered: CountDownLatch? = null
         var release: CountDownLatch? = null
         val loads = AtomicInteger()
+        var mappingProbe: MetadataMappingProbe? = null
         val saved = mutableMapOf<String, Set<String>>()
         val preferences = Proxy.newProxyInstance(PreferenceRepository::class.java.classLoader,
             arrayOf(PreferenceRepository::class.java)) { _, method, args ->
@@ -63,19 +81,22 @@ class FirewallInventoryRefreshTest {
                 else -> error("Unexpected preference call: ${method.name}")
             }
         } as PreferenceRepository
-        private inner class Source : Rule.Inventory.Source {
-            override fun load(): Rule.Inventory.Scan {
+        private inner class Source : AndroidInstalledAppsDataSource(App.instance, appsPolicy) {
+            override fun onComplete(apps: List<InstalledApp>, scopeChanged: Boolean, updateRules: Boolean) {}
+            override fun load(listener: InstalledAppsRepository.Listener?): InstalledAppsSnapshot {
                 loads.incrementAndGet()
                 entered?.countDown()
                 check(release?.await(10, TimeUnit.SECONDS) != false)
                 if (fail) {
                     throw IllegalStateException("Inventory unavailable")
                 }
-                return Rule.Inventory.Scan(apps, complete)
+                val metadata = InstalledAppMapper.fromApplicationData(apps)
+                mappingProbe?.let { probe -> metadata.forEach { probe.watch(it) } }
+                return InstalledAppsSnapshot(metadata, complete)
             }
-            override fun profiles(context: Context) = listOf(android.os.Process.myUserHandle())
+            override fun profiles() = listOf(android.os.Process.myUserHandle())
         }
-        val inventory = Rule.Inventory(Source())
+        val inventory = InstalledAppsRepositoryImpl(Source())
     }
 
     private fun awaitLoad(model: FirewallViewModel) {
@@ -87,7 +108,8 @@ class FirewallInventoryRefreshTest {
 
     private fun model(f: Fixture, store: ViewModelStore): FirewallViewModel {
         val result = FirewallViewModel(dagger.Lazy { f.preferences }, Dispatchers.Default,
-            app.daggerComponent.getPathVars(), dagger.Lazy { f.inventory })
+            app.daggerComponent.getPathVars(), dagger.Lazy { f.inventory },
+            f.appsPolicy)
         instrumentation.runOnMainSync {
             ViewModelProvider(store, object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
@@ -99,7 +121,9 @@ class FirewallInventoryRefreshTest {
 
     @Test fun cacheIsDisplayedAndRemainsEditableWhileTheFullRefreshIsBlocked() {
         val f = Fixture()
-        f.inventory.getApplications(app, null)
+        val probe = MetadataMappingProbe()
+        f.mappingProbe = probe
+        f.inventory.getApplications(null)
         f.entered = CountDownLatch(1)
         f.release = CountDownLatch(1)
         val store = ViewModelStore()
@@ -113,11 +137,16 @@ class FirewallInventoryRefreshTest {
                 assertTrue(model.appsCompleteSet.all { it.applicationData.icon == null })
                 model.appsCompleteSet.first { it.applicationData.uid == 10001 }.allowWifi = true
             }
+            assertTrue("Cached metadata must be mapped", probe.reads.get() > 0)
+            assertEquals("Cached mapping must stay off the main thread", 0, probe.mainThreadReads.get())
+            probe.reset()
             f.apps = listOf(ApplicationData("Renamed", "example.app", 10001,
                 hasInternetPermission = true), ApplicationData("Added", "example.new", 10002,
                 hasInternetPermission = true))
             f.release!!.countDown()
             awaitLoad(model)
+            assertTrue("Refreshed metadata must be mapped", probe.reads.get() > 0)
+            assertEquals("Refresh mapping must stay off the main thread", 0, probe.mainThreadReads.get())
             instrumentation.runOnMainSync {
                 val edited = model.appsCompleteSet.first { it.applicationData.uid == 10001 }
                 assertEquals("Renamed", edited.applicationData.toString())
@@ -160,7 +189,7 @@ class FirewallInventoryRefreshTest {
 
     @Test fun failedRefreshKeepsTheCompleteSnapshotAndUnsavedEdits() {
         val f = Fixture()
-        f.inventory.getApplications(app, null)
+        f.inventory.getApplications(null)
         f.fail = true
         val store = ViewModelStore()
         val model = model(f, store)
@@ -208,7 +237,7 @@ class FirewallInventoryRefreshTest {
             awaitLoad(model)
             f.apps = listOf(ApplicationData("Replacement", "example.replacement", 10001,
                 hasInternetPermission = true))
-            f.inventory.refreshApplications(app, null)
+            f.inventory.refreshApplications(null)
             instrumentation.runOnMainSync {
                 model.appsCompleteSet.first { it.applicationData.uid == 10001 }.allowWifi = true
                 model.saveFirewallChanges()

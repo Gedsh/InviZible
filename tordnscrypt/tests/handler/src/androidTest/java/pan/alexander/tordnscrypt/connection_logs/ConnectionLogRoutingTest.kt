@@ -14,7 +14,7 @@ import pan.alexander.tordnscrypt.utils.apps.InstalledAppNamesStorage
 @RunWith(AndroidJUnit4::class)
 class ConnectionLogRoutingTest {
     private val context = InstrumentationRegistry.getInstrumentation().targetContext
-    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined).apply {
+    private val names = InstalledAppNamesStorage(Dispatchers.Unconfined, dagger.Lazy { error("Unexpected app discovery") }).apply {
         updateAppUidToNames(listOf(ApplicationData(name = "Test app", uid = 10123)))
     }
     private val mapper = ConnectionLogRowMapper(context, { names },

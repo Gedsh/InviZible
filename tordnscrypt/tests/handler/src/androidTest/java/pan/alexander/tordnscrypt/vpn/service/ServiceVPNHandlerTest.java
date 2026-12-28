@@ -149,7 +149,7 @@ public final class ServiceVPNHandlerTest {
         }
         @Override boolean shouldFixTTL() { return true; }
         @Override boolean connectivityChangesPolicy() { return networkPolicyChanged; }
-        @Override ReloadPlan prepareReload(VpnPreferenceHolder preferences) {
+        @Override ReloadPlan prepareReload() {
             preparedStates.add(networkState.get());
             return null;
         }

@@ -30,7 +30,8 @@ import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 
 import java.util.Collections;
 
-import pan.alexander.tordnscrypt.App;
+import dagger.Lazy;
+import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
 import pan.alexander.tordnscrypt.modules.ModulesStatus;
 import pan.alexander.tordnscrypt.modules.ModulesService;
@@ -38,7 +39,6 @@ import pan.alexander.tordnscrypt.modules.ModulesAux;
 import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.Utils;
 import pan.alexander.tordnscrypt.utils.root.RootCommands;
-import pan.alexander.tordnscrypt.vpn.Rule;
 
 import static pan.alexander.tordnscrypt.utils.logger.Logger.logi;
 import static pan.alexander.tordnscrypt.utils.logger.Logger.logw;
@@ -53,9 +53,12 @@ public final class CrossUserPermission {
     private CrossUserPermission() { }
 
     /** Returns true when an asynchronous grant request was accepted or is already pending. */
-    public static boolean request(Context context, PathVars paths) {
+    public static boolean request(
+            Context context,
+            PathVars paths,
+            PreferenceRepository preferences,
+            Lazy<InstalledAppsRepository> appsRepository) {
         Context app = context.getApplicationContext();
-        PreferenceRepository preferences = App.getInstance().getDaggerComponent().getPreferenceRepository().get();
         boolean supportedBuild = !paths.getAppVersion().endsWith("p");
         return requests.request(new Environment() {
             @Override
@@ -78,7 +81,7 @@ public final class CrossUserPermission {
             }
             @Override
             public void refresh() {
-                Rule.invalidateInstalledApps();
+                appsRepository.get().invalidate();
                 ModulesStatus.getInstance().setIptablesRulesUpdateRequested(true);
                 if (ModulesService.serviceIsRunning) {
                     ModulesAux.makeModulesStateExtraLoop(app);

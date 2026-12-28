@@ -38,6 +38,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.preference.PreferenceManager
 import pan.alexander.tordnscrypt.App
+import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
+import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
+import javax.inject.Inject
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.settings.SettingsActivity
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
@@ -55,41 +58,40 @@ const val EXTRA_UID = "pan.alexander.tordnscrypt.EXTRA_UID"
 
 private const val FIREWALL_CHANNEL_ID = "Firewall"
 
-class FirewallNotification : BroadcastReceiver() {
+class FirewallNotification @Inject constructor() : BroadcastReceiver() {
+
+    @Inject
+    lateinit var preferenceRepository: dagger.Lazy<PreferenceRepository>
+    @Inject
+    lateinit var appsPolicy: dagger.Lazy<InstalledAppsPolicy>
 
     private val modulesStatus = ModulesStatus.getInstance()
-    private val preferenceRepository = App.instance.daggerComponent.getPreferenceRepository()
-    private val appsPolicy = App.instance.daggerComponent.getInstalledAppsPolicy()
     private var notificationStartId = 102130
     private var newAppsAreAllowed = false
 
-    companion object {
-        @SuppressLint("UnspecifiedRegisterReceiverFlag")
-        @JvmStatic
-        fun registerFirewallReceiver(context: Context): FirewallNotification {
-            val firewallNotification = FirewallNotification()
-
-            val intentFilter = IntentFilter()
-            intentFilter.addAction(Intent.ACTION_PACKAGE_ADDED)
-            intentFilter.addAction(Intent.ACTION_PACKAGE_REMOVED)
-            intentFilter.addAction(ALLOW_ACTION)
-            intentFilter.addAction(DENY_ACTION)
-            intentFilter.addDataScheme("package")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                context.registerReceiver(
-                    firewallNotification,
-                    intentFilter,
-                    Context.RECEIVER_NOT_EXPORTED
-                )
-            } else {
-                context.registerReceiver(
-                    firewallNotification,
-                    intentFilter
-                )
-            }
-            return firewallNotification
+    @SuppressLint("UnspecifiedRegisterReceiverFlag")
+    fun registerFirewallReceiver(context: Context) {
+        val intentFilter = IntentFilter()
+        intentFilter.addAction(Intent.ACTION_PACKAGE_ADDED)
+        intentFilter.addAction(Intent.ACTION_PACKAGE_REMOVED)
+        intentFilter.addAction(ALLOW_ACTION)
+        intentFilter.addAction(DENY_ACTION)
+        intentFilter.addDataScheme("package")
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.registerReceiver(
+                this,
+                intentFilter,
+                Context.RECEIVER_NOT_EXPORTED
+            )
+        } else {
+            context.registerReceiver(
+                this,
+                intentFilter
+            )
         }
+    }
 
+    companion object {
         @JvmStatic
         fun unregisterFirewallReceiver(context: Context, receiver: FirewallNotification?) {
             receiver?.let { context.unregisterReceiver(it) }
@@ -98,7 +100,13 @@ class FirewallNotification : BroadcastReceiver() {
 
     override fun onReceive(context: Context?, intent: Intent?) {
 
-        if (context == null || !preferenceRepository.get().getBoolPreference(FIREWALL_ENABLED)) {
+        if (context == null) {
+            return
+        }
+        if (!::preferenceRepository.isInitialized) {
+            App.instance.daggerComponent.inject(this)
+        }
+        if (!preferenceRepository.get().getBoolPreference(FIREWALL_ENABLED)) {
             return
         }
 
@@ -333,63 +341,34 @@ class FirewallNotification : BroadcastReceiver() {
         val notificationIntent = Intent(context, SettingsActivity::class.java)
         notificationIntent.action = "firewall"
         notificationIntent.addCategory(Intent.CATEGORY_LAUNCHER)
-        val contentIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getActivity(
+        val contentIntent = PendingIntent.getActivity(
                 context,
                 1025,
                 notificationIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getActivity(
-                context, 1025,
-                notificationIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
 
         val allowApp = Intent(context, FirewallNotification::class.java)
         allowApp.action = ALLOW_ACTION
         allowApp.putExtra(NOTIFICATION_ID, notificationId)
         allowApp.putExtra(EXTRA_UID, uid)
-        val allowPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getBroadcast(
+        val allowPendingIntent = PendingIntent.getBroadcast(
                 context,
                 notificationId,
                 allowApp,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getBroadcast(
-                context,
-                notificationId,
-                allowApp,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
 
         val denyApp = Intent(context, FirewallNotification::class.java)
         denyApp.action = DENY_ACTION
         denyApp.putExtra(NOTIFICATION_ID, notificationId)
         denyApp.putExtra(EXTRA_UID, uid)
-        val denyPendingIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            PendingIntent.getBroadcast(
+        val denyPendingIntent = PendingIntent.getBroadcast(
                 context,
                 notificationId,
                 denyApp,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-        } else {
-            @Suppress("UnspecifiedImmutableFlag")
-            PendingIntent.getBroadcast(
-                context,
-                notificationId,
-                denyApp,
-                PendingIntent.FLAG_UPDATE_CURRENT
-            )
-        }
 
         val builder = NotificationCompat.Builder(context, FIREWALL_CHANNEL_ID)
         builder.setContentIntent(contentIntent)
@@ -414,9 +393,7 @@ class FirewallNotification : BroadcastReceiver() {
                 denyPendingIntent
             )
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            builder.setCategory(Notification.CATEGORY_REMINDER)
-        }
+        builder.setCategory(Notification.CATEGORY_REMINDER)
 
         val notification = builder.build()
         notificationManager.notify(notificationId, notification)

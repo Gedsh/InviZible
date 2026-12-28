@@ -57,7 +57,7 @@ class IptablesFirewallTetheringTest {
         return IptablesFirewall(context, preferences,
             context.getSharedPreferences("tethered-dns-test", 0),
             App.instance.daggerComponent.getPathVars().get(), Lazy { error("No connectivity probe") },
-            Lazy { interactor })
+            Lazy { interactor }, Lazy { error("Unexpected app discovery") })
     }
 
     @Test fun unknownOwnerRepliesAreScopedToConfirmedInterfacesAndEstablishedConnections() {

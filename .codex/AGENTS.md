@@ -13,13 +13,28 @@
 
 ## Implementation
 
+- Use Kotlin for new classes unless they are extracted or refactored from pure Java sources.
 - Do not introduce `goto`.
 - Use braces for all `if` and `else` branches in new or modified Java and Kotlin code, including single-statement branches.
 - Preserve commented-out diagnostic logging and leave unused declarations unless their removal is requested.
+- Include unused-function checks for relevant classes in cleanup reviews. Search production callers, tests, reflective access, and framework/JNI entry points before recommending removal; distinguish truly unused functions from indirectly invoked ones.
 - Preserve behavior unless a behavior change is requested or necessary to fix the agreed finding. Explain any intentional change.
 - Consider JNI callers and native code together: ownership, reference lifetimes, exceptions, shutdown ordering, and retry behavior can cross the language boundary.
 - Balance speed, battery consumption, and aggregate memory usage on mobile devices. Avoid unnecessary allocations, scans, formatting, polling, and wake-ups.
 - Keep compatibility with supported older Android versions and ARMv7 as well as ARM64. Do not assume modern platform APIs, proc layouts, or permissions are available everywhere.
+
+## Clean Architecture
+
+- Keep domain and data layers platform-independent. They must not contain Android-specific code or depend on Android types indirectly through platform-dependent models.
+- Place Android-specific implementations in the relevant feature's presentation layer or its relevant `utils` package. Keep UI models and UI mapping in presentation; keep reusable platform integration in the relevant `utils` package.
+- Give the presentation layer its own entities. Do not use presentation entities in platform-independent domain or data layers; map between layer-specific entities at their boundaries.
+- Avoid using presentation entities in platform-dependent `utils` packages unless a concrete efficiency or simplicity benefit specifically requires it. Keep any such exception narrow and explain the reason.
+- Use interactors for data calculations and for combining data from different repositories.
+- In simple cases, presentation may call a repository directly without an interactor when no additional calculations or repository coordination are needed.
+- In exceptional cases, presentation may call platform-dependent code in the relevant `utils` classes directly when needed for simplicity or efficiency. Keep the exception narrow and explain the concrete benefit.
+- Use repositories to collect and transform data from different data sources.
+- Use platform-independent data-source contracts to call implementations provided by the relevant platform-specific sources. Keep Android API calls in those outer implementations and inject them through the contracts.
+- Prefer constructor injection for dependencies and field injection where framework-created objects require it. Avoid retrieving dependencies through `AppComponent` getters. Framework entry points may use the existing component injection entry point when necessary; do not turn it into a service locator.
 
 ## Regression, functional, and memory tests
 
@@ -36,6 +51,15 @@
 - Check compiler and linter warnings alongside tests, including changed test sources. Use Android Lint for Android changes and appropriate native diagnostics for C/C++ changes. Inspect findings against the changed lines, fix actionable warnings introduced by the patch, and distinguish pre-existing project warnings/errors from new findings. Report checks that could not run; do not suppress warnings merely to make validation pass.
 - Android Studio Java and Kotlin inspections are optional and run on demand: when requested, when investigating unexplained IDE warnings, or when a substantial refactor warrants them. Routine validation uses compiler warnings, Gradle Android Lint, relevant regression tests and manual review of changed lines; do not add another analyzer solely to replace IDE inspections. When running IDE inspections, use the project's inspection profile, wait for configuration and indexing, and verify that the intended source files were analyzed. Report IDE inspection results separately from Gradle lint, including any limitations; an empty report from an unloaded project is not a pass.
 - Do not add tests for documentation-only or trivial reversible edits unless there is behavior to verify.
+
+## UI test setup
+
+- Run UI tests in a debug application with a distinct application ID suffix and its matching test APK, installed explicitly in the main profile (`--user 0`). Verify the actual APK application IDs before installing. Do not change the user's installed app, work profile, or Secure Folder preferences/data. Remove temporary app and test packages after validation.
+- Accept the agreement through test setup, not UI clicks. Reuse `AcceptedAgreementRule`: it synchronously sets `PreferenceKeys.AGREEMENT_ACCEPTED` (`Agreement`) in the target app's `SharedPreferencesModule.APP_PREFERENCES_NAME` (`TorPlusDNSCryptPref`) and restores the previous value afterward. Ensure this setup runs before any activity launch; use an outer rule/`RuleChain` when an activity rule launches automatically. Do not write it to the test APK's preferences or default preferences.
+- Prefer a fragment/test host and synthetic records or injected dependencies when testing rendering, scrolling, menus, or lifecycle. Launch `MainActivity` only when the behavior requires it. Avoid starting real modules, services, root shells, or a VPN solely to populate a UI.
+- Configure the intended operation mode before launching the UI, keeping `PreferenceRepository`'s `OPERATION_MODE` and `ModulesStatus.mode` consistent. For mode-independent UI tests, prefer `PROXY_MODE` with stopped modules/firewall. When a screen requires VPN/root state, supply controlled state and synthetic data without starting the actual VPN or requesting root. Reuse existing state fixtures where suitable.
+- Keep root execution disabled for ordinary UI tests: `RUN_MODULES_WITH_ROOT` belongs to default preferences; `ROOT_IS_AVAILABLE` and `OPERATION_MODE` belong to `PreferenceRepository`. Save and restore all preferences, singleton module states, and saved-running flags that the test changes. Do not alter device-wide root grants, VPN consent, always-on VPN, or lockdown settings to make a UI test pass.
+- Agreement, root-grant, and Android VPN-consent dialogs are not steps in ordinary UI tests. If one appears unexpectedly, correct the fixture/setup instead of automating approval. Tests specifically exercising these flows, real root behavior, or live VPN lifecycle must be identified separately and run only within the user's authorized device-testing scope.
 
 ## Device validation
 

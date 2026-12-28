@@ -36,7 +36,7 @@ public final class ModulesReceiverMeteringTest {
         final ModulesStatus status = ModulesStatus.getInstance();
         final OperationMode savedMode = status.getMode();
         final boolean savedMetered = status.isNetworkMetered();
-        final ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null);
+        final ModulesReceiver receiver = new ModulesReceiver(null, null, null, null, null, null, null, null, null, null, null);
         final ConnectivityManager.NetworkCallback callback;
         boolean listening;
 
