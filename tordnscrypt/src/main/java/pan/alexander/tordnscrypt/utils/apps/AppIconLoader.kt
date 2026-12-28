@@ -172,7 +172,7 @@ class AppIconLoader @JvmOverloads constructor(
             @Suppress("DEPRECATION")
             PackageManager.GET_UNINSTALLED_PACKAGES or PackageManager.GET_DISABLED_COMPONENTS
         }
-        if (uid >= 0 && uid / UIDS_PER_USER != Process.myUid() / UIDS_PER_USER) {
+        if (isAppInAnotherProfile(uid)) {
             val launcher = appContext.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             val profile = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 UserHandle.getUserHandleForUid(uid)
@@ -212,6 +212,9 @@ class AppIconLoader @JvmOverloads constructor(
         }
         return info.loadIcon(manager)
     }
+
+    private fun isAppInAnotherProfile(uid: Int): Boolean =
+        uid >= 0 && uid / UIDS_PER_USER != Process.myUid() / UIDS_PER_USER
 
     private fun render(source: Drawable): Bitmap {
         val drawable = source.constantState?.newDrawable(appContext.resources)?.mutate() ?: source
