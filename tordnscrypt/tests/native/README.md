@@ -375,6 +375,10 @@ An uninitialized module shows the inactive display, preserving saved recovery
 flags and scheduled work until its actual state is known. Regression cases cover
 stale saved flags with both readiness values for all three modules and retained
 bootstrap logs that must not restore an active display after force-stop.
+UNDEFINED updates preserve recovery flags without a stopped-by-system notification.
+Once STOPPED is confirmed, a saved running flag triggers the existing notification
+and status-update request once, then clears the flag. Repeated STOPPED updates
+and modules that were not saved as running do not repeat the notification.
 Service commands are intercepted without starting modules;
 cancellation of service startup/restart continuations is outside this UI fix.
 Tor state transitions also refresh the identity menu without depending on a

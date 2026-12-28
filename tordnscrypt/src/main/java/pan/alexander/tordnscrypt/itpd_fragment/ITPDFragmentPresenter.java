@@ -276,8 +276,10 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
         }
 
         ModuleState currentModuleState = modulesStatus.getItpdState();
+        boolean stoppedBySystem = currentModuleState == STOPPED && ModulesAux.isITPDSavedStateRunning();
 
-        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED
+                || !stateRefreshPending && currentModuleState == fixedModuleState && !stoppedBySystem) {
             return;
         }
 
@@ -311,7 +313,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
         } else if (currentModuleState == STOPPED) {
             previousLastLinesLength = 0;
 
-            if (ModulesAux.isITPDSavedStateRunning()) {
+            if (stoppedBySystem) {
                 setITPDStoppedBySystem();
             } else {
                 setITPDStopped();

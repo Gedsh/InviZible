@@ -222,6 +222,27 @@ public final class PresenterLogRecoveryTest {
                     : kind == 1 ? status.getTorState() : status.getItpdState();
         }
 
+        boolean savedRunning() {
+            return kind == 0 ? ModulesAux.isDnsCryptSavedStateRunning()
+                    : kind == 1 ? ModulesAux.isTorSavedStateRunning() : ModulesAux.isITPDSavedStateRunning();
+        }
+
+        void savedRunning(boolean running) {
+            if (kind == 0) {
+                ModulesAux.saveDNSCryptStateRunning(running);
+            } else if (kind == 1) {
+                ModulesAux.saveTorStateRunning(running);
+            } else {
+                ModulesAux.saveITPDStateRunning(running);
+            }
+        }
+
+        void assertSystemStopReported() {
+            assertEquals(Collections.singletonList("pan.alexander.tordnscrypt.action.UPDATE_MODULES_STATUS"),
+                    menuActivity.moduleActions);
+            assertFalse(savedRunning());
+        }
+
         void emptyUpdate() {
             logUpdate(EMPTY);
         }
@@ -304,15 +325,14 @@ public final class PresenterLogRecoveryTest {
                 f.invoke("onStart");
                 f.logUpdate(new LogDataModel(false, false, 75, "Old bootstrap progress", 1));
                 f.logUpdate(new LogDataModel(true, false, 100, "Old bootstrap success", 2));
+                assertTrue(f.menuActivity.moduleActions.isEmpty());
+                assertTrue(f.savedRunning());
                 f.state(STOPPED);
                 f.emptyUpdate();
                 assertEquals(f.stoppedText(), f.statusText);
                 assertFalse(f.indeterminate);
                 assertEquals(STOPPED, f.state());
-                assertTrue(f.menuActivity.moduleActions.isEmpty());
-                assertTrue(ModulesAux.isDnsCryptSavedStateRunning());
-                assertTrue(ModulesAux.isTorSavedStateRunning());
-                assertTrue(ModulesAux.isITPDSavedStateRunning());
+                f.assertSystemStopReported();
             }
         }
     }
@@ -514,12 +534,46 @@ public final class PresenterLogRecoveryTest {
                 f.state(UNDEFINED);
                 f.invoke("onStart");
                 f.emptyUpdate();
-                f.state(STOPPED);
                 f.emptyUpdate();
                 assertTrue(ModulesAux.isDnsCryptSavedStateRunning());
                 assertTrue(ModulesAux.isTorSavedStateRunning());
                 assertTrue(ModulesAux.isITPDSavedStateRunning());
+                assertTrue(f.menuActivity.moduleActions.isEmpty());
+                int beforeStop = f.stoppedUpdates;
+                f.state(STOPPED);
+                f.emptyUpdate();
+                assertEquals(beforeStop + 1, f.stoppedUpdates);
+                f.assertSystemStopReported();
+                f.emptyUpdate();
+                f.emptyUpdate();
+                assertEquals("System stop must be handled once", beforeStop + 1, f.stoppedUpdates);
+                f.assertSystemStopReported();
                 f.assertSubscribed();
+            }
+        }
+    }
+
+    @Test public void openingStoppedModulesReportsOnlyPreviouslyRunningModulesOnce() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (boolean wasRunning : new boolean[]{false, true}) {
+                try (Fixture f = new Fixture(kind)) {
+                    f.savedRunning(wasRunning);
+                    f.invoke("onStart");
+                    assertEquals(f.stoppedText(), f.statusText);
+                    assertFalse(f.indeterminate);
+                    int beforeUpdate = f.stoppedUpdates;
+                    f.emptyUpdate();
+                    assertEquals(beforeUpdate + (wasRunning ? 1 : 0), f.stoppedUpdates);
+                    if (wasRunning) {
+                        f.assertSystemStopReported();
+                    } else {
+                        assertTrue(f.menuActivity.moduleActions.isEmpty());
+                    }
+                    assertFalse(f.savedRunning());
+                    f.emptyUpdate();
+                    assertEquals(beforeUpdate + (wasRunning ? 1 : 0), f.stoppedUpdates);
+                    assertEquals(wasRunning ? 1 : 0, f.menuActivity.moduleActions.size());
+                }
             }
         }
     }

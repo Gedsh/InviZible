@@ -278,8 +278,10 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
         }
 
         ModuleState currentModuleState = modulesStatus.getTorState();
+        boolean stoppedBySystem = currentModuleState == STOPPED && ModulesAux.isTorSavedStateRunning();
 
-        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED
+                || !stateRefreshPending && currentModuleState == fixedModuleState && !stoppedBySystem) {
             return;
         }
 
@@ -317,7 +319,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             savedLogData = null;
             savedLinesLength = 0;
 
-            if (ModulesAux.isTorSavedStateRunning()) {
+            if (stoppedBySystem) {
                 setTorStoppedBySystem();
             } else {
                 setTorStopped();

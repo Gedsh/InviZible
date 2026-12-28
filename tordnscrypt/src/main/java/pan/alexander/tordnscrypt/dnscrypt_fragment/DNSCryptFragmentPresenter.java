@@ -430,8 +430,10 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
         }
 
         ModuleState currentModuleState = modulesStatus.getDnsCryptState();
+        boolean stoppedBySystem = currentModuleState == STOPPED && ModulesAux.isDnsCryptSavedStateRunning();
 
-        if (currentModuleState == UNDEFINED || !stateRefreshPending && currentModuleState == fixedModuleState) {
+        if (currentModuleState == UNDEFINED
+                || !stateRefreshPending && currentModuleState == fixedModuleState && !stoppedBySystem) {
             return;
         }
 
@@ -470,7 +472,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             savedLogData = null;
             displayedLines = "";
 
-            if (ModulesAux.isDnsCryptSavedStateRunning()) {
+            if (stoppedBySystem) {
                 setDNSCryptStoppedBySystem();
             } else {
                 setDnsCryptStopped();
