@@ -370,6 +370,11 @@ status and indeterminate progress. Stop requests remember the observed state,
 so unchanged callbacks before stop acknowledgement preserve the stopping display
 and disabled control. Tests also cover duplicate stop suppression, saved recovery
 state and the initial starting display before command acknowledgement.
+Startup labels use the current runtime state rather than persisted running flags.
+An uninitialized module shows the inactive display, preserving saved recovery
+flags and scheduled work until its actual state is known. Regression cases cover
+stale saved flags with both readiness values for all three modules and retained
+bootstrap logs that must not restore an active display after force-stop.
 Service commands are intercepted without starting modules;
 cancellation of service startup/restart continuations is outside this UI fix.
 Tor state transitions also refresh the identity menu without depending on a

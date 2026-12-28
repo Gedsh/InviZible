@@ -127,8 +127,7 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
             ModuleState currentModuleState = modulesStatus.getItpdState();
             stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
-            if (currentModuleState == RUNNING || ModulesAux.isITPDSavedStateRunning()) {
-
+            if (currentModuleState == RUNNING) {
                 if (isITPDReady()) {
                     setITPDRunning();
                     setITPDProgressBarIndeterminate(false);
@@ -147,10 +146,9 @@ public class ITPDFragmentPresenter implements ITPDFragmentPresenterInterface,
             } else if (currentModuleState == FAULT) {
                 setITPDSomethingWrong();
                 setITPDProgressBarIndeterminate(false);
-            } else if (currentModuleState == STOPPED) {
+            } else if (currentModuleState == STOPPED || currentModuleState == UNDEFINED) {
                 setITPDProgressBarIndeterminate(false);
                 setITPDStopped();
-                //modulesStatus.setItpdState(STOPPED);
             }
 
             displayLog();

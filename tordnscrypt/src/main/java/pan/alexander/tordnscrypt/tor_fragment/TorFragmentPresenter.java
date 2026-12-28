@@ -138,8 +138,7 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             ModuleState currentModuleState = modulesStatus.getTorState();
             stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
-            if (currentModuleState == RUNNING || ModulesAux.isTorSavedStateRunning()) {
-
+            if (currentModuleState == RUNNING) {
                 if (isTorReady()) {
                     setTorRunning();
                     setTorProgressBarIndeterminate(false);
@@ -149,7 +148,6 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
                     setTorStarting();
                     setTorProgressBarIndeterminate(true);
                 }
-
             } else if (currentModuleState == STARTING || currentModuleState == RESTARTING) {
                 setTorStarting();
                 setTorProgressBarIndeterminate(true);
@@ -159,10 +157,13 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
             } else if (currentModuleState == FAULT) {
                 setTorSomethingWrong();
                 setTorProgressBarIndeterminate(false);
-            } else if (currentModuleState == STOPPED) {
+            } else if (currentModuleState == STOPPED || currentModuleState == UNDEFINED) {
                 setTorProgressBarIndeterminate(false);
-                setTorStopped();
-                //modulesStatus.setTorState(STOPPED);
+                if (currentModuleState == UNDEFINED) {
+                    displayTorStopped();
+                } else {
+                    setTorStopped();
+                }
             }
 
             displayLog();
@@ -246,6 +247,10 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
 
         updateIPsManager.get().stopRefreshTorUnlockIPs();
 
+        displayTorStopped();
+    }
+
+    private void displayTorStopped() {
         view.setTorStatus(R.string.tvTorStop, R.color.textModuleStatusColorStopped);
         view.setStartButtonText(R.string.btnTorStart);
         view.setTorLogViewText();
@@ -448,7 +453,9 @@ public class TorFragmentPresenter implements TorFragmentPresenterInterface,
                 return;
             }
 
-            if (modulesStatus.getTorState() == STOPPED || modulesStatus.getTorState() == STOPPING) {
+            if (modulesStatus.getTorState() == STOPPED
+                    || modulesStatus.getTorState() == STOPPING
+                    || modulesStatus.getTorState() == UNDEFINED) {
                 return;
             }
 

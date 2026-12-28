@@ -122,9 +122,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             ModuleState currentModuleState = modulesStatus.getDnsCryptState();
             stateRefreshPending = currentModuleState != STOPPED && currentModuleState != UNDEFINED;
 
-            if (currentModuleState == RUNNING || ModulesAux.isDnsCryptSavedStateRunning()) {
-
-
+            if (currentModuleState == RUNNING) {
                 if (isDNSCryptReady()) {
                     setDnsCryptRunning();
                     setDNSCryptProgressBarIndeterminate(false);
@@ -134,7 +132,6 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
                     setDnsCryptStarting();
                     setDNSCryptProgressBarIndeterminate(true);
                 }
-
             } else if (currentModuleState == STARTING || currentModuleState == RESTARTING) {
                 setDnsCryptStarting();
                 setDNSCryptProgressBarIndeterminate(true);
@@ -144,7 +141,7 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
             } else if (currentModuleState == FAULT) {
                 setDnsCryptSomethingWrong();
                 setDNSCryptProgressBarIndeterminate(false);
-            } else if (currentModuleState == STOPPED) {
+            } else if (currentModuleState == STOPPED || currentModuleState == UNDEFINED) {
                 setDNSCryptProgressBarIndeterminate(false);
                 setDnsCryptStopped();
                 if (!isLandscape()) {
@@ -155,7 +152,6 @@ public class DNSCryptFragmentPresenter implements DNSCryptFragmentPresenterInter
                         }
                     });
                 }
-                //modulesStatus.setDnsCryptState(STOPPED);
             }
 
             displayLog();

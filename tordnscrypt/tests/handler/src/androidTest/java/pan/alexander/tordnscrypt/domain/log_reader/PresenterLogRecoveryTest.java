@@ -217,6 +217,11 @@ public final class PresenterLogRecoveryTest {
             else status.setItpdState(state);
         }
 
+        ModuleState state() {
+            return kind == 0 ? status.getDnsCryptState()
+                    : kind == 1 ? status.getTorState() : status.getItpdState();
+        }
+
         void emptyUpdate() {
             logUpdate(EMPTY);
         }
@@ -257,6 +262,58 @@ public final class PresenterLogRecoveryTest {
             ModulesAux.saveDNSCryptStateRunning(savedDns); ModulesAux.saveTorStateRunning(savedTor);
             ModulesAux.saveITPDStateRunning(savedItpd);
             assertTrue(preferences.edit().clear().commit());
+        }
+    }
+
+    @Test public void savedRunningFlagsDoNotOverrideTheCurrentInactiveState() {
+        for (int kind = 0; kind < 3; kind++) {
+            for (ModuleState initial : new ModuleState[]{UNDEFINED, STOPPED, STOPPING, FAULT}) {
+                for (boolean ready : new boolean[]{false, true}) {
+                    try (Fixture f = new Fixture(kind)) {
+                        ModulesAux.saveDNSCryptStateRunning(true);
+                        ModulesAux.saveTorStateRunning(true);
+                        ModulesAux.saveITPDStateRunning(true);
+                        f.status.setDnsCryptReady(ready);
+                        f.status.setTorReady(ready);
+                        f.status.setItpdReady(ready);
+                        f.state(initial);
+                        f.invoke("onStart");
+                        int expected = initial == STOPPING ? f.stoppingText()
+                                : initial == FAULT ? R.string.wrong : f.stoppedText();
+                        assertEquals("Presenter " + kind + " restored a stale status for " + initial,
+                                expected, f.statusText);
+                        assertEquals(initial == STOPPING, f.indeterminate);
+                        assertEquals(initial, f.state());
+                        assertTrue(ModulesAux.isDnsCryptSavedStateRunning());
+                        assertTrue(ModulesAux.isTorSavedStateRunning());
+                        assertTrue(ModulesAux.isITPDSavedStateRunning());
+                        assertTrue(f.menuActivity.moduleActions.isEmpty());
+                    }
+                }
+            }
+        }
+    }
+
+    @Test public void oldBootstrapLogsCannotStartAnUninitializedDisplay() {
+        for (int kind = 0; kind < 3; kind++) {
+            try (Fixture f = new Fixture(kind)) {
+                ModulesAux.saveDNSCryptStateRunning(true);
+                ModulesAux.saveTorStateRunning(true);
+                ModulesAux.saveITPDStateRunning(true);
+                f.state(UNDEFINED);
+                f.invoke("onStart");
+                f.logUpdate(new LogDataModel(false, false, 75, "Old bootstrap progress", 1));
+                f.logUpdate(new LogDataModel(true, false, 100, "Old bootstrap success", 2));
+                f.state(STOPPED);
+                f.emptyUpdate();
+                assertEquals(f.stoppedText(), f.statusText);
+                assertFalse(f.indeterminate);
+                assertEquals(STOPPED, f.state());
+                assertTrue(f.menuActivity.moduleActions.isEmpty());
+                assertTrue(ModulesAux.isDnsCryptSavedStateRunning());
+                assertTrue(ModulesAux.isTorSavedStateRunning());
+                assertTrue(ModulesAux.isITPDSavedStateRunning());
+            }
         }
     }
 
