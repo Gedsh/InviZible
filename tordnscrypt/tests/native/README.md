@@ -2114,12 +2114,15 @@ icons off the main thread only for attached rows, renders them at the existing
 60 dp Tor/proxy or 40 dp firewall display size and uses a 1 MiB bitmap LRU cache per adapter. Package and UID
 identify each icon; inventory invalidation discards cached generations. An
 invalidation during an in-flight load requests a fresh icon for that still-visible
-row. Profile metadata/launcher icons and the legacy local-package fallback remain supported;
+row. Refreshing the same package/UID retains its displayed icon until the new
+icon is ready; rebinding to a different app immediately replaces it with a placeholder.
+Profile metadata/launcher icons and the legacy local-package fallback remain supported;
 synthetic or unavailable packages use the default icon. There is no disk cache.
 Detaching/recycling a row cancels its request and clears its drawable; destroying
 the view closes the loader and releases its cache. Late results cannot overwrite
 a recycled row or a closed screen. `AppIconLoaderTest` covers background loading,
-reuse, profile-separated keys, invalidation, late results, closure, fallback and
+reuse, profile-separated keys, refresh without placeholder flicker, invalidation,
+late results, closure, fallback and
 real installed/default icons. Inventory cases cover reuse in both directions
 between screens and VPN rules, metadata/name isolation, incomplete scans and
 singleton injection. App-refresh and sorting regressions retain selection/state

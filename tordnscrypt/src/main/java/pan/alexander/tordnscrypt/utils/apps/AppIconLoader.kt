@@ -61,6 +61,7 @@ class AppIconLoader @JvmOverloads constructor(
     private val size = iconSize.coerceAtLeast(1)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val requests = mutableMapOf<ImageView, Job>()
+    private val boundIcons = mutableMapOf<ImageView, IconKey>()
     private var version = appsRepository.get().version
     private var closed = false
     private val cache = object : LruCache<IconKey, Bitmap>(1024 * 1024) {
@@ -73,19 +74,27 @@ class AppIconLoader @JvmOverloads constructor(
         if (closed) {
             return
         }
-        clear(view)
+        val previous = boundIcons[view]
+        val keepDisplayedIcon = previous != null
+                && previous.pack == pack
+                && previous.uid == uid
+                && view.drawable != null
+        cancelRequest(view)
         val currentVersion = appsRepository.get().version
         if (version != currentVersion) {
             cache.evictAll()
             version = currentVersion
         }
         val key = IconKey(pack, uid, currentVersion)
+        boundIcons[view] = key
         val cached = cache.get(key)
         if (cached != null) {
             view.setImageBitmap(cached)
             return
         }
-        view.setImageResource(android.R.drawable.sym_def_app_icon)
+        if (!keepDisplayedIcon) {
+            view.setImageResource(android.R.drawable.sym_def_app_icon)
+        }
         val request = Any()
         view.tag = request
         val job = scope.launch(start = CoroutineStart.LAZY) {
@@ -132,14 +141,19 @@ class AppIconLoader @JvmOverloads constructor(
     }
 
     fun clear(view: ImageView) {
+        cancelRequest(view)
+        boundIcons.remove(view)
+        view.setImageDrawable(null)
+    }
+
+    private fun cancelRequest(view: ImageView) {
         view.tag = null
         requests.remove(view)?.cancel()
-        view.setImageDrawable(null)
     }
 
     fun close() {
         closed = true
-        for (view in requests.keys.toList()) {
+        for (view in boundIcons.keys.toList()) {
             clear(view)
         }
         scope.cancel()

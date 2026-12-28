@@ -79,6 +79,59 @@ class AppIconLoaderTest {
         }
     }
 
+    @Test fun refreshingTheSameAppKeepsItsIconUntilTheReplacementIsReady() {
+        for (invalidateInventory in listOf(false, true)) {
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val loads = AtomicInteger()
+            val loader = AppIconLoader(context, inventory, Dispatchers.IO) { _, _ ->
+                if (loads.incrementAndGet() == 1) {
+                    ColorDrawable(Color.RED)
+                } else {
+                    entered.countDown()
+                    check(release.await(10, TimeUnit.SECONDS))
+                    ColorDrawable(Color.GREEN)
+                }
+            }
+            lateinit var view: ImageView
+            try {
+                onMain {
+                    view = ImageView(context)
+                    loader.load(view, "example.app", 10001)
+                }
+                awaitImage(view, Color.RED)
+                if (invalidateInventory) {
+                    inventory.get().invalidate()
+                }
+                onMain {
+                    val displayed = view.drawable
+                    loader.clearCache()
+                    loader.load(view, "example.app", 10001)
+                    assertSame(displayed, view.drawable)
+                }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                onMain {
+                    val bitmap = (view.drawable as BitmapDrawable).bitmap
+                    assertEquals(Color.RED, bitmap.getPixel(bitmap.width / 2, bitmap.height / 2))
+                }
+                release.countDown()
+                awaitImage(view, Color.GREEN)
+                onMain {
+                    val displayed = view.drawable
+                    loader.load(view, "example.other", 10002)
+                    assertNotSame(displayed, view.drawable)
+                }
+                awaitImage(view, Color.GREEN)
+            } finally {
+                release.countDown()
+                onMain {
+                    loader.close()
+                    assertNull(view.drawable)
+                }
+            }
+        }
+    }
+
     @Test fun recycledRowRejectsThePreviousAppsLateIcon() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
