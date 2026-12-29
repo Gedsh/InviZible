@@ -103,6 +103,8 @@ public class ModulesStarterHelper {
     public PathVars pathVars;
     @Inject
     public Lazy<PortChecker> portChecker;
+    @Inject
+    public ModuleExitObserver moduleExitObserver;
 
     private final Context context;
     private final Handler handler;
@@ -229,8 +231,12 @@ public class ModulesStarterHelper {
                     ModulesAux.makeModulesStateExtraLoop(context);
 
                     sendResultIntent(DNSCRYPT_RUN_FRAGMENT_MARK, DNSCRYPT_KEYWORD, "");
+
+                    notifyModuleExit();
                 }
 
+            } else {
+                notifyModuleExit();
             }
 
             Thread.currentThread().interrupt();
@@ -355,6 +361,7 @@ public class ModulesStarterHelper {
                         ModulesRestarter.restartTor(context);
                         logw("Trying to restart Tor");
                     } else {
+                        notifyModuleExit();
                         loge("Using System.exit() to ask Android to restart everything from scratch");
                         System.exit(0);
                     }
@@ -364,8 +371,12 @@ public class ModulesStarterHelper {
                     ModulesAux.makeModulesStateExtraLoop(context);
 
                     sendResultIntent(TOR_RUN_FRAGMENT_MARK, TOR_KEYWORD, "");
+
+                    notifyModuleExit();
                 }
 
+            } else {
+                notifyModuleExit();
             }
 
             Thread.currentThread().interrupt();
@@ -449,11 +460,21 @@ public class ModulesStarterHelper {
                     ModulesAux.makeModulesStateExtraLoop(context);
 
                     sendResultIntent(I2PD_RUN_FRAGMENT_MARK, ITPD_KEYWORD, "");
+
+                    notifyModuleExit();
                 }
+            } else {
+                notifyModuleExit();
             }
 
             Thread.currentThread().interrupt();
         };
+    }
+
+    private void notifyModuleExit() {
+        if (!modulesStatus.isUseModulesWithRoot()) {
+            moduleExitObserver.notifyExit(Thread.currentThread());
+        }
     }
 
     private List<String> readDnsCryptConfiguration() {

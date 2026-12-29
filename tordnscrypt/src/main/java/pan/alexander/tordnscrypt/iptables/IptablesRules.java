@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.iptables;
@@ -34,6 +34,8 @@ public interface IptablesRules {
     void refreshFixTTLRules();
     List<String> clearAll();
     void sendToRootExecService(List<String> commands);
-    void unregisterReceiver();
+    void sendToRootExecService(List<String> commands, boolean replacesRules);
+    void close();
     boolean isLastIptablesCommandsReturnError();
+    boolean hasPendingRootWork();
 }

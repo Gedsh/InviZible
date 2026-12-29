@@ -24,6 +24,7 @@ import android.content.SharedPreferences;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
+import android.os.SystemClock;
 import android.widget.Toast;
 
 import androidx.annotation.NonNull;
@@ -83,10 +84,10 @@ import javax.inject.Named;
 public class ModulesStateLoop implements Runnable,
         OnDNSCryptLogUpdatedListener, OnTorLogUpdatedListener, OnITPDHtmlUpdatedListener {
 
-    //Depends on timer, currently 10 sec
-    private static final int STOP_COUNTER_DELAY = 10;
+    // Idle passes at the high-speed interval before the service can stop.
+    private static final int STOP_COUNTER_DELAY = 5;
+    private static final long ROOT_SHUTDOWN_GRACE_MS = 30000;
 
-    //Delay in sec before service can stop
     private static int stopCounter = STOP_COUNTER_DELAY;
 
     @Inject
@@ -116,6 +117,10 @@ public class ModulesStateLoop implements Runnable,
     public Lazy<ModulesVersions> modulesVersions;
 
     private boolean iptablesUpdateTemporaryBlocked;
+    private volatile boolean stopped;
+    private final Object handlerTasksLock = new Object();
+    private long rootShutdownDeadline;
+    private volatile boolean clearIptablesRulesRequested;
 
     private final ModulesStatus modulesStatus;
     private final ModulesService modulesService;
@@ -144,7 +149,6 @@ public class ModulesStateLoop implements Runnable,
                 .initLogReaderDaggerSubcomponent()
                 .inject(this);
 
-        //Delay in sec before service can stop
         stopCounter = STOP_COUNTER_DELAY;
 
         this.modulesService = modulesService;
@@ -165,7 +169,7 @@ public class ModulesStateLoop implements Runnable,
 
         try {
 
-            if (modulesStatus == null) {
+            if (stopped || modulesStatus == null) {
                 return;
             }
 
@@ -181,6 +185,15 @@ public class ModulesStateLoop implements Runnable,
                         modulesStatus.getTorState(),
                         modulesStatus.getItpdState()
                 );
+            }
+
+            resetRootShutdownGraceIfActive(useModulesWithRoot);
+
+            if (clearIptablesRulesRequested) {
+                clearIptablesRulesRequested = false;
+                clearIptablesRules();
+                modulesService.speedupTimer();
+                return;
             }
 
             updateFixTTLRules();
@@ -204,6 +217,10 @@ public class ModulesStateLoop implements Runnable,
             }
 
             if (stopCounter <= 0) {
+                if (shouldDeferShutdownForRootRules()) {
+                    modulesService.speedupTimer();
+                    return;
+                }
                 denySystemDNS();
                 if (modulesStatus.isRootAvailable()) {
                     nflogManager.get().stopNflog();
@@ -213,9 +230,9 @@ public class ModulesStateLoop implements Runnable,
                 logi("ModulesStateLoop stopCounter is zero. Stop service.");
                 safeStopModulesService();
                 modulesStatus.setFirewallState(STOPPED, preferenceRepository.get());
+            } else {
+                updateModulesStateTimer();
             }
-
-            slowDownModulesStateTimerIfRequired();
 
         } catch (Exception e) {
             if (handler != null) {
@@ -224,6 +241,35 @@ public class ModulesStateLoop implements Runnable,
             loge("ModulesStateLoop run()", e);
         }
 
+    }
+
+    private void resetRootShutdownGraceIfActive(boolean useModulesWithRoot) {
+        if (rootShutdownDeadline != 0
+                && (!isModuleStable(modulesStatus.getDnsCryptState(), modulesStatus.isDnsCryptReady())
+                || !isModuleStable(modulesStatus.getTorState(), modulesStatus.isTorReady())
+                || !isModuleStable(modulesStatus.getItpdState(), modulesStatus.isItpdReady())
+                || modulesStatus.getFirewallState() == STARTING
+                || !useModulesWithRoot && (modulesStatus.getDnsCryptState() == RUNNING
+                || modulesStatus.getTorState() == RUNNING || modulesStatus.getItpdState() == RUNNING
+                || modulesStatus.getFirewallState() == RUNNING))) {
+            rootShutdownDeadline = 0;
+            stopCounter = STOP_COUNTER_DELAY;
+        }
+    }
+
+    private boolean shouldDeferShutdownForRootRules() {
+        if (!clearIptablesRulesRequested && !iptablesRules.hasPendingRootWork()) {
+            return false;
+        }
+        long now = SystemClock.elapsedRealtime();
+        if (rootShutdownDeadline == 0) {
+            rootShutdownDeadline = now + ROOT_SHUTDOWN_GRACE_MS;
+        }
+        if (now < rootShutdownDeadline) {
+            return true;
+        }
+        logw("Root rules did not settle before the shutdown deadline");
+        return false;
     }
 
     private void updateModulesState(ModuleState dnsCryptState, ModuleState torState, ModuleState itpdState) {
@@ -288,6 +334,10 @@ public class ModulesStateLoop implements Runnable,
                 operationMode, useModulesWithRoot,
                 modulesStatus.isDnsCryptReady(), modulesStatus.isTorReady(), modulesStatus.isItpdReady()));*/
 
+        boolean allModulesStopped = (dnsCryptState == STOPPED || dnsCryptState == FAULT)
+                && (torState == STOPPED || torState == FAULT)
+                && (itpdState == STOPPED || itpdState == FAULT);
+
         if (dnsCryptState != savedDNSCryptState
                 || torState != savedTorState
                 || itpdState != savedItpdState
@@ -326,7 +376,7 @@ public class ModulesStateLoop implements Runnable,
                 return;
             } else if (itpdState != STOPPED && itpdState != RUNNING && itpdState != FAULT) {
                 return;
-            } else if (iptablesUpdateTemporaryBlocked) {
+            } else if (iptablesUpdateTemporaryBlocked && !allModulesStopped) {
                 return;
             }
 
@@ -436,13 +486,16 @@ public class ModulesStateLoop implements Runnable,
                 );
                 int hashCode = commands.hashCode();
 
-                if (hashCode == savedIptablesCommandsHash && !iptablesRules.isLastIptablesCommandsReturnError()) {
+                boolean replacesRules = hashCode != savedIptablesCommandsHash
+                        || iptablesRules.isLastIptablesCommandsReturnError()
+                        || iptablesRules.hasPendingRootWork();
+                if (!replacesRules) {
                     commands = iptablesRules.fastUpdate();
                 }
 
                 savedIptablesCommandsHash = hashCode;
 
-                iptablesRules.sendToRootExecService(commands);
+                iptablesRules.sendToRootExecService(commands, replacesRules);
 
                 logi("Iptables rules updated");
 
@@ -480,13 +533,17 @@ public class ModulesStateLoop implements Runnable,
             }
 
             //Avoid too frequent iptables update
-            if (handler != null
-                    && (dnsCryptState == RUNNING || torState == RUNNING || itpdState == RUNNING)) {
-                iptablesUpdateTemporaryBlocked = true;
-                handler.get().postDelayed(() -> {
-                    iptablesUpdateTemporaryBlocked = false;
-                    ModulesAux.makeModulesStateExtraLoop(modulesService);
-                }, 8000);
+            synchronized (handlerTasksLock) {
+                if (!stopped && handler != null
+                        && (dnsCryptState == RUNNING || torState == RUNNING || itpdState == RUNNING)) {
+                    iptablesUpdateTemporaryBlocked = true;
+                    handler.get().postDelayed(() -> {
+                        if (!stopped) {
+                            iptablesUpdateTemporaryBlocked = false;
+                            ModulesAux.makeModulesStateExtraLoop(modulesService);
+                        }
+                    }, 8000);
+                }
             }
 
         } else if (useModulesWithRoot && operationMode == ROOT_MODE) {
@@ -508,9 +565,7 @@ public class ModulesStateLoop implements Runnable,
             }
 
             stopCounter--;
-        } else if ((dnsCryptState == STOPPED || dnsCryptState == FAULT)
-                && (torState == STOPPED || torState == FAULT)
-                && (itpdState == STOPPED || itpdState == FAULT)
+        } else if (allModulesStopped
                 && (firewallState == STOPPING || firewallState == STOPPED)) {
             stopCounter--;
         }
@@ -559,19 +614,21 @@ public class ModulesStateLoop implements Runnable,
 
         //Start VPN service if it is not started by modules presenters
 
-        if (handler != null) {
-            handler.get().postDelayed(() -> {
-                if (modulesService != null && modulesStatus != null && sharedPreferences != null
-                        && !sharedPreferences.getBoolean(VPN_SERVICE_ENABLED, false)
-                        && (modulesStatus.getDnsCryptState() == RUNNING
-                        || modulesStatus.getTorState() == RUNNING
-                        || modulesStatus.getFirewallState() == STARTING
-                        || modulesStatus.getFirewallState() == RUNNING)
-                        && VpnService.prepare(modulesService) == null) {
-                    sharedPreferences.edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
-                    ServiceVPNHelper.start(VPNReason.MODULES_STATE_LOOP_START_VPN_SERVICE, modulesService);
-                }
-            }, 10000);
+        synchronized (handlerTasksLock) {
+            if (!stopped && handler != null) {
+                handler.get().postDelayed(() -> {
+                    if (!stopped && modulesService != null && modulesStatus != null && sharedPreferences != null
+                            && !sharedPreferences.getBoolean(VPN_SERVICE_ENABLED, false)
+                            && (modulesStatus.getDnsCryptState() == RUNNING
+                            || modulesStatus.getTorState() == RUNNING
+                            || modulesStatus.getFirewallState() == STARTING
+                            || modulesStatus.getFirewallState() == RUNNING)
+                            && VpnService.prepare(modulesService) == null) {
+                        sharedPreferences.edit().putBoolean(VPN_SERVICE_ENABLED, true).apply();
+                        ServiceVPNHelper.start(VPNReason.MODULES_STATE_LOOP_START_VPN_SERVICE, modulesService);
+                    }
+                }, 10000);
+            }
         }
     }
 
@@ -602,13 +659,35 @@ public class ModulesStateLoop implements Runnable,
         savedIptablesCommandsHash = 0;
     }
 
-    void removeHandlerTasks() {
-        if (iptablesRules != null) {
-            iptablesRules.unregisterReceiver();
-        }
+    void requestIptablesRulesCleanup() {
+        clearIptablesRulesRequested = true;
+    }
 
-        if (handler != null) {
-            handler.get().removeCallbacksAndMessages(null);
+    synchronized void clearIptablesRules() {
+        if (stopped) {
+            return;
+        }
+        savedIptablesCommandsHash = 0;
+        if (modulesStatus.getMode() == ROOT_MODE) {
+            modulesStatus.setIptablesRulesUpdateRequested(true);
+        } else {
+            iptablesRules.sendToRootExecService(iptablesRules.clearAll(), true);
+        }
+        stopCounter = STOP_COUNTER_DELAY;
+    }
+
+    void removeHandlerTasks() {
+        synchronized (handlerTasksLock) {
+            if (stopped) {
+                return;
+            }
+            stopped = true;
+            if (handler != null) {
+                handler.get().removeCallbacksAndMessages(null);
+            }
+        }
+        if (iptablesRules != null) {
+            iptablesRules.close();
         }
     }
 
@@ -740,15 +819,27 @@ public class ModulesStateLoop implements Runnable,
                 && !modulesStatus.isUseModulesWithRoot();
     }
 
-    private void slowDownModulesStateTimerIfRequired() {
+    private void updateModulesStateTimer() {
+        ModuleState dnsCryptState = modulesStatus.getDnsCryptState();
+        ModuleState torState = modulesStatus.getTorState();
+        ModuleState itpdState = modulesStatus.getItpdState();
+        ModuleState firewallState = modulesStatus.getFirewallState();
         if (!modulesStatus.isUseModulesWithRoot()
-                && (modulesStatus.getDnsCryptState() == RUNNING && modulesStatus.isDnsCryptReady() || modulesStatus.getDnsCryptState() == STOPPED)
-                && (modulesStatus.getTorState() == RUNNING && modulesStatus.isTorReady() || modulesStatus.getTorState() == STOPPED)
-                && (modulesStatus.getItpdState() == RUNNING && modulesStatus.isItpdReady() || modulesStatus.getItpdState() == STOPPED)
-                && !(modulesStatus.getDnsCryptState() == STOPPED && modulesStatus.getTorState() == STOPPED && modulesStatus.getItpdState() == STOPPED)
+                && isModuleStable(dnsCryptState, modulesStatus.isDnsCryptReady())
+                && isModuleStable(torState, modulesStatus.isTorReady())
+                && isModuleStable(itpdState, modulesStatus.isItpdReady())
+                && (firewallState == STOPPED || firewallState == RUNNING)
+                && (dnsCryptState == RUNNING || torState == RUNNING || itpdState == RUNNING
+                || firewallState == RUNNING)
                 && !App.getInstance().isAppForeground()) {
             modulesService.slowdownTimer();
+        } else {
+            modulesService.speedupTimer();
         }
+    }
+
+    private boolean isModuleStable(ModuleState state, boolean ready) {
+        return state == STOPPED || state == FAULT || state == RUNNING && ready;
     }
 
     @SuppressLint("UnsafeOptInUsageWarning")

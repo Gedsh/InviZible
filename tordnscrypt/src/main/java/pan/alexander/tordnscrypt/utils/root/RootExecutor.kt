@@ -21,6 +21,7 @@ package pan.alexander.tordnscrypt.utils.root
 
 import android.content.SharedPreferences
 import android.os.ResultReceiver
+import android.os.Bundle
 import com.jrummyapps.android.shell.Shell
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.BufferOverflow
@@ -55,11 +56,12 @@ private const val MAX_EXECUTION_TIME_SEC = 300
 class RootExecutor @Inject constructor(
     private val pathVars: dagger.Lazy<PathVars>,
     private val preferenceRepository: dagger.Lazy<PreferenceRepository>,
-    @Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
+    @param:Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
     private val defaultPreferences: dagger.Lazy<SharedPreferences>,
     private val dispatcherMain: MainCoroutineDispatcher,
     @Named(CoroutinesModule.DISPATCHER_IO)
     dispatcherIo: CoroutineDispatcher,
+    private val consoleFactory: RootConsoleFactory,
 ) {
 
     var onCommandsProgressListener: OnCommandsProgressListener? = null
@@ -88,29 +90,38 @@ class RootExecutor @Inject constructor(
 
     init {
         commandsInProgress.receiveAsFlow().onEach {
+            var results: List<String>? = null
             try {
                 withTimeout((MAX_EXECUTION_TIME_SEC * 1000L).milliseconds) {
-                    executeCommands(it.commands, it.mark)
+                    results = executeCommands(it.commands, it.mark)
+                    commandsDone(results.orEmpty(), it.mark)
                 }
-            } catch (e: CancellationException) {
+            } catch (e: TimeoutCancellationException) {
+                currentCoroutineContext().ensureActive()
                 loge("RootExecutor commands take too long", e)
-                commandsDone(
-                    listOf("Commands take too long, more than $MAX_EXECUTION_TIME_SEC seconds"),
-                    it.mark
-                )
+                val failure = listOf("Commands take too long, more than $MAX_EXECUTION_TIME_SEC seconds")
+                results = failure
+                commandsDone(failure, it.mark)
+            } catch (e: CancellationException) {
+                results = listOf("Root command execution was cancelled")
+                throw e
             } catch (e: Exception) {
                 loge("RootExecutor execute", e)
-                commandsDone(
-                    listOf(e.message ?: ""),
-                    it.mark
-                )
+                val failure = listOf(e.message ?: "")
+                results = failure
+                commandsDone(failure, it.mark)
                 if (e is RootExecService.RootConsoleClosedException) {
                     preferenceRepository.get().setBoolPreference(ROOT_IS_AVAILABLE, false)
                 }
             } finally {
-                it.receiver?.send(0, null)
+                it.receiver?.send(0, results?.let { output ->
+                    Bundle().apply { putSerializable("CommandsResult", RootCommands(output)) }
+                })
             }
         }.catch {
+            if (it is CancellationException) {
+                throw it
+            }
             loge("RootExecutor collect exception", it, true)
         }.launchIn(coroutineScope)
     }
@@ -137,7 +148,7 @@ class RootExecutor @Inject constructor(
     private suspend fun executeCommands(
         commands: List<String>,
         @RootCommandsMark mark: Int
-    ) {
+    ): List<String> {
 
         var startTime = System.currentTimeMillis()
 
@@ -195,7 +206,7 @@ class RootExecutor @Inject constructor(
             saveToFile(commandsFiltered, results)
         }
 
-        commandsDone(results, mark)
+        return results
 
     }
 
@@ -216,7 +227,8 @@ class RootExecutor @Inject constructor(
                     delay((it.toLong() * 1000).milliseconds)
                 }
             }
-        } catch (_: CancellationException) {
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loge("RootExecutor makeAutostartDelay", e)
         }
@@ -234,7 +246,7 @@ class RootExecutor @Inject constructor(
         }
 
         return try {
-
+            currentCoroutineContext().ensureActive()
             val commandResult = console.run(command)
 
             ExecutionResult(
@@ -242,6 +254,8 @@ class RootExecutor @Inject constructor(
                 commandResult.stdout,
                 commandResult.stderr
             )
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             loge("RootExecutor executeCommand", e)
             null
@@ -254,18 +268,17 @@ class RootExecutor @Inject constructor(
         var attempts = 0
 
         do {
-            runCatching {
-
-                if (attempts > 0) {
-                    delay((attempts * 1000L).milliseconds)
-                }
-
-                attempts++
-
-                console = Shell.SU.getConsole()
-
-            }.onFailure {
-                loge("RootExecutor openCommandShell", it)
+            currentCoroutineContext().ensureActive()
+            if (attempts > 0) {
+                delay((attempts * 1000L).milliseconds)
+            }
+            attempts++
+            try {
+                console = consoleFactory.open()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                loge("RootExecutor openCommandShell", e)
             }
         } while (console?.isClosed != false && attempts < ATTEMPTS_TO_OPEN_ROOT_CONSOLE)
 

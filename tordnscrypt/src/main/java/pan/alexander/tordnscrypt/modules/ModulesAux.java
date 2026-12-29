@@ -14,13 +14,12 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.modules;
 
 import android.content.Context;
-import android.os.Build;
 
 import pan.alexander.tordnscrypt.App;
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository;
@@ -28,7 +27,6 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 
-import static pan.alexander.tordnscrypt.utils.enums.OperationMode.PROXY_MODE;
 import static pan.alexander.tordnscrypt.utils.enums.OperationMode.ROOT_MODE;
 import static pan.alexander.tordnscrypt.utils.enums.OperationMode.UNDEFINED;
 import static pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE;
@@ -56,12 +54,9 @@ public class ModulesAux {
         } else if (rootIsAvailable) {
             modulesStatus.setMode(ROOT_MODE);
             preferences.setStringPreference(OPERATION_MODE, ROOT_MODE.toString());
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+        } else {
             modulesStatus.setMode(VPN_MODE);
             preferences.setStringPreference(OPERATION_MODE, VPN_MODE.toString());
-        } else {
-            modulesStatus.setMode(PROXY_MODE);
-            preferences.setStringPreference(OPERATION_MODE, PROXY_MODE.toString());
         }
 
     }
@@ -180,5 +175,9 @@ public class ModulesAux {
 
     public static void clearIptablesCommandsSavedHash(Context context) {
         ModulesActionSender.INSTANCE.sendIntent(context, ModulesServiceActions.CLEAR_IPTABLES_COMMANDS_HASH);
+    }
+
+    public static void clearIptablesRules(Context context) {
+        ModulesActionSender.INSTANCE.sendIntent(context, ModulesServiceActions.CLEAR_IPTABLES_RULES);
     }
 }

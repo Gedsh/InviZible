@@ -381,6 +381,58 @@ and status-update request once, then clears the flag. Repeated STOPPED updates
 and modules that were not saved as running do not repeat the notification.
 Service commands are intercepted without starting modules;
 cancellation of service startup/restart continuations is outside this UI fix.
+`ModulesStateLoopFaultTest` also covers the service shutdown cadence: module or
+firewall transitions, unready modules and the idle shutdown countdown use fast
+polling; stable background modules and firewall-only sessions retain slow polling.
+An existing rules cooldown does not delay cleanup when all three modules are
+stopped or faulted, while running modules retain the cooldown. Rule updates still
+reset the idle countdown, and a running firewall keeps the service alive.
+The idle countdown uses five fast passes. Timer shutdown cancels pending state-loop
+callbacks and closes its rules-result owner in every mode, including root mode;
+already-queued state checks cannot rearm callbacks after cleanup. Regression cases
+verify cancellation of a pending eight-second cooldown, queued checks and repeated
+cleanup in root, VPN and proxy modes. A paused root rule update also verifies that
+cleanup returns without waiting for the scan and that its completion cannot
+schedule a new cooldown afterward.
+Root shutdown allows up to 30 additional seconds for submitted rules and their
+scheduled retry to settle. Each submission has its own completion callback;
+only full replacements supersede older results and retries. Partial TTL or fast
+updates cannot hide an earlier failure, and a pending or failed update forces a
+full rebuild instead of a fast update. Pending earlier batches
+still prevent shutdown, and closing the owner cancels retries and ignores late
+results. Existing command-result broadcasts remain available to other consumers.
+`IptablesCommandResultHandlerTest` covers completion ordering, retry ownership, superseded and
+closed callbacks, rejection and repeated-error suppression without running root
+commands. `RootExecutorQueueTest` checks result delivery as well as queue teardown;
+the state-loop fixture covers pending work and the bounded shutdown grace.
+Shell-opening retries propagate cancellation instead of catching it as another
+open failure. Executor shutdown releases the active completion receiver without
+reporting a command timeout or changing root availability. Regression cases cancel
+during the retry delay and simulate cancellation from shell opening, using a
+fake `RootConsoleFactory` without opening a real root shell. Production supplies
+the factory through the executor's single injected constructor.
+Leaving root mode requests cleanup through the existing service-owned state loop,
+including when the service must first be started. That owner tracks completion
+and retries after switching to VPN or proxy mode as well. Retries in those modes
+request root cleanup, not a VPN/proxy rules refresh, and returning to root mode
+before cleanup runs requests a fresh root configuration instead of clearing it.
+Regression cases cover partial/full update ordering, pending-work fast-update
+suppression, mode-switch cleanup dispatch, cross-mode shutdown waits, and
+obsolete cleanup after returning to root mode. Processing cleanup ends the current
+pass; the next fast pass reads the new mode before applying rules. A regression
+changes the mode after the old snapshot is captured, verifies no old-mode rules
+follow cleanup, and checks that the next pass consumes the new mode's update.
+Non-root module completion queues a state check on the existing timer executor,
+waiting for thread termination so a successful exit does not wait for a slow poll.
+Tests cover all three modules, notification before thread termination, queued
+checks during timer shutdown and detached root starters. Automatic restart paths
+retain their existing restart command and fast-polling request.
+Exit notifications use a shared observer rather than retaining the service that
+started a module. The current service registers with its timer and unregisters
+before timer shutdown. Recreation regressions cover surviving DNSCrypt, Tor and
+I2P threads, exits queued before shutdown, exits between service instances and
+exits after replacement. A late cleanup from the previous service cannot remove
+the replacement listener; queued exits are forwarded when their old timer closes.
 Tor state transitions also refresh the identity menu without depending on a
 bootstrap-success log or screen rotation. Repeated identical logs still process state changes, while stable
 states avoid repeated menu refreshes. Menu visibility uses the activity's single
@@ -2229,7 +2281,7 @@ runs before a requested grant completes is not cached when other profiles exist.
 `CrossUserPermissionTest` covers concurrent requests, rejected/exceptional
 dispatch, completion without a grant, retry, stale/duplicate callbacks and refresh
 failure. `RootCommandsDispatchTest` checks dispatch feedback and completion
-receiver parcel delivery without starting a service. `RootExecutorQueueTest`
+receiver parcel delivery, including command results, without starting a service. `RootExecutorQueueTest`
 checks bounded queue overflow and shutdown release, including sends after closure,
 without opening a root shell. `FirewallPermissionRefreshTest` exercises a real
 inventory refresh and preservation of unsaved selections, followed by ViewModel

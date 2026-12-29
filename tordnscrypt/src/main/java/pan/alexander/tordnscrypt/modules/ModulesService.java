@@ -28,6 +28,7 @@ import android.os.Handler;
 import android.os.IBinder;
 import android.widget.Toast;
 
+import androidx.annotation.NonNull;
 import androidx.preference.PreferenceManager;
 
 import java.io.File;
@@ -79,6 +80,7 @@ import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.ACTION_STO
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.ACTION_STOP_SERVICE_FOREGROUND;
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.ACTION_STOP_TOR;
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.CLEAR_IPTABLES_COMMANDS_HASH;
+import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.CLEAR_IPTABLES_RULES;
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.EXTRA_LOOP;
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.SLOWDOWN_LOOP;
 import static pan.alexander.tordnscrypt.modules.ModulesServiceActions.SPEEDUP_LOOP;
@@ -106,10 +108,13 @@ import static pan.alexander.tordnscrypt.utils.enums.OperationMode.VPN_MODE;
 import javax.inject.Inject;
 import javax.inject.Named;
 
-public class ModulesService extends Service {
+public class ModulesService extends Service implements ModuleExitObserver.Listener {
     public static final int DEFAULT_NOTIFICATION_ID = 101102;
 
     public static volatile boolean serviceIsRunning = false;
+
+    @Inject
+    public ModuleExitObserver moduleExitObserver;
 
     private final static int TIMER_HIGH_SPEED = 1000;
     private final static int TIMER_LOW_SPEED = 30000;
@@ -148,7 +153,7 @@ public class ModulesService extends Service {
     private NotificationManager systemNotificationManager;
     private ScheduledExecutorService checkModulesThreadsTimer;
     private ScheduledFuture<?> scheduledFuture;
-    private int timerPeriod = TIMER_HIGH_SPEED;
+    private volatile int timerPeriod = TIMER_HIGH_SPEED;
     private ModulesStateLoop checkModulesStateTask;
     private ModulesKiller modulesKiller;
     private UsageStatistic usageStatistic;
@@ -276,6 +281,7 @@ public class ModulesService extends Service {
             case START_ARP_SCANNER -> startArpScanner();
             case STOP_ARP_SCANNER -> stopArpScanner();
             case CLEAR_IPTABLES_COMMANDS_HASH -> clearIptablesCommandsSavedHash();
+            case CLEAR_IPTABLES_RULES -> clearIptablesRules();
         }
 
         setBroadcastReceiver();
@@ -837,13 +843,36 @@ public class ModulesService extends Service {
         stopSelf(startId);
     }
 
+    @Override
+    public synchronized void onModuleExit(@NonNull Thread moduleThread) {
+        ScheduledExecutorService timer = checkModulesThreadsTimer;
+        ModulesStateLoop stateLoop = checkModulesStateTask;
+        if (timer == null || timer.isShutdown() || stateLoop == null) {
+            return;
+        }
+        timer.execute(() -> {
+            try {
+                // The exit callback precedes thread termination; wait until isAlive() is false.
+                moduleThread.join();
+                if (!timer.isShutdown()) {
+                    stateLoop.run();
+                } else {
+                    moduleExitObserver.notifyExit(moduleThread);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
     private void startModulesThreadsTimer() {
         checkModulesThreadsTimer = Executors.newSingleThreadScheduledExecutor();
         checkModulesStateTask = new ModulesStateLoop(this);
         scheduledFuture = checkModulesThreadsTimer.scheduleWithFixedDelay(checkModulesStateTask, 1, timerPeriod, TimeUnit.MILLISECONDS);
+        moduleExitObserver.register(this);
     }
 
-    private void speedupTimer() {
+    synchronized void speedupTimer() {
         if (timerPeriod != TIMER_HIGH_SPEED && checkModulesThreadsTimer != null
                 && !checkModulesThreadsTimer.isShutdown() && checkModulesStateTask != null) {
 
@@ -859,7 +888,7 @@ public class ModulesService extends Service {
         }
     }
 
-    void slowdownTimer() {
+    synchronized void slowdownTimer() {
         if (timerPeriod != TIMER_LOW_SPEED && checkModulesThreadsTimer != null
                 && !checkModulesThreadsTimer.isShutdown() && checkModulesStateTask != null) {
 
@@ -885,9 +914,17 @@ public class ModulesService extends Service {
     }
 
     private void stopModulesThreadsTimer() {
-        if (checkModulesThreadsTimer != null && !checkModulesThreadsTimer.isShutdown()) {
-            checkModulesThreadsTimer.shutdown();
-            checkModulesThreadsTimer = null;
+        moduleExitObserver.unregister(this);
+        ModulesStateLoop stateLoop;
+        synchronized (this) {
+            if (checkModulesThreadsTimer != null && !checkModulesThreadsTimer.isShutdown()) {
+                checkModulesThreadsTimer.shutdown();
+                checkModulesThreadsTimer = null;
+            }
+            stateLoop = checkModulesStateTask;
+        }
+        if (stateLoop != null) {
+            stateLoop.removeHandlerTasks();
         }
     }
 
@@ -936,10 +973,6 @@ public class ModulesService extends Service {
         ModulesServiceNotificationManager.stopManager(this);
 
         releaseWakelocks();
-
-        if (checkModulesStateTask != null && modulesStatus.getMode() == VPN_MODE) {
-            checkModulesStateTask.removeHandlerTasks();
-        }
 
         stopModulesThreadsTimer();
 
@@ -1177,6 +1210,14 @@ public class ModulesService extends Service {
     private void clearIptablesCommandsSavedHash() {
         if (checkModulesStateTask != null) {
             checkModulesStateTask.clearIptablesCommandHash();
+        }
+    }
+
+    private synchronized void clearIptablesRules() {
+        if (checkModulesThreadsTimer != null && !checkModulesThreadsTimer.isShutdown()
+                && checkModulesStateTask != null) {
+            checkModulesStateTask.requestIptablesRulesCleanup();
+            speedupTimer();
         }
     }
 

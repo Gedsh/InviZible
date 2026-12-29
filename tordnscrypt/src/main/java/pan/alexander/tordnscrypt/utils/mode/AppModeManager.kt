@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.utils.mode
@@ -27,8 +27,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import pan.alexander.tordnscrypt.R
 import pan.alexander.tordnscrypt.di.SharedPreferencesModule
 import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
-import pan.alexander.tordnscrypt.iptables.IptablesRules
-import pan.alexander.tordnscrypt.iptables.ModulesIptablesRules
 import pan.alexander.tordnscrypt.modules.ModulesAux
 import pan.alexander.tordnscrypt.modules.ModulesStatus
 import pan.alexander.tordnscrypt.nflog.NflogManager
@@ -49,7 +47,7 @@ class AppModeManager @Inject constructor(
     private val context: Context,
     private val preferenceRepository: dagger.Lazy<PreferenceRepository>,
     private val nflogManager: dagger.Lazy<NflogManager>,
-    @Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
+    @param:Named(SharedPreferencesModule.DEFAULT_PREFERENCES_NAME)
     private val defaultPreferences: dagger.Lazy<SharedPreferences>
 ) {
 
@@ -106,10 +104,7 @@ class AppModeManager @Inject constructor(
         modulesStatus.mode = OperationMode.PROXY_MODE
         modulesStatus.setFirewallState(ModuleState.STOPPED, preferenceRepository.get())
         if (modulesStatus.isRootAvailable && operationMode == OperationMode.ROOT_MODE) {
-            val iptablesRules: IptablesRules = ModulesIptablesRules(context)
-            val commands = iptablesRules.clearAll()
-            iptablesRules.sendToRootExecService(commands)
-            logi("Iptables rules removed")
+            ModulesAux.clearIptablesRules(context)
         } else if (operationMode == OperationMode.VPN_MODE) {
             ServiceVPNHelper.stop(VPNReason.SWITCH_TO_PROXY_MODE, context)
             Toast.makeText(context, context.getText(R.string.vpn_mode_off), Toast.LENGTH_LONG)
@@ -134,10 +129,7 @@ class AppModeManager @Inject constructor(
         //This stop iptables adaptation
         modulesStatus.mode = OperationMode.VPN_MODE
         if (modulesStatus.isRootAvailable && operationMode == OperationMode.ROOT_MODE) {
-            val iptablesRules: IptablesRules = ModulesIptablesRules(context)
-            val commands = iptablesRules.clearAll()
-            iptablesRules.sendToRootExecService(commands)
-            logi("Iptables rules removed")
+            ModulesAux.clearIptablesRules(context)
         }
         val dnsCryptState: ModuleState = modulesStatus.dnsCryptState
         val torState: ModuleState = modulesStatus.torState

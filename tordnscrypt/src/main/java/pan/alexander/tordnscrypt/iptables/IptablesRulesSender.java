@@ -14,15 +14,17 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.iptables;
 
 import android.content.Context;
-import android.content.IntentFilter;
-
-import androidx.localbroadcastmanager.content.LocalBroadcastManager;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
+import androidx.core.os.BundleCompat;
 
 import java.util.List;
 
@@ -30,10 +32,8 @@ import pan.alexander.tordnscrypt.settings.PathVars;
 import pan.alexander.tordnscrypt.utils.root.RootCommands;
 
 import static pan.alexander.tordnscrypt.utils.root.RootCommandsMark.IPTABLES_MARK;
-import static pan.alexander.tordnscrypt.utils.root.RootExecService.COMMAND_RESULT;
 
 abstract class IptablesRulesSender implements IptablesRules {
-    private static boolean receiverIsRegistered;
 
     Context context;
     PathVars pathVars;
@@ -42,7 +42,7 @@ abstract class IptablesRulesSender implements IptablesRules {
 
     boolean runModulesWithRoot;
     Tethering tethering;
-    IptablesReceiver receiver;
+    private final IptablesCommandResultHandler resultHandler;
     boolean routeAllThroughTor;
     boolean blockHttp;
     boolean preventDnsLeaks;
@@ -59,45 +59,49 @@ abstract class IptablesRulesSender implements IptablesRules {
 
         tethering = new Tethering(context);
 
-        registerReceiver();
-    }
-
-    private void registerReceiver() {
-
-        if (receiverIsRegistered) {
-            return;
-        }
-
-        receiverIsRegistered = true;
-
-        receiver = new IptablesReceiver();
-
-        IntentFilter intentFilterBckgIntSer = new IntentFilter(COMMAND_RESULT);
-        LocalBroadcastManager.getInstance(context).registerReceiver(receiver, intentFilterBckgIntSer);
+        resultHandler = new IptablesCommandResultHandler();
     }
 
     @Override
-    public void unregisterReceiver() {
-        if (receiver != null && receiverIsRegistered) {
-            receiverIsRegistered = false;
-            try {
-                LocalBroadcastManager.getInstance(context).unregisterReceiver(receiver);
-            } catch (Exception ignored){}
-        }
+    public void close() {
+        resultHandler.close();
     }
 
 
     @Override
     public boolean isLastIptablesCommandsReturnError() {
-        if (receiver == null) {
-            return false;
-        } else {
-            return receiver.getLastIptablesCommandsReturnError();
-        }
+        return resultHandler.getLastIptablesCommandsReturnError();
     }
 
     @Override
     public void sendToRootExecService(List<String> commands) {
-        RootCommands.execute(context, commands, IPTABLES_MARK);
+        sendToRootExecService(commands, false);
+    }
+
+    @Override
+    public void sendToRootExecService(List<String> commands, boolean replacesRules) {
+        long request = resultHandler.beginRequest(replacesRules);
+        if (request < 0) {
+            return;
+        }
+        ResultReceiver completion = new ResultReceiver(new Handler(Looper.getMainLooper())) {
+            @Override
+            protected void onReceiveResult(int resultCode, Bundle resultData) {
+                if (resultData != null) {
+                    resultData.setClassLoader(RootCommands.class.getClassLoader());
+                }
+                RootCommands result = resultData == null ? null
+                        : BundleCompat.getSerializable(resultData, "CommandsResult", RootCommands.class);
+                resultHandler.completeRequest(request, context, result);
+            }
+        };
+        if (!RootCommands.execute(context, commands, IPTABLES_MARK, completion)) {
+            completion.send(1, null);
+        }
+    }
+
+    @Override
+    public boolean hasPendingRootWork() {
+        return resultHandler.hasPendingWork();
     }
 }

@@ -42,7 +42,6 @@ import pan.alexander.tordnscrypt.domain.preferences.PreferenceRepository
 import pan.alexander.tordnscrypt.help.HelpActivity
 import pan.alexander.tordnscrypt.help.HelpActivityReceiver
 import pan.alexander.tordnscrypt.installer.Installer
-import pan.alexander.tordnscrypt.iptables.IptablesReceiver
 import pan.alexander.tordnscrypt.iptables.Tethering
 import pan.alexander.tordnscrypt.itpd_fragment.ITPDFragmentReceiver
 import pan.alexander.tordnscrypt.main_fragment.MainFragment
@@ -137,7 +136,6 @@ interface AppComponent {
     fun inject(receiver: TorFragmentReceiver)
     fun inject(receiver: ITPDFragmentReceiver)
     fun inject(receiver: HelpActivityReceiver)
-    fun inject(receiver: IptablesReceiver)
     fun inject(dialogFragment: RequestIgnoreBatteryOptimizationDialog)
     fun inject(dialogFragment: RequestIgnoreDataRestrictionDialog)
     fun inject(dialogFragment: SendCrashReport)

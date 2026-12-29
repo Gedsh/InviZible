@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Parcel;
@@ -12,6 +13,7 @@ import android.os.ResultReceiver;
 
 import androidx.annotation.RequiresApi;
 import androidx.core.content.IntentCompat;
+import androidx.core.os.BundleCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -67,8 +69,15 @@ public class RootCommandsDispatchTest {
 
     @Test public void completionParcel() {
         AtomicInteger completed = new AtomicInteger();
+        java.util.concurrent.atomic.AtomicReference<RootCommands> returned = new java.util.concurrent.atomic.AtomicReference<>();
         ResultReceiver receiver = new ResultReceiver(new Handler(Looper.getMainLooper())) {
-            @Override protected void onReceiveResult(int code, android.os.Bundle data) { completed.incrementAndGet(); }
+            @Override protected void onReceiveResult(int code, Bundle data) {
+                if (data != null) {
+                    data.setClassLoader(RootCommands.class.getClassLoader());
+                    returned.set(BundleCompat.getSerializable(data, "CommandsResult", RootCommands.class));
+                }
+                completed.incrementAndGet();
+            }
         };
         assertTrue(RootCommands.execute(context, Collections.singletonList("echo test"), NULL_MARK, receiver));
         assertEquals(RootExecService.RUN_COMMAND, context.sent.getAction());
@@ -85,9 +94,13 @@ public class RootCommandsDispatchTest {
             ResultReceiver completion = IntentCompat.getParcelableExtra(delivered,
                     RootCommands.RESULT_RECEIVER, ResultReceiver.class);
             assertNotNull(completion);
-            completion.send(0, null);
+            Bundle output = new Bundle();
+            output.putSerializable("CommandsResult", new RootCommands(Collections.singletonList("test result")));
+            completion.send(0, output);
             InstrumentationRegistry.getInstrumentation().waitForIdleSync();
             assertEquals(1, completed.get());
+            assertNotNull(returned.get());
+            assertEquals(Collections.singletonList("test result"), returned.get().getCommands());
         } finally { parcel.recycle(); }
     }
 
