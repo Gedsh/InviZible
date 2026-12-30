@@ -14,7 +14,7 @@
     You should have received a copy of the GNU General Public License
     along with InviZible Pro.  If not, see <http://www.gnu.org/licenses/>.
 
-    Copyright 2019-2025 by Garmatin Oleksandr invizible.soft@gmail.com
+    Copyright 2019-2026 by Garmatin Oleksandr invizible.soft@gmail.com
  */
 
 package pan.alexander.tordnscrypt.modules;
@@ -22,10 +22,15 @@ package pan.alexander.tordnscrypt.modules;
 import static pan.alexander.tordnscrypt.utils.root.RootCommandsMark.NULL_MARK;
 
 import android.content.Context;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.inject.Inject;
 
@@ -41,6 +46,7 @@ public class ContextUIDUpdater {
     private final Context context;
     private final String appDataDir;
     private final String busyboxPath;
+    private final AtomicInteger pendingUpdates = new AtomicInteger();
 
     public ContextUIDUpdater(Context context) {
         App.getInstance().getDaggerComponent().inject(this);
@@ -84,6 +90,24 @@ public class ContextUIDUpdater {
             ));
         }
 
-        RootCommands.execute(context, commands, NULL_MARK);
+        pendingUpdates.incrementAndGet();
+        ResultReceiver completion = new ResultReceiver(new Handler(Looper.getMainLooper())) {
+            private boolean completed;
+
+            @Override
+            protected void onReceiveResult(int resultCode, Bundle resultData) {
+                if (!completed) {
+                    completed = true;
+                    pendingUpdates.decrementAndGet();
+                }
+            }
+        };
+        if (!RootCommands.execute(context, commands, NULL_MARK, completion)) {
+            completion.send(1, null);
+        }
+    }
+
+    boolean hasPendingWork() {
+        return pendingUpdates.get() != 0;
     }
 }

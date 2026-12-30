@@ -12,6 +12,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.ResultReceiver;
 import androidx.core.content.IntentCompat;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -38,6 +39,7 @@ import pan.alexander.tordnscrypt.utils.enums.ModuleState;
 import pan.alexander.tordnscrypt.utils.enums.OperationMode;
 import pan.alexander.tordnscrypt.utils.enums.VPNCommand;
 import pan.alexander.tordnscrypt.utils.enums.VPNReason;
+import pan.alexander.tordnscrypt.utils.root.RootCommands;
 
 /** Exercises state transitions and emitted routing commands without executing root or VPN work. */
 @RunWith(AndroidJUnit4.class)
@@ -489,6 +491,55 @@ public final class ModulesStateLoopFaultTest {
             assertEquals(deadline, Fixture.field("rootShutdownDeadline").getLong(f.loop));
             Fixture.field("rootShutdownDeadline").setLong(f.loop, android.os.SystemClock.elapsedRealtime() - 1);
             assertEquals(false, deferShutdown.invoke(f.loop));
+        }
+    }
+
+    @Test public void ownershipRepairsKeepShutdownWaitingUntilEveryCompletion() throws Exception {
+        PreferenceRepository preferences = App.getInstance().getDaggerComponent().getPreferenceRepository().get();
+        boolean originalRoot = preferences.getBoolPreference(ROOT_IS_AVAILABLE);
+        preferences.setBoolPreference(ROOT_IS_AVAILABLE, true);
+        try (Fixture f = new Fixture()) {
+            Field updaterField = Fixture.field("contextUIDUpdater");
+            ContextUIDUpdater updater = (ContextUIDUpdater) updaterField.get(f.loop);
+            Method defer = ModulesStateLoop.class.getDeclaredMethod("shouldDeferShutdownForRootRules");
+            defer.setAccessible(true);
+            updater.updateModulesContextAndUID();
+            updater.updateModulesContextAndUID();
+            assertEquals(2, f.service.intents.size());
+            ResultReceiver first = IntentCompat.getParcelableExtra(f.service.intents.get(0),
+                    RootCommands.RESULT_RECEIVER, ResultReceiver.class);
+            ResultReceiver second = IntentCompat.getParcelableExtra(f.service.intents.get(1),
+                    RootCommands.RESULT_RECEIVER, ResultReceiver.class);
+            assertNotNull(first);
+            assertNotNull(second);
+            assertTrue(updater.hasPendingWork());
+            assertEquals(true, defer.invoke(f.loop));
+            first.send(0, null);
+            first.send(0, null);
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertTrue(updater.hasPendingWork());
+            assertEquals(true, defer.invoke(f.loop));
+            second.send(1, null);
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertFalse(updater.hasPendingWork());
+            assertEquals(false, defer.invoke(f.loop));
+        } finally {
+            preferences.setBoolPreference(ROOT_IS_AVAILABLE, originalRoot);
+        }
+    }
+
+    @Test public void rejectedOwnershipRepairReleasesShutdownWait() throws Exception {
+        PreferenceRepository preferences = App.getInstance().getDaggerComponent().getPreferenceRepository().get();
+        boolean originalRoot = preferences.getBoolPreference(ROOT_IS_AVAILABLE);
+        preferences.setBoolPreference(ROOT_IS_AVAILABLE, false);
+        try (Fixture f = new Fixture()) {
+            ContextUIDUpdater updater = (ContextUIDUpdater) Fixture.field("contextUIDUpdater").get(f.loop);
+            updater.updateModulesContextAndUID();
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync();
+            assertFalse(updater.hasPendingWork());
+            assertTrue(f.service.intents.isEmpty());
+        } finally {
+            preferences.setBoolPreference(ROOT_IS_AVAILABLE, originalRoot);
         }
     }
 

@@ -258,7 +258,9 @@ public class ModulesStateLoop implements Runnable,
     }
 
     private boolean shouldDeferShutdownForRootRules() {
-        if (!clearIptablesRulesRequested && !iptablesRules.hasPendingRootWork()) {
+        if (!clearIptablesRulesRequested
+                && !iptablesRules.hasPendingRootWork()
+                && !contextUIDUpdater.hasPendingWork()) {
             return false;
         }
         long now = SystemClock.elapsedRealtime();
@@ -589,7 +591,7 @@ public class ModulesStateLoop implements Runnable,
 
         contextUIDUpdater.updateModulesContextAndUID();
 
-        logi("Modules Selinux context and UID updated for "
+        logi("Modules Selinux context and UID update requested for "
                 + (modulesStatus.isUseModulesWithRoot() ? "Root" : "No Root"));
     }
 

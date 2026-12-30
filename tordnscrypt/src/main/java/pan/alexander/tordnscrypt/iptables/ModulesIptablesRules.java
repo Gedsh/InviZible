@@ -22,10 +22,14 @@ package pan.alexander.tordnscrypt.iptables;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Handler;
+import android.os.Bundle;
+import android.os.Looper;
+import android.os.ResultReceiver;
 import android.text.TextUtils;
 import android.util.Pair;
 
 import androidx.preference.PreferenceManager;
+import androidx.core.os.BundleCompat;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -118,6 +122,9 @@ public class ModulesIptablesRules extends IptablesRulesSender {
     @Inject
     public Lazy<KillSwitchNotification> killSwitchNotification;
     private static boolean killSwitchActive;
+    private volatile boolean internetRestorePending;
+    private Runnable internetRestoreTask;
+    private boolean closed;
 
     String iptables = "iptables ";
     String ip6tables = "ip6tables ";
@@ -1161,7 +1168,26 @@ public class ModulesIptablesRules extends IptablesRulesSender {
         enableInternetIfRequired();
     }
 
-    private void enableInternetIfRequired() {
+    @Override
+    public boolean hasPendingRootWork() {
+        return internetRestorePending || super.hasPendingRootWork();
+    }
+
+    @Override
+    public synchronized void close() {
+        closed = true;
+        if (internetRestoreTask != null) {
+            handler.get().removeCallbacks(internetRestoreTask);
+            internetRestoreTask = null;
+        }
+        internetRestorePending = false;
+        super.close();
+    }
+
+    private synchronized void enableInternetIfRequired() {
+        if (closed || internetRestorePending) {
+            return;
+        }
 
         PreferenceRepository preferences = preferenceRepository.get();
         boolean wifiOnRequested = preferences.getBoolPreference(WIFI_ON_REQUESTED);
@@ -1170,17 +1196,59 @@ public class ModulesIptablesRules extends IptablesRulesSender {
         List<String> commands = new ArrayList<>(2);
         if (wifiOnRequested) {
             commands.add("svc wifi enable");
-            preferences.setBoolPreference(WIFI_ON_REQUESTED, false);
             logi("Enabling WiFi due to a kill switch");
         }
         if (gsmOnRequested) {
             commands.add("svc data enable");
-            preferences.setBoolPreference(GSM_ON_REQUESTED, false);
             logi("Enabling GSM due to a kill switch");
         }
         if (!commands.isEmpty()) {
-            handler.get().postDelayed(() -> RootCommands.execute(context, commands, NULL_MARK),
-                    DELAY_ENABLING_INTERNET_SEC * 1000);
+            internetRestorePending = true;
+            ResultReceiver completion = new ResultReceiver(new Handler(Looper.getMainLooper())) {
+                private boolean completed;
+
+                @Override
+                protected void onReceiveResult(int resultCode, Bundle resultData) {
+                    synchronized (ModulesIptablesRules.this) {
+                        if (completed) {
+                            return;
+                        }
+                        completed = true;
+                        try {
+                            if (resultCode == 0 && resultData != null) {
+                                resultData.setClassLoader(RootCommands.class.getClassLoader());
+                                RootCommands result = BundleCompat.getSerializable(
+                                        resultData, "CommandsResult", RootCommands.class);
+                                if (result != null && result.getCommands().isEmpty()) {
+                                    if (wifiOnRequested) {
+                                        preferences.setBoolPreference(WIFI_ON_REQUESTED, false);
+                                    }
+                                    if (gsmOnRequested) {
+                                        preferences.setBoolPreference(GSM_ON_REQUESTED, false);
+                                    }
+                                }
+                            }
+                        } finally {
+                            internetRestorePending = false;
+                        }
+                    }
+                }
+            };
+            internetRestoreTask = () -> {
+                synchronized (ModulesIptablesRules.this) {
+                    if (closed || internetRestoreTask == null) {
+                        return;
+                    }
+                    internetRestoreTask = null;
+                    if (!RootCommands.execute(context, commands, NULL_MARK, completion)) {
+                        completion.send(1, null);
+                    }
+                }
+            };
+            if (!handler.get().postDelayed(internetRestoreTask, DELAY_ENABLING_INTERNET_SEC * 1000L)) {
+                internetRestoreTask = null;
+                internetRestorePending = false;
+            }
         }
     }
 }

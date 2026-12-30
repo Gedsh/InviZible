@@ -405,6 +405,16 @@ results. Existing command-result broadcasts remain available to other consumers.
 closed callbacks, rejection and repeated-error suppression without running root
 commands. `RootExecutorQueueTest` checks result delivery as well as queue teardown;
 the state-loop fixture covers pending work and the bounded shutdown grace.
+The same shutdown grace covers ownership/SELinux repair batches and kill-switch
+network restoration, including its three-second scheduling delay. Ownership
+repair remains pending until every batch completes; duplicate callbacks do not
+release another batch. Network restoration clears saved Wi-Fi/mobile-data
+requests only on successful completion, retains them on rejection or failure,
+and cancels an undispatched task when its owner closes.
+`ModulesStateLoopFaultTest` covers ownership-repair completion and rejection.
+`ModulesIptablesRulesShutdownTest` covers restoration scheduling, completion,
+failure, rejection, cleanup and overlap with pending iptables work. Service calls
+are intercepted without opening root shells or changing device networking.
 Shell-opening retries propagate cancellation instead of catching it as another
 open failure. Executor shutdown releases the active completion receiver without
 reporting a command timeout or changing root availability. Regression cases cancel
