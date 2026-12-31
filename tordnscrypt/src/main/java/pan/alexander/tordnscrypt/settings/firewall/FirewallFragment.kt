@@ -112,6 +112,7 @@ class FirewallFragment : Fragment(),
     private var allowVPNForAll = false
 
     private var appsListComplete = false
+    private var preparingApps = true
 
     private var searchText: String? = null
 
@@ -151,7 +152,8 @@ class FirewallFragment : Fragment(),
             ::allowGsm,
             ::allowRoaming,
             ::allowVpn,
-            ::onSortFinished
+            ::onSortFinished,
+            ::onAppsDisplayed
         )
 
         (binding.rvFirewallApps.itemAnimator as SimpleItemAnimator)
@@ -236,6 +238,7 @@ class FirewallFragment : Fragment(),
     }
 
     private fun firewallPreparing() {
+        preparingApps = true
         binding.pbFirewallApp.isIndeterminate = true
         binding.pbFirewallApp.visibility = View.VISIBLE
         appsListComplete = false
@@ -246,8 +249,7 @@ class FirewallFragment : Fragment(),
     }
 
     private fun firewallReady() {
-        binding.pbFirewallApp.isIndeterminate = false
-        binding.pbFirewallApp.visibility = View.GONE
+        preparingApps = false
         appsListComplete = viewModel.isInventoryComplete
         val saveDialog = parentFragmentManager.findFragmentByTag(SaveFirewallChangesDialog.TAG)
             as? SaveFirewallChangesDialog
@@ -261,6 +263,9 @@ class FirewallFragment : Fragment(),
             return
         }
         if (renderedItemsVersion == viewModel.itemsVersion) {
+            if (firewallAdapter?.itemCount != 0 || viewModel.appsCompleteSet.isEmpty()) {
+                onAppsDisplayed()
+            }
             return
         }
         renderedItemsVersion = viewModel.itemsVersion
@@ -486,6 +491,13 @@ class FirewallFragment : Fragment(),
         binding.llFirewallTop.visibility = View.VISIBLE
         binding.llFirewallMain.visibility = View.VISIBLE
         binding.rvFirewallApps.visibility = View.VISIBLE
+        if (firewallAdapter?.itemCount == 0
+            && (viewModel.appsCompleteSet.isEmpty() || renderedItemsVersion != viewModel.itemsVersion)
+        ) {
+            preparingApps = true
+            binding.pbFirewallApp.isIndeterminate = true
+            binding.pbFirewallApp.visibility = View.VISIBLE
+        }
 
         if (viewModel.appsCompleteSet.isEmpty()) {
             viewModel.getDeviceApps()
@@ -1066,6 +1078,15 @@ class FirewallFragment : Fragment(),
 
     private fun onSortFinished() {
         handler.get().post { _binding?.rvFirewallApps?.scrollToPosition(0) }
+    }
+
+    private fun onAppsDisplayed() {
+        if (!preparingApps) {
+            _binding?.pbFirewallApp?.apply {
+                isIndeterminate = false
+                visibility = View.GONE
+            }
+        }
     }
 
     override fun onBackPressed(): Boolean {

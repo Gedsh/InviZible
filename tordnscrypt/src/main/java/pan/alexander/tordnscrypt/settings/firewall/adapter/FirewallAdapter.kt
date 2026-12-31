@@ -60,7 +60,8 @@ class FirewallAdapter(
     private val onGsmClicked: (uid: Int) -> Unit,
     private val onRoamingClicked: (uid: Int) -> Unit,
     private val onVpnClicked: (uid: Int) -> Unit,
-    private val onSortFinished: () -> Unit
+    private val onSortFinished: () -> Unit,
+    private val onItemsCommitted: () -> Unit = {}
 ) : RecyclerView.Adapter<FirewallAdapter.FirewallViewHolder>() {
 
     private val icons = AppIconLoader(
@@ -70,6 +71,7 @@ class FirewallAdapter(
     )
 
     private val diff = AsyncListDiffer(this, FirewallAdapterRecyclerItemDiffCallback())
+    private var submittedItems: List<AdapterItem> = emptyList()
 
     private val appsNewlyInstalledSavedSet =
         preferences.getStringSetPreference(APPS_NEWLY_INSTALLED).toIntSet()
@@ -112,7 +114,7 @@ class FirewallAdapter(
             appsNewlyInstalledSavedSet.addAll(discovered)
             preferences.setStringSetPreference(APPS_NEWLY_INSTALLED, setOf())
         }
-        diff.submitList(
+        submitItems(
             firewallApps.map {
                 AdapterItem(
                     uid = it.applicationData.uid,
@@ -138,8 +140,14 @@ class FirewallAdapter(
                     SortMethod.BY_NAME -> comparatorByName
                     SortMethod.BY_UID -> comparatorByUid
                 }
-            )
-        ) {
+            ), scrollToTop
+        )
+    }
+
+    private fun submitItems(items: List<AdapterItem>, scrollToTop: Boolean) {
+        submittedItems = items
+        diff.submitList(items) {
+            onItemsCommitted()
             if (scrollToTop) {
                 onSortFinished()
             }
@@ -147,11 +155,11 @@ class FirewallAdapter(
     }
 
     fun sortByName() {
-        diff.submitList(diff.currentList.sortedWith(comparatorByName), onSortFinished)
+        submitItems(submittedItems.sortedWith(comparatorByName), scrollToTop = true)
     }
 
     fun sortByUid() {
-        diff.submitList(diff.currentList.sortedWith(comparatorByUid), onSortFinished)
+        submitItems(submittedItems.sortedWith(comparatorByUid), scrollToTop = true)
     }
 
     override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): FirewallViewHolder {

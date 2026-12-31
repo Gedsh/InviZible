@@ -227,6 +227,8 @@ public class UnlockTorAppsFragment extends Fragment
         chipTorAppsSortUid = view.findViewById(R.id.chipTorAppsSortUid);
 
         pbTorApp = view.findViewById(R.id.pbTorApp);
+        pbTorApp.setIndeterminate(true);
+        pbTorApp.setVisibility(!appsListComplete && !inventoryScanFinished ? View.VISIBLE : View.GONE);
 
         appBarTorApps = view.findViewById(R.id.appBarTorApps);
 
@@ -668,27 +670,21 @@ public class UnlockTorAppsFragment extends Fragment
             return;
         }
         inventoryRefreshRequired = false;
+        if (initialLoading && appsUnlock.isEmpty()) {
+            appsListComplete = false;
+            inventoryScanFinished = false;
+            if (pbTorApp != null) {
+                pbTorApp.setIndeterminate(true);
+                pbTorApp.setVisibility(View.VISIBLE);
+            }
+        }
         Job submitted = executor.submit("UnlockTorAppsFragment getDeviceApps", () -> {
             try {
 
                 reentrantLock.lockInterruptibly();
 
                 if (!initialLoading || appsUnlock.isEmpty()) {
-                    if (initialLoading && handler != null && pbTorApp != null) {
-                        handler.get().post(() -> {
-                            if (pbTorApp != null) {
-                                pbTorApp.setIndeterminate(true);
-                                pbTorApp.setVisibility(View.VISIBLE);
-                            }
-                        });
-                    }
-
                     // An already displayed list remains editable and saveable during refresh.
-                    if (initialLoading) {
-                        appsListComplete = false;
-                        inventoryScanFinished = false;
-                    }
-
                     InstalledAppsSnapshot cached = initialLoading
                             ? appsRepository.getCachedApplications() : null;
                     if (cached != null) {

@@ -67,6 +67,127 @@ class AppsRefreshTest {
         UnlockTorAppsFragment::class.java.getDeclaredField(name).apply { isAccessible = true }.set(fragment, value)
     }
 
+    @Test fun coldDiscoveryAnimatesRows() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (proxy in listOf(false, true)) {
+            lateinit var adapter: TorAppsAdapter
+            lateinit var list: androidx.recyclerview.widget.RecyclerView
+            lateinit var progress: android.widget.ProgressBar
+            lateinit var fragment: UnlockTorAppsFragment
+            var additions = 0
+            fun layout() {
+                list.measure(android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY),
+                    android.view.View.MeasureSpec.makeMeasureSpec(1000, android.view.View.MeasureSpec.EXACTLY))
+                list.layout(0, 0, 1000, 1000)
+            }
+            try {
+                instrumentation.runOnMainSync {
+                    val context = android.view.ContextThemeWrapper(App.instance, pan.alexander.tordnscrypt.R.style.AppTheme)
+                    val activity = HostActivity(context)
+                    val host = object : FragmentHostCallback<FragmentActivity>(activity, Handler(Looper.getMainLooper()), 0) {
+                        override fun onGetHost() = activity
+                    }
+                    fragment = UnlockTorAppsFragment().apply {
+                        appsRepository = InstalledAppsTestDependencies.inventory().get()
+                        unlockAppsStr = if (proxy) pan.alexander.tordnscrypt.proxy.CLEARNET_APPS_FOR_PROXY
+                            else pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.UNLOCK_APPS
+                    }
+                    Fragment::class.java.getDeclaredField("mHost").apply { isAccessible = true }.set(fragment, host)
+                    field(fragment, "setUnlockApps", hashSetOf<String>())
+                    progress = android.widget.ProgressBar(context).apply { isIndeterminate = true }
+                    field(fragment, "pbTorApp", progress)
+                    list = object : androidx.recyclerview.widget.RecyclerView(context) {
+                        // This host has no window; dispatch discovery posts through the main looper.
+                        override fun post(action: Runnable): Boolean = Handler(Looper.getMainLooper()).post(action)
+                    }.apply {
+                        layoutManager = androidx.recyclerview.widget.LinearLayoutManager(context)
+                        itemAnimator = object : androidx.recyclerview.widget.DefaultItemAnimator() {
+                            override fun animateAdd(holder: androidx.recyclerview.widget.RecyclerView.ViewHolder): Boolean {
+                                additions++
+                                return super.animateAdd(holder)
+                            }
+                        }
+                    }
+                    adapter = TorAppsAdapter(fragment).apply { setHasStableIds(true) }
+                    list.adapter = adapter
+                    field(fragment, "rvListTorApps", list)
+                    field(fragment, "mAdapter", adapter)
+                    layout()
+                    assertTrue(fragment.appsUnlock.isEmpty())
+                }
+                for (uid in 10001..10002) {
+                    instrumentation.runOnMainSync {
+                        fragment.onAppAdded(ApplicationData("App $uid", "example.$uid", uid, hasInternetPermission = true))
+                    }
+                    instrumentation.waitForIdleSync()
+                    instrumentation.runOnMainSync {
+                        layout()
+                        assertEquals(uid - 10000, adapter.itemCount)
+                        assertEquals(uid, fragment.appsUnlock.first().uid)
+                        assertEquals(android.view.View.VISIBLE, progress.visibility)
+                        assertTrue(progress.isIndeterminate)
+                        assertFalse(fragment.canEditApps())
+                        assertEquals(uid - 10000, additions)
+                        list.itemAnimator?.endAnimations()
+                    }
+                }
+            } finally {
+                instrumentation.runOnMainSync {
+                    list.itemAnimator?.endAnimations()
+                    list.adapter = null
+                    adapter.close()
+                }
+            }
+        }
+    }
+
+    @Test fun queuedLoadShowsProgress() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (initialLoading in listOf(true, false)) {
+            val queued = java.util.ArrayDeque<Runnable>()
+            val dispatcher = object : kotlinx.coroutines.CoroutineDispatcher() {
+                override fun dispatch(context: kotlin.coroutines.CoroutineContext, block: Runnable) {
+                    queued.add(block)
+                }
+            }
+            val scope = CoroutineScope(SupervisorJob() + dispatcher)
+            val fragment = UnlockTorAppsFragment().apply {
+                executor = CoroutineExecutor(scope, CoroutineExceptionHandler { _, error -> throw AssertionError(error) })
+                handler = dagger.Lazy { Handler(Looper.getMainLooper()) }
+            }
+            lateinit var progress: android.widget.ProgressBar
+            try {
+                instrumentation.runOnMainSync {
+                    progress = android.widget.ProgressBar(instrumentation.targetContext).apply {
+                        visibility = android.view.View.GONE
+                    }
+                    field(fragment, "pbTorApp", progress)
+                    if (!initialLoading) {
+                        fragment.appsUnlock.add(ApplicationData("Existing", "example.existing", 10001,
+                            hasInternetPermission = true).mapToTorAppData())
+                    }
+                    UnlockTorAppsFragment::class.java.getDeclaredMethod("getDeviceApps",
+                        Boolean::class.javaPrimitiveType).apply { isAccessible = true }
+                        .invoke(fragment, initialLoading)
+                    assertEquals(if (initialLoading) android.view.View.VISIBLE else android.view.View.GONE,
+                        progress.visibility)
+                    assertTrue("The inventory worker must still be queued", queued.isNotEmpty())
+                }
+            } finally {
+                instrumentation.runOnMainSync {
+                    scope.cancel()
+                    while (queued.isNotEmpty()) {
+                        queued.removeFirst().run()
+                    }
+                }
+                instrumentation.waitForIdleSync()
+                instrumentation.runOnMainSync {
+                    assertEquals(android.view.View.GONE, progress.visibility)
+                }
+            }
+        }
+    }
+
     @Test fun stopDuringFailedRefresh() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val app = App.instance

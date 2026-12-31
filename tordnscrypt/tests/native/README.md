@@ -2384,6 +2384,19 @@ Ownership-denial regressions also cover per-profile isolation, continued launche
 discovery, next-scan recovery and successful lookup after confirmed absence.
 Permission-query regressions cover archived apps with and without Internet
 permission, unavailable archive metadata, and unchanged installed-app query flags.
+App-list progress appears before the initial discovery worker starts. Tor/proxy
+refreshes retain an already displayed list without flashing the progress bar;
+the firewall keeps progress visible until its adapter commits the prepared rows,
+including a genuinely empty final result. Regressions cover queued/cancelled
+initial loading and adapter completion without scrolling and with empty results.
+Re-enabling a loaded list with no matching filter results keeps progress hidden.
+Sorting during a pending adapter update retains the submitted rows and reports
+their completion, allowing the progress bar to finish.
+Cold-list regressions feed successive discovery rows through Tor/proxy callbacks
+and the firewall adapter, then check that RecyclerView invokes its insertion
+animator for each row. Tor/proxy progress remains indeterminate and visible while
+those sampled rows are read-only. These windowless fixtures verify animation
+dispatch rather than rendered animation frames.
 Direct-profile cases cover work-only packages with no cross-user grant, actual
 UID/selection preservation, activity deduplication, shared UIDs, profile and
 installation filtering, independent profile failures and earlier incomplete

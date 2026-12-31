@@ -728,6 +728,54 @@ class FirewallInventoryRefreshTest {
         }
     }
 
+    @Test fun reenableEmptyFilterKeepsProgressHidden() {
+        val f = Fixture()
+        val store = ViewModelStore()
+        val model = model(f, store)
+        try {
+            instrumentation.runOnMainSync {
+                model.appsCompleteSet.add(pan.alexander.tordnscrypt.settings.firewall.FirewallAppModel(
+                    f.apps.first(), false, false, false, false, false, false))
+                val fragment = pan.alexander.tordnscrypt.settings.firewall.FirewallFragment()
+                val type = fragment.javaClass
+                type.getDeclaredField("viewModel\$delegate").apply { isAccessible = true }
+                    .set(fragment, lazyOf(model))
+                val context = android.view.ContextThemeWrapper(app, pan.alexander.tordnscrypt.R.style.AppTheme)
+                val binding = pan.alexander.tordnscrypt.databinding.FragmentFirewallBinding
+                    .inflate(android.view.LayoutInflater.from(context))
+                type.getDeclaredField("_binding").apply { isAccessible = true }.set(fragment, binding)
+                val preferences = Proxy.newProxyInstance(PreferenceRepository::class.java.classLoader,
+                    arrayOf(PreferenceRepository::class.java)) { _, method, _ ->
+                    when (method.name) {
+                        "getStringSetPreference" -> hashSetOf<String>()
+                        "getBoolPreference" -> false
+                        "setStringSetPreference", "setBoolPreference" -> null
+                        else -> error("Unexpected preference call: ${method.name}")
+                    }
+                } as PreferenceRepository
+                fragment.preferenceRepository = dagger.Lazy { preferences }
+                val adapter = pan.alexander.tordnscrypt.settings.firewall.adapter.FirewallAdapter(
+                    context, context.getSharedPreferences("empty-filter-test", android.content.Context.MODE_PRIVATE),
+                    preferences, dagger.Lazy { f.inventory }, { true }, {}, {}, {}, {}, {}, {})
+                try {
+                    // The inventory is loaded, but the current filter matches no rows.
+                    type.getDeclaredField("firewallAdapter").apply { isAccessible = true }.set(fragment, adapter)
+                    type.getDeclaredField("renderedItemsVersion").apply { isAccessible = true }
+                        .setLong(fragment, model.itemsVersion)
+                    type.getDeclaredField("preparingApps").apply { isAccessible = true }.setBoolean(fragment, false)
+                    type.getDeclaredMethod("disableFirewall").apply { isAccessible = true }.invoke(fragment)
+                    type.getDeclaredMethod("enableFirewall").apply { isAccessible = true }.invoke(fragment)
+                    assertEquals(android.view.View.GONE, binding.pbFirewallApp.visibility)
+                    assertEquals(0, f.loads.get())
+                } finally {
+                    adapter.close()
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync { store.clear() }
+        }
+    }
+
     @Test fun incompleteReadyStateClearsTheFragmentsDisplayedProgressRows() {
         val f = Fixture()
         val store = ViewModelStore()

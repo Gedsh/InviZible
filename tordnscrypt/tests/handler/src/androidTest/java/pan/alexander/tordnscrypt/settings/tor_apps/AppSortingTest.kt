@@ -106,7 +106,8 @@ class AppSortingTest {
         )
     }
 
-    private fun firewallAdapter(canEdit: () -> Boolean, onClicked: (Int) -> Unit): FirewallAdapter {
+    private fun firewallAdapter(canEdit: () -> Boolean, onClicked: (Int) -> Unit,
+                                onItemsCommitted: () -> Unit = {}): FirewallAdapter {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = Proxy.newProxyInstance(PreferenceRepository::class.java.classLoader,
             arrayOf(PreferenceRepository::class.java)) { _, method, _ ->
@@ -119,7 +120,116 @@ class AppSortingTest {
         return FirewallAdapter(context,
             context.getSharedPreferences("app-sorting-test", Context.MODE_PRIVATE), preferences,
             InstalledAppsTestDependencies.inventory(context),
-            canEdit, onClicked, onClicked, onClicked, onClicked, onClicked, {})
+            canEdit, onClicked, onClicked, onClicked, onClicked, onClicked, {}, onItemsCommitted)
+    }
+
+    @Test fun firewallReportsCommittedRowsEvenWithoutScrollingOrWithAnEmptyResult() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val committed = java.util.concurrent.LinkedBlockingQueue<Int>()
+        lateinit var adapter: FirewallAdapter
+        try {
+            instrumentation.runOnMainSync {
+                adapter = firewallAdapter({ true }, {}, { committed.add(adapter.itemCount) })
+                adapter.updateItems(emptySet(), FirewallAdapter.SortMethod.BY_NAME, scrollToTop = false)
+                adapter.updateItems(setOf(FirewallAppModel(apps.first().copy(hasInternetPermission = true), false, false, false,
+                    false, false, false)), FirewallAdapter.SortMethod.BY_NAME, scrollToTop = false)
+            }
+            assertEquals(0, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+            instrumentation.runOnMainSync {
+                adapter.updateItems(emptySet(), FirewallAdapter.SortMethod.BY_NAME, scrollToTop = false)
+            }
+            assertEquals(0, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+        } finally {
+            instrumentation.runOnMainSync { adapter.close() }
+        }
+    }
+
+    @Test fun firewallDiscoveryRowsStillAnimate() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val committed = java.util.concurrent.LinkedBlockingQueue<Int>()
+        lateinit var adapter: FirewallAdapter
+        lateinit var list: RecyclerView
+        var additions = 0
+        fun layout() {
+            list.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+            list.layout(0, 0, 1000, 1000)
+        }
+        try {
+            instrumentation.runOnMainSync {
+                val context = android.view.ContextThemeWrapper(instrumentation.targetContext, R.style.AppTheme)
+                adapter = firewallAdapter({ false }, {}, { committed.add(adapter.itemCount) })
+                list = RecyclerView(context).apply {
+                    layoutManager = LinearLayoutManager(context)
+                    itemAnimator = object : androidx.recyclerview.widget.DefaultItemAnimator() {
+                        override fun animateAdd(holder: RecyclerView.ViewHolder): Boolean {
+                            additions++
+                            return super.animateAdd(holder)
+                        }
+                    }.apply { supportsChangeAnimations = false }
+                    this.adapter = adapter
+                }
+                adapter.updateItems(emptySet(), FirewallAdapter.SortMethod.BY_NAME, false)
+                layout()
+            }
+            assertEquals(0, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+            val rows = linkedSetOf<FirewallAppModel>()
+            for (uid in 10001..10002) {
+                instrumentation.runOnMainSync {
+                    rows.add(FirewallAppModel(ApplicationData("App $uid", "example.$uid", uid,
+                        hasInternetPermission = true), false, false, false, false, false, false))
+                    adapter.updateItems(rows, FirewallAdapter.SortMethod.BY_NAME, false)
+                }
+                assertEquals(uid - 10000, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.runOnMainSync {
+                    layout()
+                    assertEquals(uid - 10000, additions)
+                    list.itemAnimator?.endAnimations()
+                }
+            }
+        } finally {
+            instrumentation.runOnMainSync {
+                list.itemAnimator?.endAnimations()
+                list.adapter = null
+                adapter.close()
+            }
+        }
+    }
+
+    @Test fun sortingCommitsPendingRows() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (byName in listOf(true, false)) {
+            val committed = java.util.concurrent.LinkedBlockingQueue<Int>()
+            lateinit var adapter: FirewallAdapter
+            try {
+                instrumentation.runOnMainSync {
+                    adapter = firewallAdapter({ true }, {}, { committed.add(adapter.itemCount) })
+                    adapter.updateItems(emptySet(), FirewallAdapter.SortMethod.BY_NAME, false)
+                    val rows = listOf(
+                        ApplicationData("Zulu", "example.zulu", 10001, hasInternetPermission = true),
+                        ApplicationData("Alpha", "example.alpha", 10002, hasInternetPermission = true)
+                    ).map { FirewallAppModel(it, false, false, false, false, false, false) }.toSet()
+                    adapter.updateItems(rows, FirewallAdapter.SortMethod.BY_NAME, false)
+                    // Keep the main thread occupied so sorting supersedes the pending diff.
+                    if (byName) {
+                        adapter.sortByName()
+                    } else {
+                        adapter.sortByUid()
+                    }
+                }
+                assertEquals(0, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+                assertEquals(2, committed.poll(5, java.util.concurrent.TimeUnit.SECONDS))
+                instrumentation.runOnMainSync {
+                    val differ = FirewallAdapter::class.java.getDeclaredField("diff")
+                        .apply { isAccessible = true }.get(adapter) as androidx.recyclerview.widget.AsyncListDiffer<*>
+                    assertEquals(if (byName) listOf(10002, 10001) else listOf(10001, 10002),
+                        differ.currentList.map { (it as FirewallAdapter.AdapterItem).uid })
+                }
+            } finally {
+                instrumentation.runOnMainSync { adapter.close() }
+            }
+        }
     }
 
     @Suppress("UNCHECKED_CAST")
