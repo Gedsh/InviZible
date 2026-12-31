@@ -1,1 +1,19 @@
-
+name: NetShield build
+on: workflow_dispatch
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: sed -i '/owner.gradle/d' settings.gradle
+      - run: bash ./gradlew --no-daemon assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netshield-apk
+          path: tordnscrypt/build/outputs/apk/**/*.apk
