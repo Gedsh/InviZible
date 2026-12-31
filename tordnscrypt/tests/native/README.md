@@ -2109,6 +2109,43 @@ failure cleanup, broadcast filters, the disabled guard and manifest injection.
 `InstalledAppsTest` exercises profile discovery and shared-UID merging into the
 destination inventory without temporary per-package maps. Permission discovery
 continues to assume Internet access when package metadata cannot be read.
+Per-package metadata/ownership exceptions use available fallbacks or skip that
+package without invalidating enumeration or skipping later packages. Profile
+failures retain discovered rows and allow other profiles to proceed. Failed
+profile-list discovery falls back to the current profile; a successful local
+package query recovers from a rejected cross-profile query. Concrete failures include package/UID/profile context in
+logcat; each scan reports app/skipped counts, failed profiles and completeness.
+Repository diagnostics also identify empty results and scope/version changes.
+Missing metadata does not prove uninstall: policy verifies omitted packages,
+including siblings of a still-visible shared UID, before removing saved selections.
+If verification fails, absent UIDs or a visible known sibling preserve previous
+ownership; a disjoint replacement does not inherit the old owner's selections.
+Regression fixtures cover repeated vendor-style label/metadata failures,
+restricted profiles, confirmed removal, alternating shared-UID failures and
+retained ownership/selections.
+App-selection refreshes and saves consult the same confirmed shared-UID ownership
+when old and current rows contain different siblings, preserving pending UID-based
+edits without accepting an unrelated replacement. Ownership fallback never
+overwrites a package positively observed at another UID. Caller-level regressions
+cover edits during refresh, saving older rows after cache refresh, and new-app
+policy after a package changes UID while ownership verification fails.
+VPN bypass selections remain package-keyed but are displayed and edited across
+confirmed shared-UID siblings. Deselecting a refreshed sibling removes the saved
+group's bypass keys while retaining unrelated selections; selecting an older row
+uses the current inventory's package. Regressions cover one or multiple bypassed
+siblings and exclude packages positively observed at another UID.
+Firewall rows use the same owner-group lookup for their bypass indicator,
+including progress rows. Refresh coverage checks that a missing sibling does not
+hide an active bypass and that a package moving to another UID stops bypassing
+its former group.
+Boolean owner checks stop at the first match without allocating package sets;
+only bypass removal collects all matching keys. Full Tor-app refreshes merge
+selections once, while progress rows initialize them from the saved baseline.
+Incomplete firewall refreshes that retain a complete displayed inventory skip
+mapping the unused result into presentation models.
+The data-source contract declares scan interruption explicitly. Repository
+coverage verifies interrupt-flag restoration, cache preservation and retry after
+an interrupted scan.
 Discovery returns unselected rows without icons; selection and visible-row icon
 loading belong to consumers. Firewall-only synthetic entries are appended through
 `getFirewallApplications()` rather than discovery-builder options.
@@ -2124,9 +2161,66 @@ Foreground screens display a
 compatible complete snapshot immediately, then refresh on each actual screen entry;
 rotation retains the list without starting another scan. Concurrent requests share
 one scan, and cached reads do not wait for enumeration. Failed/incomplete refreshes
-retain the complete displayed snapshot and its original expiry. Only changed
+merge into a compatible reconciled cache from the same scope and invalidation
+version. Observed UIDs replace cached rows, and cached identities positively
+observed at another UID are discarded. A nonempty stable result is usable,
+cacheable and editable even without an earlier complete scan. Missing apps are
+not inferred to be uninstalled merely because discovery failed to return them.
+Empty results without a compatible cache clear sampled progress. Changes to the
+inventory generation or discovery scope discard that attempt and rescan after a
+short interruptible pause, without publishing an incomplete intermediate result.
+Concurrent consumers share the retry; cached display reads remain nonblocking.
+Retries release the policy lock between attempts and stop on interruption or
+cancellation. Coroutine inventory readers use interruptible calls. Regressions
+cover changes during enumeration/final validation, latest-attempt metadata,
+shared retries, and cancellation without stale publication. Cancelled results do
+not authorize saving; firewall row clicks are rejected before changing adapter state,
+and Tor/proxy switches and chips stay disabled on sampled progress rows. Final
+inventory publication re-enables those controls, including unchanged rows.
+Focused adapter tests cover progress-to-editable transitions. Tor/proxy refresh fixtures pass
+inventory completeness explicitly to the same method used by production callers. Inventory publication
+notifies visible app-selection screens to consume the new cache without another
+scan. Pending edits survive updates to other apps. If a removed or replaced owner
+has pending edits, the entire pending batch is discarded and rows are refreshed
+from saved preferences; no firewall save prompt or Tor/proxy saved toast is emitted
+for that batch. Save paths also consume a newer revision under the policy lock to
+cover notifications not yet delivered. Publication regressions cover mixed edits,
+changes to unedited rows, and the final save check. Delayed cache results cannot
+replace a newer publication. Tor/proxy initial-cache callbacks also skip an
+already displayed revision, preserving edits made after an equal-revision
+publication. A queued-callback regression checks both that callback and the
+subsequent unchanged scan result. Unversioned failures are checked against the revision
+at scan start, preserving ordinary empty-result handling without clearing a newer
+published list. Bypass edit detection uses the displayed owner's saved state even
+when the package has moved to another UID. Regressions reproduce delayed cache
+mapping, an interrupted scan completing after publication, and bypass deselection
+followed by a UID change. Progress callbacks queued
+before completion cannot repopulate the final list. Tor/proxy and firewall
+regressions check final-list replacement and empty-result handling. Only changed
 metadata or selection flags republish rows; successful refreshes reload visible
-icons independently so icon-only changes do not rebuild the list.
+icons independently so icon-only changes do not rebuild the list. Selection merging compares
+the resulting flags and metadata before constructing a replacement row, avoiding
+temporary row allocations and Tor package-set copies for unchanged entries.
+Regressions cover row reuse, metadata changes, and independent saved firewall
+selection changes without metadata updates.
+Rule-building consumers retain compatible, reconciled cached metadata after an
+empty failed scan, filtering out confirmed UID ownership replacements. This
+fallback neither publishes a new inventory nor renews its expiry, so later calls
+retry discovery. Foreground refreshes still receive empty incomplete results.
+Regressions cover cache reuse, foreground failure visibility, retry/recovery,
+confirmed replacements, and rejecting a cache from another discovery scope.
+Cached reads reuse one immutable exported snapshot per scan, without copying the
+app list again. Regressions verify immutability and preservation of earlier results
+after a refresh. Local-only scans skip label loading for excluded uninstalled
+candidates; archived entries and cross-profile candidates retain their discovery
+paths. Saving refreshes the inventory and checks completeness under the same
+policy lock before writing selections.
+Internet-permission results are collected from current-profile candidates before
+foreign-profile discovery and reused within that scan. Foreign-only apps retain
+the permissive metadata fallback without querying another profile through the
+current package manager. Temporary results, including failed-query fallbacks, are
+cleared at scan completion. Regressions cover reversed profile/discovery order,
+permission denial, duplicate discovery, and fresh permissions on a later scan.
 On API 24 and later, profile
 availability/unlock events also invalidate without restarting the VPN; those
 actions are neither registered nor handled on API 23. Profile membership, multi-user support,
@@ -2136,9 +2230,24 @@ Complete inventories are cached with multiple visible profiles as well. The same
 24-hour fallback applies when another profile's package broadcasts are unavailable;
 foreground entry still refreshes immediately. Profile, permission and locale changes
 make incompatible snapshots unavailable. Synthetic kernel/root/native-system
-identities remain part of the shared metadata.
-Partial discovery results remain usable for the current reload but do not replace
-the last complete cache or reconcile membership. Complete scans share a package/UID
+identities remain part of the shared metadata when actual apps were discovered.
+If discovery returns no actual apps, built-in entries are not appended: the fresh
+result stays empty and incomplete for diagnostics. Regressions cover empty package
+queries, results containing only InviZible itself, query failures, and retaining
+built-in entries alongside successfully discovered apps. Every empty snapshot is
+incomplete, including when verified replacements remove the last cached row.
+Confirmed stale UID selections are still cleared; empty snapshots disable editing
+and saving, clear stale displayed rows, and do not suppress the next scan.
+Stable nonempty partial discovery results can seed the cache or merge with a
+compatible cached inventory. The resulting inventory reconciles membership while
+retaining omitted cached owners when a package still owns that UID or the
+ownership lookup is inconclusive. Null/empty results and lookup exceptions retain
+cached rows and selections, including archived apps. A nonempty owner list with
+no matching cached package confirms replacement: the stale row is discarded
+before publication and loses its old UID selections, including when no rows remain
+in that profile. Regressions cover omitted replacements, shared-UID survivors,
+null/empty and denied ownership lookups, and removal of the last replaced row.
+Complete scans share a package/UID
 baseline with install/uninstall broadcasts. Added/removed owners reconcile existing
 new-app defaults and stale UID rules, then request the existing rule-update path;
 name/icon-only changes do not reload VPN. The first scan seeds the baseline without
@@ -2171,7 +2280,7 @@ dispatch and scope-dependent reuse of a real installed-app enumeration. Device p
 broadcast delivery and actual profile creation/unlock are not simulated by these tests.
 The real-inventory case reports visible profiles, cross-user permission, scan
 completeness and application counts per user under the `InventoryDeviceTest` tag.
-It expects incomplete snapshots to be scanned again even if no foreign UID was
+It retries empty or invalidated snapshots; partial usable snapshots can be cached even if no foreign UID was
 returned. Optional runner arguments `inventoryProbeUser` and
 `inventoryProbePackage` probe UID-to-package visibility for a package known in
 the current profile; results are diagnostic because private-profile access can
@@ -2213,8 +2322,8 @@ the production package-query and profile-mapping helpers with Android framework
 package-manager mocks. Authorized discovery explicitly requests `MATCH_ANY_USER`
 (a system flag passed through the public query API), instead of relying on older
 Android's implicit expansion of `MATCH_UNINSTALLED_PACKAGES`. A rejected query
-falls back to local candidates and marks the scan incomplete; authorized owner
-lookup exceptions also prevent caching. UID mapping uses the target user and the
+falls back to local candidates without preventing caching when local discovery
+succeeds. Per-package owner lookup exceptions do not invalidate the usable list. UID mapping uses the target user and the
 source UID's app ID, skips the current profile and includes the parent profile
 when called from a work profile. Cases cover work-only candidates, denied-query
 recovery, system/secondary-profile UIDs, overflow, null/empty owners and partial
@@ -2237,9 +2346,23 @@ is unavailable, UID ownership must confirm the exact package before inclusion;
 local archive/disabled flags are not copied to that profile. Such fallback rows
 have no state label because the state is unknown. Optional metadata denial does
 not invalidate a successful ownership fallback, including confirmed absence;
-ownership-query failures and earlier enumeration failures still leave the scan
-incomplete. Older archive stubs without a
+per-package ownership failures do not invalidate other discovered apps. A
+`SecurityException` from an ownership query disables only further ownership
+queries for that profile during the current scan. Profile metadata and independent
+launcher enumeration still run, and the next scan retries ownership queries.
+The first denial is logged per profile; the scan summary counts denials and
+skipped ownership queries. Confirmed absence does not disable later queries.
+Expected profile-metadata `NameNotFoundException` results are counted as
+`profile_metadata_misses` in the scan summary instead of logged individually;
+ownership fallback still runs. Unexpected metadata failures retain individual
+diagnostics. `failed_processing` counts failed app operations, not missing apps.
+Earlier bulk enumeration failures remain incomplete unless another successful
+enumeration supplies a usable result. Older archive stubs without a
 public archive marker cannot reliably receive an Archived label.
+Current-profile permission queries for archived apps include `MATCH_ARCHIVED_PACKAGES`
+on API 35+, preserving its 64-bit flag. Ordinary installed-app queries stay
+unchanged. Unavailable permission metadata retains the app with the existing
+assumed Internet-permission classification; it does not grant firewall access.
 Each other profile is also queried once per scan with
 `LauncherApps.getActivityList(null, profile)`. This supplements the candidates
 with launchable work-only apps even without cross-user permission or a matching
@@ -2247,8 +2370,7 @@ main-profile installation. The returned application UID is used directly.
 Multiple activities for one package are deduplicated, while different packages
 sharing a UID still merge their names and state. Own-profile entries and records
 with a UID belonging to a different profile are excluded. Launcher access denial
-keeps the existing discovery results usable; unexpected service failures leave
-the scan incomplete. Launcher enumeration adds no polling or permission.
+and unexpected service failures keep the other discovery results usable. Launcher enumeration adds no polling or permission.
 It does not guarantee coverage of disabled,
 non-launchable or hidden apps, so the existing candidate/ownership path remains.
 `InstalledAppsTest` covers real discovery with controlled package-manager inputs:
@@ -2258,6 +2380,10 @@ archive state. Metadata-denial regressions cover successful/absent ownership,
 ownership-query denial and preservation of an earlier incomplete scan; these
 cases require API 26+. Archive-specific cases skip on older devices. Refresh preserves
 user selections while replacing rows whose archive/disabled state changed.
+Ownership-denial regressions also cover per-profile isolation, continued launcher
+discovery, next-scan recovery and successful lookup after confirmed absence.
+Permission-query regressions cover archived apps with and without Internet
+permission, unavailable archive metadata, and unchanged installed-app query flags.
 Direct-profile cases cover work-only packages with no cross-user grant, actual
 UID/selection preservation, activity deduplication, shared UIDs, profile and
 installation filtering, independent profile failures and earlier incomplete
@@ -2286,7 +2412,8 @@ command output. A verified grant invalidates the inventory, requests a rules
 refresh if modules are running, and refreshes open app lists while preserving
 unsaved selections. Receivers use the application context or unregister with
 their UI owner. No polling or additional permission is introduced. A scan that
-runs before a requested grant completes is not cached when other profiles exist.
+runs before a requested grant completes may cache the currently visible apps;
+the grant's invalidation and refresh then adds newly accessible apps.
 
 `CrossUserPermissionTest` covers concurrent requests, rejected/exceptional
 dispatch, completion without a grant, retry, stale/duplicate callbacks and refresh
@@ -2301,7 +2428,8 @@ without restricted `ViewModelStore.put` calls. Root queue fixtures use the named
 `NULL_MARK` command mark. `AppsRefreshTest` checks that Tor/proxy list refresh preserves edits
 held in a filtered list's backing collection. Refresh keeps the current list
 editable and saveable until a complete replacement is published on the main
-thread; failed, empty or incomplete refresh scans keep the previous snapshot.
+thread; partial refreshes merge newly observed rows with compatible cached rows,
+keeping existing edits saveable.
 Both app-list regressions interrupt real discovery at its scan lock to check
 failure recovery. Firewall retains its save prompt during discovery, and Tor's
 `onStop()` saves edited routing/direct-UDP/bypass selections during the blocked

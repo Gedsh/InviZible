@@ -104,17 +104,15 @@ class AppIconLoader @JvmOverloads constructor(
                         source?.invoke(pack, uid) ?: loadInstalledIcon(pack, uid)
                     } catch (e: CancellationException) {
                         throw e
-                    } catch (_: PackageManager.NameNotFoundException) {
-                        null
                     } catch (e: Exception) {
-                        logw("AppIconLoader load icon", e)
+                        logw("AppIconLoader load icon package=$pack uid=$uid", e)
                         null
                     }
                     ensureActive()
                     try {
                         render(drawable ?: appContext.packageManager.defaultActivityIcon)
                     } catch (e: Exception) {
-                        logw("AppIconLoader render icon", e)
+                        logw("AppIconLoader render icon package=$pack uid=$uid", e)
                         render(appContext.packageManager.defaultActivityIcon)
                     }
                 }

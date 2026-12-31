@@ -34,6 +34,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -45,6 +46,7 @@ import pan.alexander.tordnscrypt.settings.PathVars
 import pan.alexander.tordnscrypt.settings.tor_apps.ApplicationData
 import pan.alexander.tordnscrypt.utils.Utils
 import pan.alexander.tordnscrypt.utils.apps.InstalledApplicationsManager
+import pan.alexander.tordnscrypt.utils.apps.AndroidInstalledAppsDataSource
 import pan.alexander.tordnscrypt.utils.apps.CrossUserPermission
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppsPolicy
 import pan.alexander.tordnscrypt.utils.enums.OperationMode
@@ -82,7 +84,10 @@ class FirewallViewModel @Inject constructor(
     private var loadTask: Job? = null
     private var refreshPending = false
     private var refreshOnNextEntry = true
+    private var inventoryRevision = -1L
+    private var screenActive = false
     private var completeInventory = false
+    private var inventoryScanFinished = false
     val isInventoryComplete: Boolean get() = completeInventory
     var itemsVersion = 0L
         private set
@@ -90,17 +95,27 @@ class FirewallViewModel @Inject constructor(
     val iconsVersionLiveData: LiveData<Long> get() = iconsVersionMutableLiveData
     private val broadcasts = LocalBroadcastManager.getInstance(App.instance)
     private val permissionReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) =
-            getDeviceApps(initialLoading = false)
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == AndroidInstalledAppsDataSource.INVENTORY_PUBLISHED) {
+                if (screenActive) {
+                    refreshPublishedInventory()
+                }
+            } else {
+                getDeviceApps(initialLoading = false)
+            }
+        }
     }
 
     init {
-        broadcasts.registerReceiver(permissionReceiver, IntentFilter(CrossUserPermission.APPS_CHANGED))
+        broadcasts.registerReceiver(permissionReceiver, IntentFilter(CrossUserPermission.APPS_CHANGED).apply {
+            addAction(AndroidInstalledAppsDataSource.INVENTORY_PUBLISHED)
+        })
     }
 
     fun getDeviceApps() = getDeviceApps(initialLoading = true)
 
     fun getDeviceApps(initialLoading: Boolean) {
+        screenActive = true
         refreshOnNextEntry = false
         if (loadTask?.isActive == true) {
             refreshPending = true
@@ -115,12 +130,15 @@ class FirewallViewModel @Inject constructor(
     }
 
     fun refreshOnEntry() {
+        screenActive = true
+        refreshPublishedInventory()
         if (refreshOnNextEntry) {
             getDeviceApps(appsCompleteSet.isEmpty())
         }
     }
 
     fun screenStopped(changingConfiguration: Boolean) {
+        screenActive = false
         if (!changingConfiguration) {
             refreshOnNextEntry = true
         }
@@ -179,31 +197,39 @@ class FirewallViewModel @Inject constructor(
             if (loadingInitially) {
                 val cached = withContext(dispatcherComputation) {
                     appsRepository.get().getCachedApplications()?.let {
-                        InstalledAppMapper.fromInstalledApp(it.apps)
+                        Triple(InstalledAppMapper.fromInstalledApp(it.apps), it.complete, it.revision)
                     }
                 }
-                if (cached != null) {
-                    applyInstalledApps(cached)
-                    completeInventory = true
+                if (cached != null && cached.third >= inventoryRevision) {
+                    val (cachedApps, cachedComplete, cachedRevision) = cached
+                    applyInstalledApps(cachedApps, cachedComplete)
+                    inventoryRevision = cachedRevision
+                    completeInventory = cachedComplete
                     firewallStateMutableLiveData.value = FirewallState.Ready
                 }
             }
-            val refreshedApps = withContext(dispatcherComputation) {
-                val scan = appsRepository.get().refreshApplications(
+            inventoryScanFinished = false
+            val scanStartRevision = inventoryRevision
+            val scan = runInterruptible(dispatcherComputation) {
+                appsRepository.get().refreshApplications(
                     if (loadingInitially && !completeInventory) {
                         InstalledAppsRepository.Listener { onAppAdded(InstalledAppMapper.fromInstalledApp(it)) }
                     } else {
                         null
                     })
-                if (scan.complete) {
-                    InstalledAppMapper.fromInstalledApp(scan.apps)
-                } else {
-                    null
-                }
             }
-            if (refreshedApps != null) {
-                applyInstalledApps(refreshedApps)
-                completeInventory = true
+            inventoryScanFinished = true
+            if (scan.complete || !completeInventory || scan.apps.isEmpty()) {
+                val refreshedApps = withContext(dispatcherComputation) {
+                    InstalledAppMapper.fromInstalledApp(scan.apps)
+                }
+                if (scan.revision in 0..<inventoryRevision
+                    || scan.revision < 0 && inventoryRevision > scanStartRevision) {
+                    return
+                }
+                applyInstalledApps(refreshedApps, scan.complete)
+                inventoryRevision = maxOf(inventoryRevision, scan.revision)
+                completeInventory = scan.complete
                 iconsVersionMutableLiveData.value = (iconsVersionMutableLiveData.value ?: 0) + 1
             }
         } catch (e: CancellationException) {
@@ -211,11 +237,12 @@ class FirewallViewModel @Inject constructor(
         } catch (e: Exception) {
             loge("FirewallViewModel getDeviceApps exception", e)
         } finally {
+            inventoryScanFinished = true
             firewallStateMutableLiveData.value = FirewallState.Ready
         }
     }
 
-    private fun applyInstalledApps(installed: List<ApplicationData>) {
+    private fun applyInstalledApps(installed: List<ApplicationData>, complete: Boolean) {
         val previous = appsCompleteSet.associateBy { it.applicationData.uid }
         val preferences = preferenceRepository.get()
         val lan = preferences.getStringSetPreference(APPS_ALLOW_LAN_PREF).toIntSet()
@@ -234,29 +261,47 @@ class FirewallViewModel @Inject constructor(
                 saved.contains(uid)
             }
 
-        val applications = installed + InstalledApplicationsManager.getFirewallApplications(App.instance)
+        val applications = if (installed.isEmpty() && !complete) {
+            emptyList()
+        } else {
+            installed + InstalledApplicationsManager.getFirewallApplications(App.instance)
+        }
+        val currentByUid = applications.associateBy { it.uid }
+        val discardEdits = previous.values.any { row ->
+            val uid = row.applicationData.uid
+            val edited = row.allowLan != (uid in appsAllowLan)
+                || row.allowWifi != (uid in appsAllowWifi)
+                || row.allowGsm != (uid in appsAllowGsm)
+                || row.allowRoaming != (uid in appsAllowRoaming)
+                || row.allowVPN != (uid in appsAllowVpn)
+            val current = currentByUid[uid]
+            edited && (current == null || !row.applicationData.hasSameOwner(current)
+                && !installedAppsPolicy.get().hasConfirmedSharedOwner(
+                    uid, row.applicationData.packages, current.packages))
+        }
         var changed = previous.size != applications.size
         val replacement = applications.map { data ->
                 val uid = data.uid
-                val existing = previous[uid]?.takeIf { it.applicationData.hasSameOwner(data) }
-                val row = FirewallAppModel(data,
-                    selection(uid, existing?.allowLan, appsAllowLan, lan),
-                    selection(uid, existing?.allowWifi, appsAllowWifi, wifi),
-                    selection(uid, existing?.allowGsm, appsAllowGsm, gsm),
-                    selection(uid, existing?.allowRoaming, appsAllowRoaming, roaming),
-                    selection(uid, existing?.allowVPN, appsAllowVpn, vpn),
-                    appsBypassVpn.contains(data.pack))
+                val existing = previous[uid]?.takeIf {
+                    !discardEdits && (it.applicationData.hasSameOwner(data)
+                        || installedAppsPolicy.get().hasConfirmedSharedOwner(
+                            uid, it.applicationData.packages, data.packages))
+                }
+                val allowLan = selection(uid, existing?.allowLan, appsAllowLan, lan)
+                val allowWifi = selection(uid, existing?.allowWifi, appsAllowWifi, wifi)
+                val allowGsm = selection(uid, existing?.allowGsm, appsAllowGsm, gsm)
+                val allowRoaming = selection(uid, existing?.allowRoaming, appsAllowRoaming, roaming)
+                val allowVPN = selection(uid, existing?.allowVPN, appsAllowVpn, vpn)
+                val bypassVPN = installedAppsPolicy.get().hasOwnerPackage(uid, data.packages, appsBypassVpn)
                 val rowChanged = existing == null || !existing.applicationData.hasSameMetadata(data)
-                    || existing.allowLan != row.allowLan || existing.allowWifi != row.allowWifi
-                    || existing.allowGsm != row.allowGsm || existing.allowRoaming != row.allowRoaming
-                    || existing.allowVPN != row.allowVPN || existing.bypassVPN != row.bypassVPN
+                    || existing.allowLan != allowLan || existing.allowWifi != allowWifi
+                    || existing.allowGsm != allowGsm || existing.allowRoaming != allowRoaming
+                    || existing.allowVPN != allowVPN || existing.bypassVPN != bypassVPN
                 if (rowChanged) {
                     changed = true
-                }
-                if (rowChanged) {
-                    row
+                    FirewallAppModel(data, allowLan, allowWifi, allowGsm, allowRoaming, allowVPN, bypassVPN)
                 } else {
-                    requireNotNull(existing)
+                    existing
                 }
             }
         if (changed) {
@@ -279,7 +324,7 @@ class FirewallViewModel @Inject constructor(
 
     fun onAppAdded(application: ApplicationData) {
         viewModelScope.launch {
-            if (!completeInventory) {
+            if (!completeInventory && !inventoryScanFinished) {
                 appsCompleteSet.add(createFirewallAppModel(application))
                 firewallStateMutableLiveData.value = FirewallState.Preparing
             }
@@ -295,16 +340,26 @@ class FirewallViewModel @Inject constructor(
             appsAllowGsm.contains(uid),
             appsAllowRoaming.contains(uid),
             appsAllowVpn.contains(uid),
-            appsBypassVpn.contains(application.pack)
+            installedAppsPolicy.get().hasOwnerPackage(uid, application.packages, appsBypassVpn)
         )
     }
 
-    fun isFirewallChangesSavingRequired(): Boolean {
-        if (!completeInventory || firewallStateLiveData.value is FirewallState.Preparing) {
-            return false
+    private fun refreshPublishedInventory() {
+        installedAppsPolicy.get().saveSelections {
+            val cached = appsRepository.get().getCachedApplications()
+            if (cached != null && cached.revision > inventoryRevision) {
+                applyInstalledApps(InstalledAppMapper.fromInstalledApp(cached.apps), cached.complete)
+                inventoryRevision = cached.revision
+                completeInventory = cached.complete
+                firewallStateMutableLiveData.value = FirewallState.Ready
+            }
         }
+    }
 
-        return appsCompleteSet.any { app ->
+    fun isFirewallChangesSavingRequired(): Boolean {
+        refreshPublishedInventory()
+        return !(!completeInventory || firewallStateLiveData.value is FirewallState.Preparing)
+                && appsCompleteSet.any { app ->
             val uid = app.applicationData.uid
             app.allowLan != (uid in appsAllowLan)
                     || app.allowWifi != (uid in appsAllowWifi)
@@ -315,15 +370,12 @@ class FirewallViewModel @Inject constructor(
     }
 
     fun saveFirewallChanges() {
-        if (!completeInventory) {
-            return
-        }
         installedAppsPolicy.get().saveSelections {
-            val owners = appsRepository.get().getCachedApplications()?.apps?.associateBy { it.uid }
-            val editable = appsCompleteSet.filter { app ->
-                app.applicationData.uid < 0 || owners == null
-                        || owners[app.applicationData.uid]?.packages?.any { it in app.applicationData.packages } == true
+            refreshPublishedInventory()
+            if (!completeInventory) {
+                return@saveSelections
             }
+            val editable = appsCompleteSet
             var changed = false
             fun save(key: String, baseline: Set<Int>, selected: (FirewallAppModel) -> Boolean): MutableSet<Int> {
                 val preferences = preferenceRepository.get()

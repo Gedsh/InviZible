@@ -111,15 +111,20 @@ public final class RuleInventoryTest {
         volatile List<ApplicationData> installed = Arrays.asList(
                 app("First", "example.first", 10001), app("Second", "example.second", 10002));
         volatile boolean fail;
+        boolean interruptLoad;
         boolean complete = true;
+        final Set<Integer> replacedCachedUids = new HashSet<>();
         volatile Runnable duringLoad;
         volatile Runnable duringProfiles;
         volatile Runnable duringReconcile;
         List<UserHandle> profiles = Collections.singletonList(android.os.Process.myUserHandle());
         final InstalledAppsRepositoryImpl inventory = new InstalledAppsRepositoryImpl(
                 new AndroidInstalledAppsDataSource(context, prefs, () -> { throw new AssertionError(); }) {
-            @Override public InstalledAppsSnapshot load(Listener listener) {
+            @Override public InstalledAppsSnapshot load(Listener listener) throws InterruptedException {
                 loads.incrementAndGet();
+                if (interruptLoad) {
+                    throw new InterruptedException("Injected scan interruption");
+                }
                 Runnable action = duringLoad;
                 if (action != null) action.run();
                 if (fail) throw new IllegalStateException("Injected inventory failure");
@@ -131,8 +136,11 @@ public final class RuleInventoryTest {
                 }
                 return profiles;
             }
+            @Override public boolean shouldRetainCachedApp(InstalledApp app) {
+                return !replacedCachedUids.contains(app.uid);
+            }
             @Override public long elapsedRealtime() { return now; }
-            @Override public void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules) {
+            @Override public void onComplete(List<InstalledApp> apps, List<Integer> removedCachedUids, boolean scopeChanged, boolean updateRules) {
                 if (duringReconcile != null) {
                     duringReconcile.run();
                 }
@@ -168,6 +176,28 @@ public final class RuleInventoryTest {
         }
     }
 
+    @Test public void cachedReadsReuseAnImmutableSnapshotWithoutChangingEarlierResults() {
+        try (Fixture f = new Fixture()) {
+            InstalledAppsSnapshot first = f.inventory.getApplications(null);
+            assertSame(first, f.inventory.getCachedApplications());
+            assertSame(first, f.inventory.getApplicationsForRules());
+            assertSame(first, f.inventory.getApplications(null));
+            assertEquals(1, f.loads.get());
+            try {
+                first.apps.clear();
+                fail("Published app lists must be immutable");
+            } catch (UnsupportedOperationException expected) {
+                assertEquals(2, first.apps.size());
+            }
+            f.installed = Collections.singletonList(app("New", "example.new", 10003));
+            InstalledAppsSnapshot refreshed = f.inventory.refreshApplications(null);
+            assertSame(refreshed, f.inventory.getCachedApplications());
+            assertEquals(10003, refreshed.apps.get(0).uid);
+            assertEquals(2, first.apps.size());
+            assertEquals(10001, first.apps.get(0).uid);
+        }
+    }
+
     @Test public void foregroundRefreshRetainsRevisionUntilMetadataChangesAndRenewsExpiry() {
         try (Fixture f = new Fixture()) {
             InstalledAppsSnapshot first = f.inventory.getApplications(null);
@@ -191,7 +221,7 @@ public final class RuleInventoryTest {
             InstalledAppsSnapshot first = f.inventory.getApplications(null);
             f.now += 24L * 60 * 60 * 1000;
             f.fail = true;
-            assertFalse(f.inventory.refreshApplications(null).complete);
+            assertTrue(f.inventory.refreshApplications(null).complete);
             InstalledAppsSnapshot cached = f.inventory.getCachedApplications();
             assertNotNull(cached);
             assertEquals(first.revision, cached.revision);
@@ -199,11 +229,59 @@ public final class RuleInventoryTest {
             f.fail = false;
             f.complete = false;
             f.installed = Collections.singletonList(f.installed.get(0));
-            assertFalse(f.inventory.refreshApplications(null).complete);
+            assertTrue(f.inventory.refreshApplications(null).complete);
+            assertEquals(2, f.inventory.getCachedApplications().apps.size());
+            assertEquals(3, f.completions.get());
+            f.rules();
+            assertEquals(3, f.loads.get());
+        }
+    }
+
+    @Test public void incompleteRefreshMergesNewOwnersAndRetainsUndiscoveredApps() {
+        try (Fixture f = new Fixture()) {
+            f.inventory.refreshApplications(null);
+            f.complete = false;
+            f.installed = Arrays.asList(app("Replacement", "example.replacement", 10001),
+                    app("Added", "example.added", 10003));
+            InstalledAppsSnapshot merged = f.inventory.refreshApplications(null);
+            assertTrue(merged.complete);
+            assertEquals(Arrays.asList(10001, 10002, 10003), Arrays.asList(
+                    merged.apps.get(0).uid, merged.apps.get(1).uid, merged.apps.get(2).uid));
+            assertEquals("example.replacement", merged.apps.get(0).packageName);
+            assertEquals("example.second", merged.apps.get(1).packageName);
+            assertEquals(merged.revision, f.inventory.getCachedApplications().revision);
+            assertEquals(2, f.completions.get());
+        }
+    }
+
+    @Test public void partialMergeDoesNotKeepAPackageAtItsPreviousUid() {
+        try (Fixture f = new Fixture()) {
+            f.inventory.refreshApplications(null);
+            f.complete = false;
+            f.installed = Collections.singletonList(app("Moved", "example.first", 10003));
+            InstalledAppsSnapshot merged = f.inventory.refreshApplications(null);
+            assertTrue(merged.complete);
+            assertEquals(2, merged.apps.size());
+            assertEquals(10002, merged.apps.get(0).uid);
+            assertEquals(10003, merged.apps.get(1).uid);
+        }
+    }
+
+    @Test public void interruptedScanPreservesCacheAndAllowsRetry() {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.inventory.refreshApplications(null).complete);
+            f.interruptLoad = true;
+            try {
+                assertFalse(f.inventory.refreshApplications(null).complete);
+                assertTrue(Thread.currentThread().isInterrupted());
+            } finally {
+                Thread.interrupted();
+            }
             assertEquals(2, f.inventory.getCachedApplications().apps.size());
             assertEquals(1, f.completions.get());
-            f.rules();
-            assertEquals(4, f.loads.get());
+            f.interruptLoad = false;
+            assertTrue(f.inventory.refreshApplications(null).complete);
+            assertEquals(2, f.completions.get());
         }
     }
 
@@ -271,7 +349,7 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void overlappingForegroundRefreshesShareTheCompletedScan() throws Exception {
+    @Test public void overlappingForegroundRefreshesShareTheRetriedScan() throws Exception {
         try (Fixture f = new Fixture()) {
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
             CountDownLatch scanning = new CountDownLatch(1), releaseScan = new CountDownLatch(1);
@@ -279,6 +357,9 @@ public final class RuleInventoryTest {
             f.duringLoad = () -> {
                 scanning.countDown();
                 await(releaseScan);
+                if (f.loads.get() == 1) {
+                    f.inventory.invalidate();
+                }
             };
             f.duringProfiles = () -> {
                 if (Thread.currentThread().getName().equals("inventory-second-refresh")) {
@@ -300,7 +381,7 @@ public final class RuleInventoryTest {
                 assertTrue(one.get(5, TimeUnit.SECONDS).complete);
                 releaseSecond.countDown();
                 assertTrue(two.get(5, TimeUnit.SECONDS).complete);
-                assertEquals(1, f.loads.get());
+                assertEquals(2, f.loads.get());
             } finally {
                 releaseScan.countDown();
                 releaseSecond.countDown();
@@ -321,7 +402,7 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void invalidationDuringFinalScopeValidationCannotCommitTheScan() {
+    @Test public void invalidationDuringFinalScopeValidationRetriesBeforeCommit() {
         try (Fixture f = new Fixture()) {
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
             f.rules();
@@ -333,13 +414,14 @@ public final class RuleInventoryTest {
             };
             f.installed = Collections.singletonList(f.installed.get(0));
             InstalledAppsSnapshot scan = f.inventory.refreshApplications(null);
-            assertFalse(scan.complete);
-            assertEquals(1, f.completions.get());
-            assertEquals(2, f.inventory.getCachedApplications().apps.size());
+            assertTrue(scan.complete);
+            assertEquals(3, f.loads.get());
+            assertEquals(2, f.completions.get());
+            assertEquals(1, f.inventory.getCachedApplications().apps.size());
         }
     }
 
-    @Test public void packagePolicyUpdateDuringFinalValidationRejectsTheOlderScan() {
+    @Test public void packagePolicyUpdateDuringFinalValidationRetriesTheOlderScan() {
         try (Fixture f = new Fixture()) {
             assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
             InstalledAppsPolicy policy = new InstalledAppsPolicy(f.context, f.repository, f.prefs, () -> f.inventory);
@@ -349,12 +431,17 @@ public final class RuleInventoryTest {
             AtomicInteger scopes = new AtomicInteger();
             f.duringProfiles = () -> {
                 if (scopes.incrementAndGet() == 3) {
-                    assertTrue(policy.packageAdded(app("Added", "example.added", 10003)));
+                    ApplicationData added = app("Added", "example.added", 10003);
+                    assertTrue(policy.packageAdded(added));
                     policy.setAllowed(10003, true);
+                    f.installed = Arrays.asList(f.installed.get(0), f.installed.get(1), added);
                 }
             };
-            assertFalse(f.inventory.refreshApplications(null).complete);
-            assertEquals(1, f.completions.get());
+            InstalledAppsSnapshot result = f.inventory.refreshApplications(null);
+            assertTrue(result.complete);
+            assertEquals(3, result.apps.size());
+            assertEquals(3, f.loads.get());
+            assertEquals(2, f.completions.get());
             assertTrue(f.sets.get(pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.APPS_ALLOW_WIFI_PREF)
                     .contains("10003"));
         }
@@ -405,14 +492,95 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void invalidatedScanDoesNotPublishOrReconcileItsIncompleteMembership() {
+    @Test public void invalidatedScanRetriesBeforePublishingOrReconcilingMembership() {
         try (Fixture f = new Fixture()) {
             f.rules();
-            f.duringLoad = f.inventory::invalidate;
+            f.duringLoad = () -> {
+                f.duringLoad = null;
+                f.inventory.invalidate();
+            };
             f.installed = Collections.singletonList(f.installed.get(0));
-            assertFalse(f.inventory.refreshApplications(null).complete);
+            assertTrue(f.inventory.refreshApplications(null).complete);
+            assertEquals(3, f.loads.get());
+            assertEquals("Discarded scans must not reconcile policy", 2, f.completions.get());
+            assertEquals(1, f.inventory.getCachedApplications().apps.size());
+        }
+    }
+
+    @Test public void scopeChangeDuringScanningRetriesWithTheNewScope() {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            f.duringLoad = () -> {
+                f.duringLoad = null;
+                f.profiles = Arrays.asList(profile(0), profile(10));
+                f.acrossUsersPermission = PackageManager.PERMISSION_GRANTED;
+            };
+            assertTrue(f.inventory.refreshApplications(null).complete);
+            assertEquals(2, f.loads.get());
+            assertEquals(1, f.completions.get());
+            f.rules();
+            assertEquals("The rescan must be cached under the new scope", 2, f.loads.get());
+        }
+    }
+
+    @Test public void retriesPublishOnlyMetadataFromTheStableAttempt() {
+        try (Fixture f = new Fixture()) {
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            AtomicInteger scopes = new AtomicInteger();
+            f.duringProfiles = () -> {
+                if (scopes.incrementAndGet() == 3) {
+                    f.installed = Collections.singletonList(app("Latest", "example.latest", 10003));
+                    f.inventory.invalidate();
+                }
+            };
+            InstalledAppsSnapshot result = f.inventory.refreshApplications(null);
+            assertTrue(result.complete);
+            assertEquals(1, result.apps.size());
+            assertEquals(10003, result.apps.get(0).uid);
+            assertEquals(2, f.loads.get());
+            assertEquals(1, f.completions.get());
+        }
+    }
+
+    @Test public void repeatedChangesCanBeInterruptedWithoutReplacingTheCache() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            CountDownLatch retrying = new CountDownLatch(1);
+            AtomicReference<InstalledAppsSnapshot> result = new AtomicReference<>();
+            AtomicReference<Throwable> failure = new AtomicReference<>();
+            java.util.concurrent.atomic.AtomicBoolean interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+            f.duringLoad = () -> {
+                f.inventory.invalidate();
+                if (f.loads.get() >= 3) {
+                    retrying.countDown();
+                }
+            };
+            Thread worker = new Thread(() -> {
+                try {
+                    result.set(f.inventory.refreshApplications(null));
+                    interrupted.set(Thread.currentThread().isInterrupted());
+                } catch (Throwable e) {
+                    failure.set(e);
+                }
+            }, "inventory-retry-cancellation");
+            worker.start();
+            try {
+                assertTrue(retrying.await(5, TimeUnit.SECONDS));
+            } finally {
+                worker.interrupt();
+                worker.join(5000);
+            }
+            assertFalse(worker.isAlive());
+            if (failure.get() != null) {
+                throw new AssertionError(failure.get());
+            }
+            assertNotNull(result.get());
+            assertFalse(result.get().complete);
+            assertTrue(interrupted.get());
             assertEquals(1, f.completions.get());
             assertEquals(2, f.inventory.getCachedApplications().apps.size());
+            f.duringLoad = null;
+            assertTrue(f.inventory.refreshApplications(null).complete);
         }
     }
 
@@ -498,12 +666,12 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void incompleteScreenInventoryIsNotCached() {
+    @Test public void partialScreenInventoryIsUsableAndCached() {
         try (Fixture f = new Fixture()) {
             f.complete = false;
-            assertFalse(f.inventory.getApplications(null).complete);
-            f.complete = true;
             assertTrue(f.inventory.getApplications(null).complete);
+            f.complete = true;
+            assertTrue(f.inventory.refreshApplications(null).complete);
             f.rules();
             assertEquals(2, f.loads.get());
         }
@@ -619,7 +787,7 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void invalidationDuringScanDoesNotMarkTheCacheFresh() throws Exception {
+    @Test public void invalidationDuringScanRetriesBeforeCaching() throws Exception {
         try (Fixture f = new Fixture()) {
             CountDownLatch entered = new CountDownLatch(1), release = new CountDownLatch(1);
             AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -642,27 +810,60 @@ public final class RuleInventoryTest {
             }
             assertFalse(worker.isAlive());
             if (failure.get() != null) throw new AssertionError(failure.get());
+            assertEquals(2, f.loads.get());
+            assertEquals(2, f.rules().size());
+            assertEquals(2, f.loads.get());
             f.duringLoad = null;
+            f.inventory.invalidate();
             f.installed = Collections.singletonList(app("Updated", "example.updated", 10005));
             assertEquals(10005, f.rules().get(0).uid);
             f.rules();
-            assertEquals(2, f.loads.get());
+            assertEquals(3, f.loads.get());
         }
     }
 
-    @Test public void failedRefreshDoesNotReturnStaleIdentitiesOrSuppressRetry() {
+    @Test public void failedRuleRefreshRetainsInventoryWithoutHidingForegroundFailureOrSuppressingRetry() {
         try (Fixture f = new Fixture()) {
             assertEquals(10001, f.rules().get(0).uid);
             f.inventory.invalidate();
             f.fail = true;
-            assertTrue(f.rules().isEmpty());
+            assertEquals(2, f.rules().size());
+            assertFalse(f.inventory.refreshApplications(null).complete);
+            assertTrue(f.inventory.refreshApplications(null).apps.isEmpty());
+            assertEquals(1, f.completions.get());
             f.fail = false;
             f.installed = Collections.emptyList();
-            assertTrue(f.rules().isEmpty());
+            assertEquals(2, f.rules().size());
             f.installed = Collections.singletonList(app("Recovered", "example.recovered", 10006));
             assertEquals(10006, f.rules().get(0).uid);
             f.rules();
-            assertEquals(4, f.loads.get());
+            assertEquals(6, f.loads.get());
+        }
+    }
+
+    @Test public void failedRuleRefreshExcludesConfirmedReplacementsWithoutChangingTheDisplayCache() {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            f.inventory.invalidate();
+            f.fail = true;
+            f.replacedCachedUids.add(10001);
+            List<Rule> retained = f.rules();
+            assertEquals(1, retained.size());
+            assertEquals(10002, retained.get(0).uid);
+            assertEquals(2, f.inventory.getCachedApplications().apps.size());
+            assertEquals(1, f.completions.get());
+            f.replacedCachedUids.add(10002);
+            assertTrue(f.rules().isEmpty());
+        }
+    }
+
+    @Test public void failedRuleRefreshDoesNotReuseInventoryFromADifferentScope() {
+        try (Fixture f = new Fixture()) {
+            f.rules();
+            assertTrue(f.prefs.edit().putBoolean(MULTI_USER_SUPPORT, true).commit());
+            f.fail = true;
+            assertTrue(f.rules().isEmpty());
+            assertEquals(1, f.completions.get());
         }
     }
 
@@ -795,7 +996,7 @@ public final class RuleInventoryTest {
         }
     }
 
-    @Test public void incompleteDiscoveryIsReturnedButNeverCached() {
+    @Test public void partialDiscoveryIsCachedAndExplicitRefreshStillUpdatesIt() {
         try (Fixture f = new Fixture()) {
             f.rules();
             f.inventory.invalidate();
@@ -804,6 +1005,7 @@ public final class RuleInventoryTest {
             assertEquals(10003, f.rules().get(0).uid);
             f.installed = Collections.singletonList(app("Recovered", "example.recovered", 10004));
             f.complete = true;
+            f.inventory.refreshApplications(null);
             assertEquals(10004, f.rules().get(0).uid);
             f.rules();
             assertEquals(3, f.loads.get());
@@ -867,7 +1069,7 @@ public final class RuleInventoryTest {
             AtomicInteger loads = new AtomicInteger();
             InstalledAppsRepositoryImpl real = new InstalledAppsRepositoryImpl(
                     new AndroidInstalledAppsDataSource(f.context, f.prefs, () -> { throw new AssertionError(); }) {
-                @Override public void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules) { }
+                @Override public void onComplete(List<InstalledApp> apps, List<Integer> removedCachedUids, boolean scopeChanged, boolean updateRules) { }
                 @Override public InstalledAppsSnapshot load(Listener listener) {
                     loads.incrementAndGet();
                     InstalledApplicationsManager manager = new InstalledApplicationsManager.Builder().build();

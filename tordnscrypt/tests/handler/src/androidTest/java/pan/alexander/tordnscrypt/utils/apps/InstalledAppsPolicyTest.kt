@@ -13,8 +13,24 @@ import java.lang.reflect.Proxy
 
 @RunWith(AndroidJUnit4::class)
 class InstalledAppsPolicyTest {
+    // MockPackageManager supplies an API 23-compatible package-service fault fixture.
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
     private class Fixture : AutoCloseable {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val owners = mutableMapOf<Int, Array<String>>()
+        var rejectOwners = false
+        val context = object : android.content.ContextWrapper(
+            InstrumentationRegistry.getInstrumentation().targetContext
+        ) {
+            override fun getPackageManager(): android.content.pm.PackageManager =
+                object : android.test.mock.MockPackageManager() {
+                    override fun getPackagesForUid(uid: Int): Array<String>? {
+                        if (rejectOwners) {
+                            throw SecurityException("Injected owner denial")
+                        }
+                        return owners[uid]
+                    }
+                }
+        }
         val defaults = context.getSharedPreferences("inventory-policy-test", 0)
         val sets = mutableMapOf<String, Set<String>>()
         var firewall = true
@@ -45,6 +61,112 @@ class InstalledAppsPolicyTest {
 
     private fun app(pack: String, uid: Int = 10001) =
         ApplicationData(pack, pack, uid, hasInternetPermission = true)
+
+    @Test fun alternatingSharedUidMetadataFailuresPreserveSelections() {
+        for (rejectOwners in listOf(false, true)) {
+            Fixture().use { f ->
+                val shared = app("first").apply { packages.add("second") }
+                f.policy.reconcile(listOf(shared), false)
+                val keys = listOf(APPS_ALLOW_WIFI_PREF, APPS_ALLOW_VPN, UNLOCK_APPS,
+                    CLEARNET_APPS, CLEARNET_APPS_FOR_PROXY, APPS_DIRECT_UDP)
+                for (key in keys) {
+                    f.sets[key] = setOf("10001")
+                }
+                f.owners[10001] = arrayOf("first", "second")
+                f.rejectOwners = rejectOwners
+                for (pack in listOf("second", "first", "second")) {
+                    assertFalse("A missing sibling must not change UID ownership",
+                        f.policy.reconcile(listOf(app(pack)), false))
+                    for (key in keys) {
+                        assertEquals("Shared UID policy lost from $key", setOf("10001"), f.sets[key])
+                    }
+                    assertTrue(f.sets[APPS_NEWLY_INSTALLED].isNullOrEmpty())
+                }
+            }
+        }
+    }
+
+    @Test fun confirmedSharedUidSiblingDoesNotCountAsAReplacement() {
+        Fixture().use { f ->
+            f.policy.reconcile(listOf(app("first")), false)
+            f.sets[UNLOCK_APPS] = setOf("10001")
+            f.owners[10001] = arrayOf("first", "second")
+            f.policy.reconcile(listOf(app("second")), false)
+            assertTrue(f.policy.hasConfirmedSharedOwner(10001, setOf("first"), setOf("second")))
+            assertEquals(setOf("10001"), f.sets[UNLOCK_APPS])
+            assertTrue(f.sets[APPS_NEWLY_INSTALLED].isNullOrEmpty())
+        }
+    }
+
+    @Test fun ownerPackageSelectionIncludesConfirmedSiblingsButExcludesMovedPackages() {
+        Fixture().use { f ->
+            val candidates = setOf("first", "second", "unrelated")
+            assertEquals(setOf("first"), f.policy.findOwnerPackages(10001, setOf("first"), candidates))
+            assertTrue(f.policy.hasOwnerPackage(10001, setOf("first"), candidates))
+            assertFalse(f.policy.hasOwnerPackage(10001, setOf("first"), emptySet()))
+            f.policy.reconcile(listOf(app("first")), false)
+            f.owners[10001] = arrayOf("first", "second")
+            f.policy.reconcile(listOf(app("second")), false)
+            assertEquals(setOf("first", "second"),
+                f.policy.findOwnerPackages(10001, setOf("second"), candidates))
+            assertTrue(f.policy.hasOwnerPackage(10001, setOf("second"), setOf("first")))
+            assertFalse(f.policy.hasOwnerPackage(10001, setOf("second"), setOf("unrelated")))
+            f.owners[10001] = arrayOf("second")
+            f.policy.reconcile(listOf(app("first", 10002), app("second")), false)
+            assertEquals(setOf("second"),
+                f.policy.findOwnerPackages(10001, setOf("first", "second"), candidates))
+            assertFalse(f.policy.hasOwnerPackage(10001, setOf("first", "second"), setOf("first")))
+        }
+    }
+
+    @Test fun failedOwnerVerificationDoesNotLetAReplacementInheritSelections() {
+        Fixture().use { f ->
+            f.policy.reconcile(listOf(app("old")), false)
+            f.sets[UNLOCK_APPS] = setOf("10001")
+            f.sets[APPS_ALLOW_WIFI_PREF] = setOf("10001")
+            f.rejectOwners = true
+            assertTrue(f.policy.reconcile(listOf(app("replacement")), false))
+            assertFalse(f.policy.hasConfirmedSharedOwner(10001, setOf("old"), setOf("replacement")))
+            assertTrue(f.sets[UNLOCK_APPS].isNullOrEmpty())
+            assertTrue(f.sets[APPS_ALLOW_WIFI_PREF].isNullOrEmpty())
+        }
+    }
+
+    @Test fun failedVerificationCannotOverwriteAPackageObservedAtANewUid() {
+        Fixture().use { f ->
+            f.policy.reconcile(listOf(app("moved")), false)
+            f.sets[UNLOCK_APPS] = setOf("10001")
+            f.sets[APPS_ALLOW_WIFI_PREF] = setOf("10001")
+            f.defaults.edit().putBoolean(FIREWALL_NO_BLOCK_NEW_APP, true).commit()
+            f.rejectOwners = true
+            val current = listOf(app("moved", 10002))
+            assertTrue(f.policy.reconcile(current, false))
+            assertTrue(f.sets[UNLOCK_APPS].isNullOrEmpty())
+            assertEquals(setOf("10002"), f.sets[APPS_ALLOW_WIFI_PREF])
+            assertEquals(setOf("10002"), f.sets[APPS_NEWLY_INSTALLED])
+            assertFalse(f.policy.reconcile(current, false))
+        }
+    }
+
+    @Test fun missingMetadataPreservesSelectionsAndOwnershipUntilRemovalIsConfirmed() {
+        Fixture().use { f ->
+            val current = listOf(app("visible", 10002), app("restricted"))
+            f.policy.reconcile(current, false)
+            f.sets[UNLOCK_APPS] = setOf("10001")
+            f.sets[APPS_ALLOW_WIFI_PREF] = setOf("10001")
+            f.owners[10001] = arrayOf("restricted")
+            assertFalse(f.policy.reconcile(listOf(current.first()), false))
+            assertEquals(setOf("10001"), f.sets[UNLOCK_APPS])
+            f.rejectOwners = true
+            assertFalse(f.policy.reconcile(listOf(current.first()), false))
+            assertEquals(setOf("10001"), f.sets[APPS_ALLOW_WIFI_PREF])
+            f.rejectOwners = false
+            f.owners.clear()
+            assertTrue(f.policy.reconcile(listOf(current.first()), false))
+            assertTrue(f.sets[UNLOCK_APPS].isNullOrEmpty())
+            assertTrue(f.sets[APPS_ALLOW_WIFI_PREF].isNullOrEmpty())
+        }
+    }
 
     @Test fun firstScanDoesNotTreatExistingAppsAsNew() {
         Fixture().use { f ->

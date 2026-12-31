@@ -3,6 +3,11 @@ package pan.alexander.tordnscrypt.settings.tor_apps
 import pan.alexander.tordnscrypt.utils.apps.InstalledAppsTestDependencies
 
 import android.content.Context
+import android.view.View
+import androidx.recyclerview.widget.RecyclerView
+import androidx.recyclerview.widget.LinearLayoutManager
+import pan.alexander.tordnscrypt.R
+import pan.alexander.tordnscrypt.settings.firewall.FirewallAppModel
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
@@ -101,8 +106,7 @@ class AppSortingTest {
         )
     }
 
-    @Suppress("UNCHECKED_CAST")
-    private fun firewallComparator(name: String): Comparator<FirewallAdapter.AdapterItem> {
+    private fun firewallAdapter(canEdit: () -> Boolean, onClicked: (Int) -> Unit): FirewallAdapter {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val preferences = Proxy.newProxyInstance(PreferenceRepository::class.java.classLoader,
             arrayOf(PreferenceRepository::class.java)) { _, method, _ ->
@@ -112,12 +116,53 @@ class AppSortingTest {
                 else -> error("Unexpected preference call: ${method.name}")
             }
         } as PreferenceRepository
-        val adapter = FirewallAdapter(context,
+        return FirewallAdapter(context,
             context.getSharedPreferences("app-sorting-test", Context.MODE_PRIVATE), preferences,
             InstalledAppsTestDependencies.inventory(context),
-            {}, {}, {}, {}, {}, {})
+            canEdit, onClicked, onClicked, onClicked, onClicked, onClicked, {})
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun firewallComparator(name: String): Comparator<FirewallAdapter.AdapterItem> {
+        val adapter = firewallAdapter({ true }, {})
         return FirewallAdapter::class.java.getDeclaredField(name).apply { isAccessible = true }
             .get(adapter) as Comparator<FirewallAdapter.AdapterItem>
+    }
+
+    @Test fun firewallProgressRowsCannotChangeUntilInventoryIsUsable() {
+        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+            var editable = false
+            var clicks = 0
+            val adapter = firewallAdapter({ editable }, { clicks++ })
+            val context = InstrumentationRegistry.getInstrumentation().targetContext
+            val themedContext = android.view.ContextThemeWrapper(context, R.style.AppTheme)
+            val list = RecyclerView(themedContext).apply {
+                layoutManager = LinearLayoutManager(context)
+                this.adapter = adapter
+            }
+            try {
+                adapter.updateItems(setOf(FirewallAppModel(
+                    ApplicationData("Progress", "example.progress", 10003, hasInternetPermission = true),
+                    false, false, false, false, false, false)), FirewallAdapter.SortMethod.BY_NAME)
+                list.measure(View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1000, View.MeasureSpec.EXACTLY))
+                list.layout(0, 0, 1000, 1000)
+                val row = requireNotNull(list.findViewHolderForAdapterPosition(0))
+                val button = row.itemView.findViewById<View>(R.id.btnLanFirewall)
+                button.performClick()
+                assertEquals(0, clicks)
+                val getItem = FirewallAdapter::class.java.getDeclaredMethod("getItem", Int::class.javaPrimitiveType)
+                    .apply { isAccessible = true }
+                assertEquals(false, (getItem.invoke(adapter, 0) as FirewallAdapter.AdapterItem).lan)
+                editable = true
+                button.performClick()
+                assertEquals(1, clicks)
+                assertEquals(true, (getItem.invoke(adapter, 0) as FirewallAdapter.AdapterItem).lan)
+            } finally {
+                list.adapter = null
+                adapter.close()
+            }
+        }
     }
 
     @Test fun firewallNameSortPrioritizesRulesOverState() {

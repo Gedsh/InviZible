@@ -248,6 +248,12 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
             description.append(app.getPack());
             tvTorAppPackage.setText(description.toString());
 
+            boolean editable = fragment.canEditApps();
+            swTorApp.setEnabled(editable);
+            chipTorAppExclude.setEnabled(editable);
+            chipTorAppDirectUdp.setEnabled(editable);
+            chipTorAppExcludeFromAll.setEnabled(editable);
+
             if (fragment.unlockAppsStr.equals(CLEARNET_APPS_FOR_PROXY)) {
                 swTorApp.setChecked(app.getTorifyApp());
             } else {
@@ -312,7 +318,7 @@ class TorAppsAdapter extends RecyclerView.Adapter<TorAppsAdapter.TorAppsViewHold
 
         @Override
         public void onClick(View v) {
-            if (fragment.rvListTorApps.isComputingLayout()) {
+            if (!fragment.canEditApps() || fragment.rvListTorApps.isComputingLayout()) {
                 return;
             }
             int position = getBindingAdapterPosition();

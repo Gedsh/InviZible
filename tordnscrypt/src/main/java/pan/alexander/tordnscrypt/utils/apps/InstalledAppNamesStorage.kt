@@ -75,7 +75,9 @@ class InstalledAppNamesStorage @Inject constructor(
             coroutineScope.launch {
                 withTimeout((APPS_HANDLING_MAX_TIME_SEC * 1000L).milliseconds) {
                     try {
-                        val apps = appsRepository.get().getApplications(null)
+                        val apps = runInterruptible {
+                            appsRepository.get().getApplications(null)
+                        }
                         if (apps.complete) {
                             apps.apps.forEach { appUidToNames[it.uid] = it.toString() }
                         }

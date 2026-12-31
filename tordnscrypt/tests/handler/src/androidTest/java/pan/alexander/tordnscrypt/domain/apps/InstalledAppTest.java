@@ -39,6 +39,11 @@ public final class InstalledAppTest {
         }
     }
 
+    @Test public void emptySnapshotsAreAlwaysIncomplete() {
+        assertFalse(new InstalledAppsSnapshot(Collections.emptyList(), true).complete);
+        assertFalse(new InstalledAppsSnapshot(Collections.emptyList(), true, 3).complete);
+    }
+
     @Test public void snapshotDoesNotShareItsSourceList() {
         InstalledApp app = InstalledAppMapper.fromApplicationData(new ApplicationData());
         List<InstalledApp> source = new ArrayList<>(Collections.singletonList(app));

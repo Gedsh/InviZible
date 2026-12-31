@@ -65,8 +65,14 @@ class InstalledAppsPolicy @Inject constructor(
         APPS_DIRECT_UDP
     )
 
-    fun reconcile(apps: List<ApplicationData>, scopeChanged: Boolean): Boolean {
+    @JvmOverloads
+    fun reconcile(apps: List<ApplicationData>, scopeChanged: Boolean,
+                  removedCachedUids: List<Int> = emptyList()): Boolean {
         synchronized(appsListLock) {
+            for (uid in removedCachedUids) {
+                removeRules(uid)
+                packages[uid / UIDS_PER_USER]?.entries?.removeAll { it.value == uid }
+            }
             val current = mutableMapOf<Int, MutableMap<String, Int>>()
             val applications = mutableMapOf<Int, ApplicationData>()
             for (app in apps) {
@@ -78,13 +84,36 @@ class InstalledAppsPolicy @Inject constructor(
                     applications[app.uid] = app
                 }
             }
-            var changed = initialized && visibleProfiles != current.keys
+            var changed = removedCachedUids.isNotEmpty() || initialized && visibleProfiles != current.keys
             val ownUser = context.applicationInfo.uid / UIDS_PER_USER
             for ((user, observed) in current) {
                 val previous = packages[user]
                 if (initialized && previous != null) {
-                    changed = changed || previous != observed
                     val oldOwners = previous.entries.groupBy({ it.value }, { it.key })
+                    // Missing metadata can hide one sibling without hiding its shared UID.
+                    val observedUids = observed.values.toHashSet()
+                    for ((uid, oldPackages) in oldOwners) {
+                        val uidObserved = uid in observedUids
+                        if (oldPackages.any { observed[it] != uid }
+                            && (uidObserved || user == ownUser || !scopeChanged)) {
+                            val owners = try {
+                                context.packageManager.getPackagesForUid(uid)?.toSet() ?: emptySet()
+                            } catch (e: Exception) {
+                                loge("InstalledAppsPolicy missing owner uid=$uid", e)
+                                if (!uidObserved || oldPackages.any { observed[it] == uid }) {
+                                    oldPackages.toSet()
+                                } else {
+                                    emptySet()
+                                }
+                            }
+                            for (pack in oldPackages) {
+                                if (pack in owners && pack !in observed) {
+                                    observed[pack] = uid
+                                }
+                            }
+                        }
+                    }
+                    changed = changed || previous != observed
                     val newOwners = observed.entries.groupBy({ it.value }, { it.key })
                     for ((uid, oldPackages) in oldOwners) {
                         val owner = newOwners[uid]
@@ -116,6 +145,33 @@ class InstalledAppsPolicy @Inject constructor(
             visibleProfiles = current.keys.toSet()
             initialized = true
             return changed
+        }
+    }
+
+    fun hasConfirmedSharedOwner(uid: Int, previous: Set<String>, current: Set<String>): Boolean {
+        synchronized(appsListLock) {
+            val owners = packages[uid / UIDS_PER_USER] ?: return false
+            return previous.any { owners[it] == uid } && current.any { owners[it] == uid }
+        }
+    }
+
+    fun hasOwnerPackage(uid: Int, displayedPackages: Set<String>, candidates: Set<String>): Boolean {
+        synchronized(appsListLock) {
+            val owners = packages[uid / UIDS_PER_USER]
+            return candidates.any { pack ->
+                val owner = owners?.get(pack)
+                owner == uid || owner == null && pack in displayedPackages
+            }
+        }
+    }
+
+    fun findOwnerPackages(uid: Int, displayedPackages: Set<String>, candidates: Set<String>): Set<String> {
+        synchronized(appsListLock) {
+            val owners = packages[uid / UIDS_PER_USER]
+            return candidates.filterTo(mutableSetOf()) { pack ->
+                val owner = owners?.get(pack)
+                owner == uid || owner == null && pack in displayedPackages
+            }
         }
     }
 

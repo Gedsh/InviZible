@@ -45,6 +45,7 @@ import pan.alexander.tordnscrypt.utils.logger.Logger.logw
 import pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.MULTI_USER_SUPPORT
 import pan.alexander.tordnscrypt.utils.session.AppSessionStore
 import pan.alexander.tordnscrypt.utils.session.SessionKeys.MULTIPLE_USERS_EXISTS
+import java.util.concurrent.CancellationException
 import java.util.concurrent.locks.ReentrantLock
 import java.util.regex.Pattern
 import javax.inject.Inject
@@ -94,19 +95,35 @@ class InstalledApplicationsManager private constructor(
     var isAppsListComplete = false
         private set
     private var crossUserQueriesAllowed = false
+    private val currentProfileInternetPermissions = hashMapOf<String, Boolean>()
+    private val ownershipDeniedProfiles = hashSetOf<Int>()
+
+    private var failedProcessing = 0
+    private var failedProfiles = 0
+    private var profileMetadataMisses = 0
+    private var ownerQueryDenials = 0
+    private var ownerQueriesSkipped = 0
 
     @Suppress("UNNECESSARY_SAFE_CALL", "USELESS_ELVIS")
     fun getInstalledApps(): List<ApplicationData> {
 
         isAppsListComplete = false
+        failedProcessing = 0
+        failedProfiles = 0
+        profileMetadataMisses = 0
+        ownerQueryDenials = 0
+        ownerQueriesSkipped = 0
+        currentProfileInternetPermissions.clear()
+        ownershipDeniedProfiles.clear()
+        val userAppsMap = hashMapOf<Int, ApplicationData>()
+        val multiUserAppsMap = hashMapOf<Int, ApplicationData>()
         try {
 
-            val permissionRequested = multiUserSupport && allowInteractAcrossUsersPermissionIfRequired(
-                context,
-                pathVars,
-                preferenceRepository.get(),
-                appsRepository
-            )
+            if (multiUserSupport) {
+                allowInteractAcrossUsersPermissionIfRequired(
+                    context, pathVars, preferenceRepository.get(), appsRepository
+                )
+            }
 
             reentrantLock.lockInterruptibly()
             crossUserQueriesAllowed = multiUserSupport && isInteractAcrossUsersPermissionGranted(context)
@@ -115,59 +132,54 @@ class InstalledApplicationsManager private constructor(
             val packageManager: PackageManager = context.packageManager
 
             if (multiUserSupport) {
-                val userService = context.getSystemService(Context.USER_SERVICE) as UserManager
-                val list = userService.userProfiles
+                try {
+                    val userService = context.getSystemService(Context.USER_SERVICE) as UserManager
+                    val list = userService.userProfiles
 
-                for (user in list) {
-                    user?.let {
-                        val m = pattern.matcher(user.toString())
-                        if (m.find()) {
-                            val id = m.group(1)?.toLong()
-                            if (id != null && id <= Int.MAX_VALUE) {
-                                userProfiles[id.toInt()] = user
+                    for (user in list) {
+                        user?.let {
+                            val m = pattern.matcher(user.toString())
+                            if (m.find()) {
+                                val id = m.group(1)?.toLong()
+                                if (id != null && id <= Int.MAX_VALUE) {
+                                    userProfiles[id.toInt()] = user
+                                }
                             }
                         }
                     }
+
+                    sessionStore.save(MULTIPLE_USERS_EXISTS, userProfiles.size > 1)
+
+                    logi("Device users: ${userProfiles.keys.joinToString()}")
+                } catch (e: Exception) {
+                    rethrowCancellation(e)
+                    failedProfiles++
+                    userProfiles.clear()
+                    logw("InstalledApplications list profiles", e)
                 }
-
-                sessionStore.save(MULTIPLE_USERS_EXISTS, userProfiles.size > 1)
-
-                logi("Device users: ${userProfiles.keys.joinToString()}")
             }
 
             val userIds = userProfiles.keys.toList()
             val hasOtherProfiles = userIds.any { it != ownUID / UIDS_PER_USER }
             val installedApps = loadApplications(packageManager, crossUserQueriesAllowed && hasOtherProfiles)
-            // RootCommands is asynchronous: a pre-grant snapshot is not a complete cross-user scan.
-            if (hasOtherProfiles && permissionRequested && !crossUserQueriesAllowed) {
-                isAppsListComplete = false
+            if (hasOtherProfiles) {
+                cacheCurrentProfileInternetPermissions(installedApps, packageManager)
             }
 
-            val userAppsMap = hashMapOf<Int, ApplicationData>()
-            val multiUserAppsMap = hashMapOf<Int, ApplicationData>()
-
-            installedApps.forEach { applicationInfo ->
-                if (applicationInfo.uid == ownUID) return@forEach
-                // Uninstalled local candidates may still identify an installed app in another profile.
-                if (!isAppIncluded(applicationInfo) && !hasOtherProfiles) return@forEach
-
-                val name = loadAppName(applicationInfo, packageManager)
-
-                if (applicationInfo.uid / UIDS_PER_USER == ownUID / UIDS_PER_USER) {
-                    createApplicationData(applicationInfo, packageManager, name)?.let { app ->
-                        val first = !userAppsMap.containsKey(app.uid)
-                        mergeApplication(userAppsMap, app)
-                        if (first) updateDisplayedList(app)
+            installedApps.forEach { info ->
+                if (info.uid != ownUID) {
+                    try {
+                        if (!hasOtherProfiles && !isAppIncluded(info)) {
+                            return@forEach
+                        }
+                        val name = loadAppName(info, packageManager)
+                        addApplication(info, packageManager, userAppsMap, ownUID / UIDS_PER_USER, name)
+                        if (hasOtherProfiles) {
+                            checkPartOfMultiUser(info, name, userIds, packageManager, multiUserAppsMap)
+                        }
+                    } catch (e: Exception) {
+                        logAppFailure("read candidate", info, e)
                     }
-                }
-                if (hasOtherProfiles) {
-                    checkPartOfMultiUser(
-                        applicationInfo,
-                        name,
-                        userIds,
-                        packageManager,
-                        multiUserAppsMap
-                    )
                 }
             }
 
@@ -175,30 +187,74 @@ class InstalledApplicationsManager private constructor(
                 addProfileApplications(userProfiles, packageManager, multiUserAppsMap)
             }
             multiUserAppsMap.values.forEach { mergeApplication(userAppsMap, it) }
-
-            val applications = userAppsMap.values.toMutableList()
-
-            getKnownApplications().forEach { knownApp ->
-                if (!applications.contains(knownApp)) {
-                    applications.add(knownApp)
+            multiUserAppsMap.clear()
+            if (userAppsMap.isEmpty()) {
+                isAppsListComplete = false
+            } else {
+                getKnownApplications().forEach { knownApp ->
+                    if (!userAppsMap.containsKey(knownApp.uid)) {
+                        userAppsMap[knownApp.uid] = knownApp
+                    }
                 }
             }
-
             captivePortalUidSearchingFinished = true
-
-            installedAppNamesStorage.updateAppUidToNames(applications)
-
-            return applications.sorted()
         } catch (e: Exception) {
+            rethrowCancellation(e)
             isAppsListComplete = false
             loge("InstalledApplications getInstalledApps", e)
         } finally {
+            currentProfileInternetPermissions.clear()
+            ownershipDeniedProfiles.clear()
             onAppAddListener = null
             if (reentrantLock.isHeldByCurrentThread) {
                 reentrantLock.unlock()
             }
         }
-        return emptyList()
+        multiUserAppsMap.values.forEach { mergeApplication(userAppsMap, it) }
+        val applications = userAppsMap.values.sorted()
+        installedAppNamesStorage.updateAppUidToNames(applications)
+        logi("InstalledApplications scan apps=${applications.size} failed_processing=$failedProcessing " +
+            "failed_profiles=$failedProfiles complete=$isAppsListComplete " +
+            "profile_metadata_misses=$profileMetadataMisses " +
+            "owner_query_denials=$ownerQueryDenials owner_queries_skipped=$ownerQueriesSkipped")
+        return applications
+    }
+
+    private fun rethrowCancellation(error: Exception) {
+        if (error is InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw error
+        }
+        if (error is CancellationException) {
+            throw error
+        }
+    }
+
+    private fun logAppFailure(operation: String, info: ApplicationInfo, error: Exception) {
+        rethrowCancellation(error)
+        failedProcessing++
+        logw("InstalledApplications $operation package=${info.packageName} uid=${info.uid} " +
+            "profile=${info.uid / UIDS_PER_USER}", error)
+    }
+
+    private fun addApplication(
+        info: ApplicationInfo, packageManager: PackageManager,
+        apps: MutableMap<Int, ApplicationData>, userId: Int, name: String? = null
+    ) {
+        try {
+            if (info.uid < 0 || info.uid / UIDS_PER_USER != userId) {
+                return
+            }
+            val app = createApplicationData(info, packageManager, name ?: loadAppName(info, packageManager))
+                ?: return
+            val first = !apps.containsKey(app.uid)
+            mergeApplication(apps, app)
+            if (first) {
+                updateDisplayedList(app)
+            }
+        } catch (e: Exception) {
+            logAppFailure("read app", info, e)
+        }
     }
 
     private fun loadApplications(
@@ -216,13 +272,20 @@ class InstalledApplicationsManager private constructor(
         if (acrossProfiles) {
             try {
                 return queryApplications(packageManager, flags or MATCH_ANY_USER)
-            } catch (e: SecurityException) {
+            } catch (e: Exception) {
+                rethrowCancellation(e)
                 // The permission may have changed, or the device may impose additional restrictions.
-                isAppsListComplete = false
                 logw("InstalledApplications cross-profile query", e)
             }
         }
-        return queryApplications(packageManager, flags)
+        return try {
+            queryApplications(packageManager, flags)
+        } catch (e: Exception) {
+            rethrowCancellation(e)
+            isAppsListComplete = false
+            logw("InstalledApplications current-profile query", e)
+            emptyList()
+        }
     }
 
     private fun queryApplications(packageManager: PackageManager, flags: Int): List<ApplicationInfo> =
@@ -232,16 +295,42 @@ class InstalledApplicationsManager private constructor(
             packageManager.getInstalledApplications(flags)
         }
 
+    private fun cacheCurrentProfileInternetPermissions(
+        applications: List<ApplicationInfo>, packageManager: PackageManager
+    ) {
+        for (info in applications) {
+            if (info.uid == ownUID || info.uid / UIDS_PER_USER != ownUID / UIDS_PER_USER) {
+                continue
+            }
+            try {
+                if (isAppIncluded(info)) {
+                    hasInternetPermission(packageManager, info)
+                }
+            } catch (e: Exception) {
+                logAppFailure("read current-profile permissions", info, e)
+            }
+        }
+    }
+
     private fun hasInternetPermission(
         packageManager: PackageManager,
         applicationInfo: ApplicationInfo
     ): Boolean {
-        return try {
+        val pack = applicationInfo.packageName
+        currentProfileInternetPermissions[pack]?.let { return it }
+        if (applicationInfo.uid / UIDS_PER_USER != ownUID / UIDS_PER_USER) {
+            return true
+        }
+        val internet = try {
 
             val pInfo: PackageInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                var flags = PackageManager.GET_PERMISSIONS.toLong()
+                if (Build.VERSION.SDK_INT >= 35 && applicationInfo.isArchived) {
+                    flags = flags or PackageManager.MATCH_ARCHIVED_PACKAGES
+                }
                 packageManager.getPackageInfo(
                     applicationInfo.packageName,
-                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PERMISSIONS.toLong())
+                    PackageManager.PackageInfoFlags.of(flags)
                 )
             } else {
                 packageManager.getPackageInfo(
@@ -250,13 +339,16 @@ class InstalledApplicationsManager private constructor(
                 )
             }
 
-            pInfo.requestedPermissions?.contains(Manifest.permission.INTERNET) == true
-        } catch (_: PackageManager.NameNotFoundException) {
-            true
+            pInfo.requestedPermissions?.contains(Manifest.permission.INTERNET)
+                ?: isAppArchived(applicationInfo)
         } catch (e: Exception) {
-            logw("InstalledApplications hasInternetPermission", e)
+            rethrowCancellation(e)
+            logw("InstalledApplications permissions package=${applicationInfo.packageName} " +
+                "uid=${applicationInfo.uid}", e)
             true
         }
+        currentProfileInternetPermissions[pack] = internet
+        return internet
     }
 
     private fun isAppSystem(applicationInfo: ApplicationInfo) =
@@ -275,14 +367,24 @@ class InstalledApplicationsManager private constructor(
         //val name = packageManager.getApplicationLabel(info)?.toString() ?: "Undefined"
         info.loadLabel(packageManager)?.toString() ?: info.packageName
     } catch (e: Exception) {
-        logw("InstalledApplications get name", e)
+        rethrowCancellation(e)
+        logw("InstalledApplications label package=${info.packageName} uid=${info.uid}", e)
         info.packageName
     }
 
     private fun queryProfileApplications(profile: UserHandle): List<ApplicationInfo> {
         val launcher = context.getSystemService(Context.LAUNCHER_APPS_SERVICE) as? LauncherApps
             ?: return emptyList()
-        return launcher.getActivityList(null, profile).map { it.applicationInfo }
+        return launcher.getActivityList(null, profile).mapNotNull {
+            try {
+                it.applicationInfo
+            } catch (e: Exception) {
+                rethrowCancellation(e)
+                failedProcessing++
+                logw("InstalledApplications launcher app profile=$profile", e)
+                null
+            }
+        }
     }
 
     private fun addProfileApplications(
@@ -292,28 +394,21 @@ class InstalledApplicationsManager private constructor(
         query: (UserHandle) -> List<ApplicationInfo> = ::queryProfileApplications
     ) {
         for ((userId, profile) in profiles) {
-            if (userId == ownUID / UIDS_PER_USER) continue
+            if (userId == ownUID / UIDS_PER_USER) {
+                continue
+            }
             try {
-                // Enumerate independently of main-profile candidates; one app can have several activities.
+                // Enumerate independently; an app can have several launcher activities.
                 val packages = hashSetOf<String>()
                 for (info in query(profile)) {
-                    if (info.uid < 0
-                        || info.uid / UIDS_PER_USER != userId
-                        || !isAppIncluded(info)
-                        || !packages.add(info.packageName)) continue
-                    val app = createApplicationData(
-                        info,
-                        packageManager,
-                        loadAppName(info, packageManager)) ?: continue
-                    val first = !apps.containsKey(app.uid)
-                    mergeApplication(apps, app)
-                    if (first) updateDisplayedList(app)
+                    if (packages.add(info.packageName)) {
+                        addApplication(info, packageManager, apps, userId)
+                    }
                 }
-            } catch (_: SecurityException) {
-                // Launcher visibility is optional; keep results from the existing ownership queries.
             } catch (e: Exception) {
-                isAppsListComplete = false
-                logw("InstalledApplications profile enumeration", e)
+                rethrowCancellation(e)
+                failedProfiles++
+                logw("InstalledApplications profile enumeration profile=$userId", e)
             }
         }
     }
@@ -399,13 +494,8 @@ class InstalledApplicationsManager private constructor(
                 if (first) {
                     updateDisplayedList(app)
                 }
-            } catch (_: SecurityException) {
-                if (crossUserQueriesAllowed) {
-                    isAppsListComplete = false
-                }
             } catch (e: Exception) {
-                isAppsListComplete = false
-                loge("InstalledApplications checkPartOfMultiUser", e)
+                logAppFailure("owner lookup target_profile=$userId", applicationInfo, e)
             }
         }
     }
@@ -418,7 +508,8 @@ class InstalledApplicationsManager private constructor(
     ): ApplicationData? {
         val applicationUIDLong = userId.toLong() * UIDS_PER_USER + appInfo.uid % UIDS_PER_USER
         if (applicationUIDLong < 0 || applicationUIDLong > Int.MAX_VALUE) {
-            isAppsListComplete = false
+            logw("InstalledApplications invalid UID package=${appInfo.packageName} profile=$userId")
+            failedProcessing++
             return null
         }
         val applicationUID = applicationUIDLong.toInt()
@@ -440,12 +531,26 @@ class InstalledApplicationsManager private constructor(
                     UserHandle.getUserHandleForUid(uid))
                 if (info != null) return if (info.uid == uid) info else null
             } catch (_: PackageManager.NameNotFoundException) {
-                // Some devices expose UID ownership but restrict profile metadata.
-            } catch (_: SecurityException) {
+                profileMetadataMisses++
+            } catch (e: Exception) {
+                rethrowCancellation(e)
+                logw("InstalledApplications profile metadata package=${source.packageName} uid=$uid", e)
                 // Metadata is optional; the owner query below determines profile membership.
             }
         }
-        val owners = packageManager.getPackagesForUid(uid) ?: return null
+        val profile = uid / UIDS_PER_USER
+        if (profile in ownershipDeniedProfiles) {
+            ownerQueriesSkipped++
+            return null
+        }
+        val owners = try {
+            packageManager.getPackagesForUid(uid)
+        } catch (e: SecurityException) {
+            ownershipDeniedProfiles.add(profile)
+            ownerQueryDenials++
+            logAppFailure("owner lookup target_profile=$profile", source, e)
+            return null
+        } ?: return null
         // Never borrow a shared-UID sibling's identity or another profile's state flags.
         if (!owners.contains(source.packageName)) return null
         return ApplicationInfo(source).apply {

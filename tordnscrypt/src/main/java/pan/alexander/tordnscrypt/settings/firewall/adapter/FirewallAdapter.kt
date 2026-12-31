@@ -54,6 +54,7 @@ class FirewallAdapter(
     defaultPreferences: SharedPreferences,
     private val preferences: PreferenceRepository,
     appsRepository: dagger.Lazy<InstalledAppsRepository>,
+    private val canEditApps: () -> Boolean,
     private val onLanClicked: (uid: Int) -> Unit,
     private val onWiFiClicked: (uid: Int) -> Unit,
     private val onGsmClicked: (uid: Int) -> Unit,
@@ -377,6 +378,9 @@ class FirewallAdapter(
 
         @SuppressLint("NotifyDataSetChanged")
         override fun onClick(v: View?) {
+            if (!canEditApps()) {
+                return
+            }
             val id = v?.id
             val position = bindingAdapterPosition
 

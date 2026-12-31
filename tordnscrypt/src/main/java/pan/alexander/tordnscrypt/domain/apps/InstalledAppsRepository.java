@@ -31,9 +31,10 @@ public interface InstalledAppsRepository {
 
     /** Reuse compatible, unexpired metadata; otherwise scan and reconcile membership. */
     InstalledAppsSnapshot getApplications(Listener listener);
-    /** As above, without recursively requesting a rule reload during rule construction. */
+    /** As above, without requesting a rule reload; failed scans may reuse compatible reconciled
+     * metadata after excluding confirmed ownership replacements, without renewing its expiry. */
     InstalledAppsSnapshot getApplicationsForRules();
-    /** Return the last complete compatible snapshot immediately, or null. */
+    /** Return compatible cached metadata immediately, or null; verify completeness before editing. */
     InstalledAppsSnapshot getCachedApplications();
     /** Request a scan, sharing work with overlapping requests. */
     InstalledAppsSnapshot refreshApplications(Listener listener);

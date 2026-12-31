@@ -145,6 +145,7 @@ class FirewallFragment : Fragment(),
             defaultPreferences.get(),
             preferenceRepository.get(),
             appsRepository,
+            { appsListComplete },
             ::allowLan,
             ::allowWifi,
             ::allowGsm,
@@ -248,7 +249,18 @@ class FirewallFragment : Fragment(),
         binding.pbFirewallApp.isIndeterminate = false
         binding.pbFirewallApp.visibility = View.GONE
         appsListComplete = viewModel.isInventoryComplete
-        if (!appsListComplete || renderedItemsVersion == viewModel.itemsVersion) {
+        val saveDialog = parentFragmentManager.findFragmentByTag(SaveFirewallChangesDialog.TAG)
+            as? SaveFirewallChangesDialog
+        if (saveDialog != null && !viewModel.isFirewallChangesSavingRequired()) {
+            saveDialog.dismissAllowingStateLoss()
+        }
+        if (!appsListComplete) {
+            appsCurrentSet.clear()
+            appsCurrentSet.addAll(viewModel.appsCompleteSet)
+            firewallAdapter?.updateItems(appsCurrentSet, getSortMethod(), scrollToTop = false)
+            return
+        }
+        if (renderedItemsVersion == viewModel.itemsVersion) {
             return
         }
         renderedItemsVersion = viewModel.itemsVersion
@@ -891,6 +903,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun allowLan(uid: Int) {
+        if (!appsListComplete) {
+            return
+        }
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
 
             if (app.bypassVPN) {
@@ -914,6 +929,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun allowWifi(uid: Int) {
+        if (!appsListComplete) {
+            return
+        }
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
 
             if (app.bypassVPN) {
@@ -937,6 +955,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun allowGsm(uid: Int) {
+        if (!appsListComplete) {
+            return
+        }
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
 
             if (app.bypassVPN) {
@@ -960,6 +981,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun allowRoaming(uid: Int) {
+        if (!appsListComplete) {
+            return
+        }
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
 
             if (app.bypassVPN) {
@@ -983,6 +1007,9 @@ class FirewallFragment : Fragment(),
     }
 
     private fun allowVpn(uid: Int) {
+        if (!appsListComplete) {
+            return
+        }
         appsCurrentSet.find { it.applicationData.uid == uid }?.let { app ->
             app.allowVPN = !app.allowVPN
             setItem(app)

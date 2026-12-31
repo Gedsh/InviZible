@@ -20,6 +20,8 @@
 package pan.alexander.tordnscrypt.utils.apps;
 
 import android.content.Context;
+import android.content.Intent;
+import androidx.localbroadcastmanager.content.LocalBroadcastManager;
 import android.content.SharedPreferences;
 import android.os.UserHandle;
 import android.os.UserManager;
@@ -48,6 +50,9 @@ import static pan.alexander.tordnscrypt.utils.preferences.PreferenceKeys.MULTI_U
 
 @Singleton
 public class AndroidInstalledAppsDataSource implements InstalledAppsDataSource {
+    /** Consume the published cache after reconciliation; this event must not trigger a new scan. */
+    public static final String INVENTORY_PUBLISHED = "pan.alexander.tordnscrypt.INVENTORY_PUBLISHED";
+    private static final int UIDS_PER_USER = 100_000;
     private static final AtomicLong inventoryVersion = new AtomicLong();
     private final Context context;
     private final SharedPreferences prefs;
@@ -66,8 +71,13 @@ public class AndroidInstalledAppsDataSource implements InstalledAppsDataSource {
     }
 
     protected List<UserHandle> profiles() {
-        UserManager users = (UserManager) context.getSystemService(Context.USER_SERVICE);
-        return users == null ? Collections.emptyList() : users.getUserProfiles();
+        try {
+            UserManager users = (UserManager) context.getSystemService(Context.USER_SERVICE);
+            return users == null ? Collections.emptyList() : users.getUserProfiles();
+        } catch (RuntimeException e) {
+            loge("InstalledApplications profile scope", e);
+            return Collections.emptyList();
+        }
     }
 
     @Override
@@ -89,7 +99,7 @@ public class AndroidInstalledAppsDataSource implements InstalledAppsDataSource {
     }
 
     @Override
-    public InstalledAppsSnapshot load(Listener listener) {
+    public InstalledAppsSnapshot load(Listener listener) throws InterruptedException {
         InstalledApplicationsManager.Builder builder = new InstalledApplicationsManager.Builder();
         if (listener != null) {
             builder.setOnAppAddListener(app ->
@@ -126,11 +136,37 @@ public class AndroidInstalledAppsDataSource implements InstalledAppsDataSource {
     }
 
     @Override
-    public void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules) {
+    public boolean shouldRetainCachedApp(InstalledApp app) {
+        if (app.uid % UIDS_PER_USER < android.os.Process.FIRST_APPLICATION_UID) {
+            return true;
+        }
+        try {
+            String[] owners = context.getPackageManager().getPackagesForUid(app.uid);
+            // Empty results can hide archived or filtered apps; they do not prove UID reuse.
+            if (owners == null || owners.length == 0) {
+                return true;
+            }
+            for (String owner : owners) {
+                if (app.packages.contains(owner)) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (java.util.concurrent.CancellationException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            onFailure("cached owner uid=" + app.uid, e);
+            return true;
+        }
+    }
+
+    @Override
+    public void onComplete(List<InstalledApp> apps, List<Integer> removedCachedUids, boolean scopeChanged, boolean updateRules) {
         InstalledAppsPolicy current = policy.get();
-        if (current.reconcile(InstalledAppMapper.fromInstalledApp(apps), scopeChanged) && updateRules) {
+        if (current.reconcile(InstalledAppMapper.fromInstalledApp(apps), scopeChanged, removedCachedUids) && updateRules) {
             current.requestRulesUpdate();
         }
+        LocalBroadcastManager.getInstance(context).sendBroadcast(new Intent(INVENTORY_PUBLISHED));
     }
 
     @Override

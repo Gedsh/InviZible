@@ -25,13 +25,15 @@ import pan.alexander.tordnscrypt.domain.apps.InstalledAppsRepository.Listener;
 import pan.alexander.tordnscrypt.domain.apps.InstalledAppsSnapshot;
 
 public interface InstalledAppsDataSource {
-    InstalledAppsSnapshot load(Listener listener);
+    InstalledAppsSnapshot load(Listener listener) throws InterruptedException;
     InstalledAppsScope getScope();
     long elapsedRealtime();
     long getVersion();
     void invalidate();
     // Scan commits and existing package-policy edits must use the same monitor.
     Object getCommitLock();
-    void onComplete(List<InstalledApp> apps, boolean scopeChanged, boolean updateRules);
+    // Called only for cached rows missing from a partial scan, under the commit lock.
+    boolean shouldRetainCachedApp(InstalledApp app);
+    void onComplete(List<InstalledApp> apps, List<Integer> removedCachedUids, boolean scopeChanged, boolean updateRules);
     void onFailure(String operation, Exception error);
 }

@@ -16,6 +16,7 @@ import android.test.mock.MockPackageManager;
 import androidx.annotation.RequiresApi;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.filters.SdkSuppress;
 
 import org.junit.Test;
 import org.junit.Assume;
@@ -61,8 +62,16 @@ public final class InstalledAppsTest {
         final List<Integer> uidsSeen = new ArrayList<>();
         final Map<Integer, String[]> owners = new HashMap<>();
         final List<String> permissionsSeen = new ArrayList<>();
+        final List<Long> permissionFlagsSeen = new ArrayList<>();
+        final Set<String> packagesWithoutInternet = new HashSet<>();
+        final Set<String> archivedPackages = new HashSet<>();
+        final Set<String> packagesWithUnavailablePermissions = new HashSet<>();
+        final Set<Integer> deniedOwnerProfiles = new HashSet<>();
         boolean rejectCrossUser;
+        boolean rejectCurrent;
         boolean rejectOwner;
+        boolean rejectPermissions;
+        boolean rejectArchivedPermissions;
         List<ApplicationInfo> candidates;
 
         @Override public List<ApplicationInfo> getInstalledApplications(int flags) {
@@ -72,20 +81,40 @@ public final class InstalledAppsTest {
                 if (rejectCrossUser) throw new SecurityException("Injected cross-user denial");
                 return Arrays.asList(local, workOnly);
             }
+            if (rejectCurrent) {
+                throw new SecurityException("Injected current-profile denial");
+            }
             // Model newer Android: MATCH_UNINSTALLED_PACKAGES does not imply MATCH_ANY_USER.
             return Collections.singletonList(local);
         }
 
         @Override public String[] getPackagesForUid(int uid) {
             uidsSeen.add(uid);
-            if (rejectOwner) throw new SecurityException("Injected owner denial");
+            if (rejectOwner || deniedOwnerProfiles.contains(uid / 100000)) {
+                throw new SecurityException("Injected owner denial");
+            }
             return owners.get(uid);
         }
 
-        @Override public PackageInfo getPackageInfo(String name, int flags) {
+        @Override public PackageInfo getPackageInfo(String name, int flags) throws NameNotFoundException {
+            return queryPackageInfo(name, flags);
+        }
+
+        PackageInfo queryPackageInfo(String name, long flags) throws NameNotFoundException {
             permissionsSeen.add(name);
+            permissionFlagsSeen.add(flags);
+            if (Build.VERSION.SDK_INT >= 35 && archivedPackages.contains(name)
+                    && (rejectArchivedPermissions || (flags & PackageManager.MATCH_ARCHIVED_PACKAGES) == 0)) {
+                throw new NameNotFoundException(name);
+            }
+            if (rejectPermissions && local.packageName.equals(name)) {
+                throw new SecurityException("Injected vendor permission restriction");
+            }
             PackageInfo info = new PackageInfo();
-            info.requestedPermissions = new String[]{Manifest.permission.INTERNET};
+            if (!packagesWithUnavailablePermissions.contains(name)) {
+                info.requestedPermissions = packagesWithoutInternet.contains(name)
+                        ? new String[0] : new String[]{Manifest.permission.INTERNET};
+            }
             return info;
         }
 
@@ -98,8 +127,9 @@ public final class InstalledAppsTest {
             return getInstalledApplications((int) flags.getValue());
         }
 
-        @Override public PackageInfo getPackageInfo(String name, PackageManager.PackageInfoFlags flags) {
-            return getPackageInfo(name, (int) flags.getValue());
+        @Override public PackageInfo getPackageInfo(String name, PackageManager.PackageInfoFlags flags)
+                throws NameNotFoundException {
+            return queryPackageInfo(name, flags.getValue());
         }
     }
 
@@ -154,6 +184,178 @@ public final class InstalledAppsTest {
         return found;
     }
 
+    private static void cachePermissions(InstalledApplicationsManager manager, Packages packages,
+                                         ApplicationInfo... candidates) throws Exception {
+        Method method = InstalledApplicationsManager.class.getDeclaredMethod(
+                "cacheCurrentProfileInternetPermissions", List.class, PackageManager.class);
+        method.setAccessible(true);
+        method.invoke(manager, Arrays.asList(candidates), packages);
+    }
+
+    @Test public void foreignProfilesReuseLocalPermissionsWithoutQueryingForeignOnlyPackages() throws Exception {
+        for (int ownUser : Arrays.asList(0, 10)) {
+            InstalledApplicationsManager manager = manager();
+            field(manager, "ownUID", ownUser * 100000 + 10000);
+            Packages packages = packages();
+            load(manager, packages, false);
+            ApplicationInfo local = app(ownUser * 100000 + 10001, "example.shared");
+            packages.packagesWithoutInternet.add(local.packageName);
+            int otherUser = ownUser == 0 ? 10 : 0;
+            ApplicationInfo shared = app(otherUser * 100000 + 10001, local.packageName);
+            ApplicationInfo foreignOnly = app(otherUser * 100000 + 10002, "example.foreign.only");
+            cachePermissions(manager, packages, foreignOnly, shared, local, local);
+            Map<Integer, ApplicationData> rows = new HashMap<>();
+            for (int attempt = 0; attempt < 2; attempt++) {
+                addProfiles(manager, packages, Collections.singletonMap(otherUser, user(otherUser)), rows,
+                        profile -> Arrays.asList(foreignOnly, shared));
+            }
+            assertFalse(rows.get(shared.uid).getHasInternetPermission());
+            assertTrue(rows.get(foreignOnly.uid).getHasInternetPermission());
+            assertEquals(Collections.singletonList(local.packageName), packages.permissionsSeen);
+        }
+    }
+
+    @Test public void badMetadataDoesNotDiscardEarlierOrLaterApps() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        Packages packages = packages();
+        ApplicationInfo malformed = app(10003, "example.malformed");
+        malformed.packageName = null;
+        ApplicationInfo labelFailure = new ApplicationInfo(app(10004, "example.hidden")) {
+            @Override public CharSequence loadLabel(PackageManager pm) {
+                throw new SecurityException("Injected vendor label restriction");
+            }
+        };
+        packages.candidates = Arrays.asList(packages.local, malformed, labelFailure, packages.workOnly);
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        field(manager, "context", new ContextWrapper(target) {
+            @Override public PackageManager getPackageManager() { return packages; }
+        });
+        field(manager, "multiUserSupport", false);
+        field(manager, "ownUID", 10000);
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt == 1) {
+                packages.packagesWithoutInternet.add(packages.local.packageName);
+            }
+            List<ApplicationData> result = manager.getInstalledApps();
+            Set<Integer> uids = new HashSet<>();
+            for (ApplicationData row : result) {
+                uids.add(row.getUid());
+                if (row.getUid() == 10001) {
+                    assertEquals(attempt == 0, row.getHasInternetPermission());
+                }
+                if (row.getUid() == 10004) {
+                    assertTrue(row.getNames().contains("example.hidden"));
+                }
+            }
+            assertTrue(uids.containsAll(Arrays.asList(10001, 10002, 10004)));
+            assertFalse(uids.contains(10003));
+            assertTrue("Successful discovery must retain built-in entries", uids.contains(-1));
+            assertTrue("Repeated per-app failure must not poison completeness", manager.isAppsListComplete());
+        }
+        assertEquals(2, Collections.frequency(packages.permissionsSeen, packages.local.packageName));
+    }
+
+    @Test public void noDiscoveredAppsDoesNotAddBuiltInSystemEntries() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        Packages packages = packages();
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        field(manager, "context", new ContextWrapper(target) {
+            @Override public PackageManager getPackageManager() { return packages; }
+        });
+        field(manager, "multiUserSupport", false);
+        field(manager, "ownUID", 10000);
+        field(manager, "installedAppNamesStorage", new InstalledAppNamesStorage(Dispatchers.getUnconfined(),
+                () -> { throw new AssertionError("Unexpected app discovery"); }));
+        Field finished = InstalledApplicationsManager.class.getDeclaredField("captivePortalUidSearchingFinished");
+        finished.setAccessible(true);
+        boolean savedFinished = finished.getBoolean(null);
+        try {
+            for (int scenario = 0; scenario < 3; scenario++) {
+                if (scenario == 0) {
+                    packages.candidates = Collections.emptyList();
+                } else if (scenario == 1) {
+                    packages.candidates = Collections.singletonList(app(10000, "example.own"));
+                } else {
+                    packages.candidates = null;
+                    packages.rejectCurrent = true;
+                }
+                assertTrue("Empty discovery must stay visibly empty", manager.getInstalledApps().isEmpty());
+                assertFalse(manager.isAppsListComplete());
+            }
+        } finally {
+            finished.setBoolean(null, savedFinished);
+        }
+    }
+
+    @Test public void profileDiscoveryFailureStillReturnsACompleteCurrentProfileList() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        Packages packages = packages();
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        field(manager, "context", new ContextWrapper(target) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public int checkPermission(String permission, int pid, int uid) {
+                if ("android.permission.INTERACT_ACROSS_USERS".equals(permission)) {
+                    return PackageManager.PERMISSION_GRANTED;
+                }
+                return super.checkPermission(permission, pid, uid);
+            }
+            @Override public PackageManager getPackageManager() { return packages; }
+            @Override public Object getSystemService(String name) {
+                if (Context.USER_SERVICE.equals(name)) {
+                    throw new SecurityException("Injected profile-list denial");
+                }
+                return super.getSystemService(name);
+            }
+        });
+        field(manager, "multiUserSupport", true);
+        field(manager, "ownUID", 10000);
+        List<ApplicationData> result = manager.getInstalledApps();
+        boolean found = false;
+        for (ApplicationData row : result) {
+            if (row.getUid() == 10001) {
+                found = true;
+                break;
+            }
+        }
+        assertTrue(found);
+        assertTrue(manager.isAppsListComplete());
+        assertEquals(0, packages.flagsSeen.get(0) & MATCH_ANY_USER);
+    }
+
+    @Test public void permissionFailureKeepsTheAppAndLaterPackages() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        field(manager, "ownUID", 10000);
+        Packages packages = packages();
+        packages.rejectPermissions = true;
+        load(manager, packages, false);
+        cachePermissions(manager, packages, packages.local, packages.local);
+        Map<Integer, UserHandle> profiles = new LinkedHashMap<>();
+        profiles.put(10, user(10));
+        Map<Integer, ApplicationData> rows = new HashMap<>();
+        addProfiles(manager, packages, profiles, rows, profile -> Arrays.asList(
+                app(1010001, "example.local"), app(1010002, "example.after")));
+        assertTrue(rows.get(1010001).getHasInternetPermission());
+        assertNotNull(rows.get(1010002));
+        assertEquals(Collections.singletonList(packages.local.packageName), packages.permissionsSeen);
+        assertTrue(manager.isAppsListComplete());
+    }
+
+    @Test public void badProfileAppDoesNotSkipTheRestOfItsProfile() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        field(manager, "ownUID", 10000);
+        Packages packages = packages();
+        load(manager, packages, false);
+        ApplicationInfo bad = app(1010002, "example.bad");
+        bad.packageName = null;
+        Map<Integer, UserHandle> profiles = new LinkedHashMap<>();
+        profiles.put(10, user(10));
+        Map<Integer, ApplicationData> rows = new HashMap<>();
+        addProfiles(manager, packages, profiles, rows, profile -> Arrays.asList(
+                app(1010001, "example.before"), bad, app(1010003, "example.after")));
+        assertEquals(new HashSet<>(Arrays.asList(1010001, 1010003)), rows.keySet());
+        assertTrue(manager.isAppsListComplete());
+    }
+
     @Test public void explicitCrossUserCandidates() throws Exception {
         InstalledApplicationsManager manager = manager();
         Packages packages = packages();
@@ -169,7 +371,7 @@ public final class InstalledAppsTest {
         Packages packages = packages();
         packages.rejectCrossUser = true;
         assertEquals(Collections.singletonList(packages.local), load(manager, packages, true));
-        assertFalse(manager.isAppsListComplete());
+        assertTrue(manager.isAppsListComplete());
         assertEquals(2, packages.flagsSeen.size());
         assertNotEquals(0, packages.flagsSeen.get(0) & MATCH_ANY_USER);
         assertEquals(0, packages.flagsSeen.get(1) & MATCH_ANY_USER);
@@ -210,7 +412,7 @@ public final class InstalledAppsTest {
         load(manager, packages, false);
         assertTrue(discover(manager, packages, app(10002, "example.local"), Integer.MAX_VALUE).isEmpty());
         assertTrue(packages.uidsSeen.isEmpty());
-        assertFalse(manager.isAppsListComplete());
+        assertTrue(manager.isAppsListComplete());
         packages.owners.put(1010002, new String[0]);
         assertTrue(discover(manager, packages, app(10002, "example.local"), 10, 11).isEmpty());
     }
@@ -225,7 +427,58 @@ public final class InstalledAppsTest {
         assertTrue(manager.isAppsListComplete());
         field(manager, "crossUserQueriesAllowed", true);
         assertTrue(discover(manager, packages, app(10002, "example.local"), 10).isEmpty());
-        assertFalse(manager.isAppsListComplete());
+        assertTrue(manager.isAppsListComplete());
+    }
+
+    @Test public void ownerDenialSkipsOnlyThatProfilesFallbackAndKeepsLauncherDiscovery() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        field(manager, "ownUID", 10000);
+        Packages packages = packages();
+        load(manager, packages, false);
+        packages.deniedOwnerProfiles.add(10);
+        packages.owners.put(1110001, new String[]{"example.first"});
+        packages.owners.put(1110002, new String[]{"example.second"});
+
+        assertNotNull(discover(manager, packages, app(10001, "example.first"), 10, 11).get(1110001));
+        assertNotNull(discover(manager, packages, app(10002, "example.second"), 10, 11).get(1110002));
+        assertEquals(Arrays.asList(1010001, 1110001, 1110002), packages.uidsSeen);
+
+        Map<Integer, ApplicationData> rows = new HashMap<>();
+        addProfiles(manager, packages, Collections.singletonMap(10, user(10)), rows,
+                profile -> Collections.singletonList(app(1018888, "example.work.only")));
+        assertNotNull("Owner denial must not disable independent launcher enumeration", rows.get(1018888));
+        assertTrue(manager.isAppsListComplete());
+    }
+
+    @Test public void ownerDenialIsForgottenForTheNextScan() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        field(manager, "ownUID", 10000);
+        Packages packages = packages();
+        packages.rejectOwner = true;
+        assertTrue(discover(manager, packages, packages.local, 10).isEmpty());
+        assertTrue(discover(manager, packages, packages.workOnly, 10).isEmpty());
+        assertEquals(Collections.singletonList(1010001), packages.uidsSeen);
+
+        Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        field(manager, "context", new ContextWrapper(target) {
+            @Override public PackageManager getPackageManager() { return packages; }
+        });
+        field(manager, "multiUserSupport", false);
+        assertFalse(manager.getInstalledApps().isEmpty());
+        packages.rejectOwner = false;
+        packages.owners.put(1010001, new String[]{packages.local.packageName});
+        assertNotNull(discover(manager, packages, packages.local, 10).get(1010001));
+        assertEquals(Arrays.asList(1010001, 1010001), packages.uidsSeen);
+    }
+
+    @Test public void absentOwnerDoesNotDisableLaterQueriesInTheProfile() throws Exception {
+        InstalledApplicationsManager manager = manager();
+        field(manager, "ownUID", 10000);
+        Packages packages = packages();
+        assertTrue(discover(manager, packages, packages.local, 10).isEmpty());
+        packages.owners.put(1010002, new String[]{packages.workOnly.packageName});
+        assertNotNull(discover(manager, packages, packages.workOnly, 10).get(1010002));
+        assertEquals(Arrays.asList(1010001, 1010002), packages.uidsSeen);
     }
 
     @Test public void metadataDenialKeepsSuccessfulOwnershipFallbackComplete() throws Exception {
@@ -251,7 +504,7 @@ public final class InstalledAppsTest {
 
         packages.rejectOwner = true;
         assertTrue(discover(manager, packages, source, 10).isEmpty());
-        assertFalse("Ownership query denial must still invalidate the scan", manager.isAppsListComplete());
+        assertTrue("Per-package owner denial must not invalidate enumeration", manager.isAppsListComplete());
     }
 
     @Test public void ownershipFallbackDoesNotRepairEarlierIncompleteScan() throws Exception {
@@ -261,6 +514,7 @@ public final class InstalledAppsTest {
         field(manager, "crossUserQueriesAllowed", true);
         Packages packages = packages();
         packages.rejectCrossUser = true;
+        packages.rejectCurrent = true;
         load(manager, packages, true);
         assertFalse(manager.isAppsListComplete());
         packages.owners.put(1010001, new String[]{"example.foreign"});
@@ -331,7 +585,8 @@ public final class InstalledAppsTest {
         assertEquals(new HashSet<>(Arrays.asList("Existing", disabled.packageName, enabled.packageName)), row.getNames());
         assertTrue(row.getSystem());
         assertFalse(row.getDisabled());
-        assertEquals(Arrays.asList(disabled.packageName, enabled.packageName), packages.permissionsSeen);
+        assertTrue("Foreign-only packages must not use the current-profile permission query",
+                packages.permissionsSeen.isEmpty());
     }
 
     @Test public void launcherSkipsOwnProfileWrongUidsAndUninstalledRecords() throws Exception {
@@ -355,7 +610,7 @@ public final class InstalledAppsTest {
         assertEquals(Collections.singletonList(user(10)), queried);
         assertEquals(Collections.singleton(1010003), rows.keySet());
         assertTrue(rows.get(1010003).getDisabled());
-        assertEquals(Collections.singletonList(disabled.packageName), packages.permissionsSeen);
+        assertTrue(packages.permissionsSeen.isEmpty());
     }
 
     @Test public void launcherFailureKeepsOtherProfilesAndExistingRows() throws Exception {
@@ -380,8 +635,8 @@ public final class InstalledAppsTest {
             });
             assertSame(existing, rows.get(existing.getUid()));
             assertNotNull(rows.get(1118888));
-            assertEquals("Only unexpected launcher failure makes the scan incomplete",
-                    denied, manager.isAppsListComplete());
+            assertTrue("An unavailable profile must not invalidate discovered apps",
+                    manager.isAppsListComplete());
         }
     }
 
@@ -390,6 +645,7 @@ public final class InstalledAppsTest {
         field(manager, "ownUID", 10000);
         Packages packages = packages();
         packages.rejectCrossUser = true;
+        packages.rejectCurrent = true;
         load(manager, packages, true);
         Map<Integer, ApplicationData> rows = new HashMap<>();
         addProfiles(manager, packages, Collections.singletonMap(10, user(10)), rows,
@@ -411,8 +667,11 @@ public final class InstalledAppsTest {
 
     @SuppressWarnings("unchecked")
     private static List<ApplicationData> scan(ApplicationInfo... candidates) throws Exception {
+        return scan(packages(), candidates);
+    }
+
+    private static List<ApplicationData> scan(Packages packages, ApplicationInfo... candidates) throws Exception {
         InstalledApplicationsManager manager = manager();
-        Packages packages = packages();
         packages.candidates = Arrays.asList(candidates);
         Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
         field(manager, "context", new ContextWrapper(target) {
@@ -458,6 +717,21 @@ public final class InstalledAppsTest {
             assertEquals(row.getPack().equals("example.disabled"), row.getDisabled());
             assertEquals(row.getDisabled(), TorAppData.mapToTorAppData(row).getDisabled());
         }
+    }
+
+    @Test public void excludedLocalCandidatesDoNotLoadLabels() throws Exception {
+        int[] labelReads = {0};
+        ApplicationInfo removed = new ApplicationInfo(app(10001, "example.removed")) {
+            @Override public CharSequence loadLabel(PackageManager pm) {
+                labelReads[0]++;
+                return super.loadLabel(pm);
+            }
+        };
+        removed.flags &= ~ApplicationInfo.FLAG_INSTALLED;
+        List<ApplicationData> rows = scan(removed, app(10002, "example.installed"));
+        assertEquals(0, labelReads[0]);
+        assertEquals(1, rows.size());
+        assertEquals("example.installed", rows.get(0).getPack());
     }
 
     @Test public void sharedUidIgnoresUninstalledNamesAndMergesDisabledStateInEitherOrder() throws Exception {
@@ -520,6 +794,36 @@ public final class InstalledAppsTest {
         assertTrue(row.getArchived());
         assertFalse(row.getDisabled());
         assertTrue(TorAppData.mapToTorAppData(row).getArchived());
+    }
+
+    @SdkSuppress(minSdkVersion = 35)
+    @Test public void archivedPermissionQueryUsesLongFlagsAndPreservesUnavailableFallback() throws Exception {
+        for (int scenario = 0; scenario < 4; scenario++) {
+            Packages packages = packages();
+            ApplicationInfo archive = archived(10001, "example.archived");
+            packages.archivedPackages.add(archive.packageName);
+            if (scenario != 0) {
+                packages.packagesWithoutInternet.add(archive.packageName);
+            }
+            packages.rejectArchivedPermissions = scenario == 2;
+            if (scenario == 3) {
+                packages.packagesWithUnavailablePermissions.add(archive.packageName);
+            }
+            ApplicationData row = scan(packages, archive).get(0);
+            assertTrue(row.getArchived());
+            assertEquals("Unavailable permission metadata must keep the existing fallback",
+                    scenario != 1, row.getHasInternetPermission());
+            assertEquals(Collections.singletonList(PackageManager.GET_PERMISSIONS
+                    | PackageManager.MATCH_ARCHIVED_PACKAGES), packages.permissionFlagsSeen);
+        }
+    }
+
+    @Test public void installedPermissionQueryKeepsExistingFlags() throws Exception {
+        Packages packages = packages();
+        packages.packagesWithoutInternet.add(packages.local.packageName);
+        ApplicationData row = scan(packages, packages.local).get(0);
+        assertFalse(row.getHasInternetPermission());
+        assertEquals(Collections.singletonList((long) PackageManager.GET_PERMISSIONS), packages.permissionFlagsSeen);
     }
 
     @Test public void archiveAndDisabledSharedUidStatusIsOrderIndependent() throws Exception {

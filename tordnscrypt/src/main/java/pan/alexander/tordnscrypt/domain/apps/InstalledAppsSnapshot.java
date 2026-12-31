@@ -25,6 +25,7 @@ import java.util.List;
 
 public final class InstalledAppsSnapshot {
     public final List<InstalledApp> apps;
+    /** Repository results use this for stable, nonempty usable lists, not exhaustive app visibility. */
     public final boolean complete;
     public final long revision;
 
@@ -34,7 +35,7 @@ public final class InstalledAppsSnapshot {
 
     public InstalledAppsSnapshot(List<InstalledApp> apps, boolean complete, long revision) {
         this.apps = Collections.unmodifiableList(new ArrayList<>(apps));
-        this.complete = complete;
+        this.complete = complete && !this.apps.isEmpty();
         this.revision = revision;
     }
 }
