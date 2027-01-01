@@ -44,11 +44,11 @@
     <string name="message_no_root_used">"Anda dapat menggunakan InviZible Pro dengan modus VPN lokal, atau aplikasi proxy atau lokal VPN dengan fitur mode proxy."</string>
     <string name="message_no_root_used_kitkat">"Anda bisa menggunakan InviZible Pro dengan aplikasi dengan proxy atau Lokal VPN dengan fitur di proxy mode."</string>
     <string name="write_file_error">"Galat menyimpan berkas!"</string>
-    <string name="drawer_menu_commonSettings">"Setelan Umum"</string>
+    <string name="drawer_menu_commonSettings">Setelan Umum</string>
     <string name="drawer_menu_DNSSettings">"Setelan DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Setelan Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Setelan I2P"</string>
-    <string name="drawer_menu_fastSettings">"Setelan Cepat"</string>
+    <string name="drawer_menu_fastSettings">Pengaturan Cepat</string>
     <string name="drawer_menu_backup">"Cadangkan &amp; Pulihkan"</string>
     <string name="drawer_menu_about">"Tentang"</string>
     <string name="drawer_menu_help">"Catatan"</string>
@@ -100,7 +100,7 @@
     <string name="pref_fast_use_tor_bridges_show_dialog">"Bridge baru anda didapat dari bridges.torproject.org:"</string>
     <string name="pref_fast_use_tor_bridges_add_dialog">"Simpan"</string>
     <string name="pref_fast_use_tor_bridges_close_dialog">"Tutup"</string>
-    <string name="pref_fast_unlock_host_wrong">"Nama host salah!"</string>
+    <string name="pref_fast_unlock_host_wrong">Alamat tidak valid</string>
     <string name="pref_fast_theme">Pilih tema</string>
     <string name="pref_fast_language">Pilih bahasa</string>
     <string name="pref_fast_block_http">"Blokir http"</string>
@@ -288,8 +288,8 @@
     <string name="helper_dnscrypt_stopped">Sepertinya DNSCrypt dimatikan Sistem Android. Koneksi internet anda telah pulih. Periksa pengaturan perangkat!</string>
     <string name="helper_tor_stopped">Sepertinya Tor dimatikan Sistem Android. Koneksi internet anda dipulihkan. Periksa pengaturan perangkat!</string>
     <string name="helper_itpd_stopped">Sepertinya I2P dimatikan Sistem Android. Koneksi internet anda dipulihkan. Periksa pengaturan perangkat!</string>
-    <string name="helper_dnscrypt_no_internet">Sepertinya DNSCrypt tidak dapat terhubung ke internet. Anda dapat mencoba memilih server DNSCrypt lain melalui MENU → Pengaturan Cepat → Pilih server DNSCrypt</string>
-    <string name="helper_tor_use_bridges">"Sepertinya Tor TIDAK BISA terhubung ke INTERNET. Penyedia jasa Internet anda mungkin memblokir koneksi Tor. Aktifkan fitur Bridge di Tor dengan cara tekan Menu -&gt; Pengaturan Cepat -&gt; Bridge"</string>
+    <string name="helper_dnscrypt_no_internet">Sepertinya DNSCrypt tidak bisa terhubung ke internet. Kamu bisa mencoba memilih server DNSCrypt lainnya. Silakan cari daftar server tersebut di MENU -&gt; Pengaturan Cepat -&gt; Pilih Server DNSCrypt</string>
+    <string name="helper_tor_use_bridges">Sepertinya Tor tidak bisa terhubung ke internet. Mungkin penyedia layanan internet (ISP) memblokir koneksi Tor. Anda bisa mencoba menggunakan Tor Bridges. Silakan cari di MENU -&gt; Pengaturan Cepat -&gt; Bridges</string>
     <string name="action_mode_child_lock">Kunci dini</string>
     <string name="action_mode_dialog_message_lock">Anda dapat mengunci kontrol aplikasi ini. Silakan masukkan kata sandi.</string>
     <string name="action_mode_dialog_message_unlock">"Silakan masukkan kata sandi."</string>
@@ -429,7 +429,7 @@
     <string name="proxy_successful_connection">"Koneksi berhasil. Ping %s ms."</string>
     <string name="notification_arp_spoofing">"spoofing ARP terdeteksi!"</string>
     <string name="notification_rogue_dhcp">"DHCP Rogue terdeteksi!"</string>
-    <string name="notification_mitm">"Serangan MITM terdeteksi! Data anda dapat disadap oleh perangkat lain di jaringan yang sama dengan anda. Matikan dan hidupkan wifi beberapa saat, hotspot Wi-Fi yang anda akses saat ini mungkin tidak aman!"</string>
+    <string name="notification_mitm">Serangan Man-in-the-middle terdeteksi! Data anda dapat disadap oleh perangkat lain di jaringan yang sama dengan anda. Matikan dan hidupkan wifi beberapa saat, jaringan Wi-Fi yang anda akses saat ini mungkin tidak aman!</string>
     <string name="toast_arp_detection_not_supported">"Deteksi ARP spoofing tidak didukung di perangkat anda!"</string>
     <string name="pref_fast_use_tor_bridges_alt_summ">"Mohon matikan Noda masuk di Pengaturan Tor atau fitur bridge tidak berfungsi."</string>
     <string name="pref_fast_tor_bypass_lan">"Bypass alamat LAN"</string>
@@ -530,7 +530,7 @@
     <string name="pref_common_use_busybox_device">Gunakan perangkat BusyBox</string>
     <string name="pref_common_use_busybox_app">Gunakan aplikasi BusyBox</string>
     <string name="pref_common_use_busybox_not_use">Tidak menggunakan BusyBox</string>
-    <string name="notification_internet_blocked_message">Internet diblokir karena tombol Kill. Mulai Tor, DNSCrypt atau I2P untuk mengizinkan koneksi. Atau nonaktifkan tombol Pemutus di Pengaturan Umum.</string>
+    <string name="notification_internet_blocked_message">Internet terputus karena fitur Kill Switch. Jalankan Tor, DNSCrypt, atau I2P untuk mengaktifkan koneksi. Atau nonaktifkan fitur Kill Switch di Pengaturan Umum.</string>
     <string name="pref_dnscrypt_http3_summ">Aktifkan dukungan untuk HTTP/3 (DoH3, HTTP over QUIC). Perhatikan bahwa, seperti DNSCrypt tetapi tidak seperti versi HTTP lainnya, ini menggunakan UDP dan (biasanya) port 443, bukan TCP.</string>
     <string name="pref_dnscrypt_dns64_summ">Aktifkan opsi ini jika Anda berada di jaringan khusus IPv6 dan situs IPv4 tidak tersedia. Jangan aktifkan jika tidak, atau Anda tidak akan dapat tersambung ke apa pun.</string>
     <string name="list_is_empty">Daftar Kosong</string>
@@ -569,4 +569,7 @@
     <string name="rules">aturan</string>
     <string name="total_rules">Jumlah aturan: %d</string>
     <string name="dns_rule_add_url">Tambahkan URL</string>
+    <string name="tvConnectionLogIdle">Log langsung. Tidak ada data yang disimpan di mana pun.</string>
+    <string name="firewall_excluded">Kecualikan seluruhnya</string>
+    <string name="pref_fast_no_addresses_found">Tidak ditemukan alamat</string>
 </resources>
