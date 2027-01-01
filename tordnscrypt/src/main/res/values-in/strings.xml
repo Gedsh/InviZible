@@ -44,7 +44,7 @@
     <string name="message_no_root_used">"Anda dapat menggunakan InviZible Pro dengan modus VPN lokal, atau aplikasi proxy atau lokal VPN dengan fitur mode proxy."</string>
     <string name="message_no_root_used_kitkat">"Anda bisa menggunakan InviZible Pro dengan aplikasi dengan proxy atau Lokal VPN dengan fitur di proxy mode."</string>
     <string name="write_file_error">"Galat menyimpan berkas!"</string>
-    <string name="drawer_menu_commonSettings">Setelan Umum</string>
+    <string name="drawer_menu_commonSettings">"Setelan Umum"</string>
     <string name="drawer_menu_DNSSettings">"Setelan DNSCrypt"</string>
     <string name="drawer_menu_TorSettings">"Setelan Tor"</string>
     <string name="drawer_menu_I2PDSettings">"Setelan I2P"</string>
